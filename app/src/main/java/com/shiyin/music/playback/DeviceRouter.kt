@@ -96,7 +96,15 @@ class DeviceRouter(private val context: Context) {
     /** Re-read the actual routing state for USAGE_MEDIA playback. */
     fun refreshActiveDevice() {
         val routed = try {
-            am.getAudioDevicesForAttributes(mediaAttributes)
+            // API 33 才有 getAudioDevicesForAttributes（9X 实测 NoSuchMethodError——
+            // Error 不被 `catch (Exception)` 捕获，协程里直接杀进程）。
+            // 旧系统用 getDevices(OUTPUTS) 自行过滤（粗筛：只为"当前路由到谁"，够用）。
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                am.getAudioDevicesForAttributes(mediaAttributes)
+            } else {
+                am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+                    .filter { it.isSink }.toList()
+            }
         } catch (_: Exception) {
             emptyList()
         }
