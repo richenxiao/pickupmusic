@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 2026-10-24：摘除 ORT 1.31.0 自带的遥测 provider（写在下方 <application> 内，
+         tools:node="remove" 只对 application 内的节点生效）。取证见
+         docs/internal/minsdk29-下探测试留档.md：
+         TelemetryInitializer 在 Application 之前自动初始化，其路径上调用 HttpClient 的
+         native isDeviceIdCollectionEnabled() —— 该方法在 ORT 1.31.0 的 .so 里没有实现
+         （Java 声明 9 个 native，.so 只导出 8 个），调用即抛 UnsatisfiedLinkError。
+         摘除后 ORT 的遥测（端点 mobile.events.data.microsoft.com/OneCollector，默认开启，
+         收集 android_id 派生 ID/厂商/型号/语言/时区/电量/网络计费状态）不再初始化——
+         对播放器功能零影响，且关掉一条第三方数据外发通道。 -->
 
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
@@ -21,6 +32,11 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Shiyin">
+
+        <!-- ORT 1.31.0 的遥测 provider 摘除（原因见文件头注释） -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            tools:node="remove" />
 
         <activity
             android:name=".MainActivity"
