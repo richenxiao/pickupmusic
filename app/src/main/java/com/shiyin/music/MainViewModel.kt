@@ -405,6 +405,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val changed = next != _karaokeModelId.value
         _karaokeModelId.value = next
         viewModelScope.launch { settingsStore.setKaraokeModelId(next) }
+        // ⚠️ 2026-10-24 需求："切换模型时，还在转圈圈的就停下来别传了"——换默认模型
+        // 即用户改了主意，**在下的别的模型下载一并掐掉**（状态转变要干净）。
+        if (changed && karaokeDownloadId != null && karaokeDownloadId != next) cancelKaraokeDownload()
         // ⚠️ 2026-10-19 真机实测："HQ3 加载半天出不来伴奏，切到 9482 之后还是很慢，最后才有伴奏"。
         // 真因：**在跑的那趟分离认的是起跑时那个模型** —— 换默认模型只改了"下一次用谁"，
         // 眼前这趟还在用 HQ3 慢慢算（`startKaraokeSeparation` 见 job 非空就直接 return）。
@@ -441,6 +444,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 正在下载的模型 id（null = 空闲）、进度、当前源主机、给人看的结果。 */
     var karaokeDownloadId by mutableStateOf<String?>(null); private set
     var karaokeDownloadPct by mutableStateOf(0f); private set
+
+    /** 下载协程的句柄 —— **切换/删除模型时把在下的那趟掐掉**（2026-10-24 需求：
+     *  "切换模型时，还在转圈圈的就停下来别传了"。没有句柄就只有下载完成/全源失败
+     *  两种出口，用户换个模型它还在背后白跑半 GB 流量）。 */
+    private var karaokeDownloadJob: kotlinx.coroutines.Job? = null
 
     /** 当前正在下的源主机 —— 用户问过"为什么这么慢"，得能看出来卡在哪个源上。 */
     var karaokeDownloadHost by mutableStateOf(""); private set
@@ -530,7 +538,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         karaokeDownloadPct = 0f
         karaokeDownloadHost = ""
         karaokeDownloadMsg = "下载中…"
-        viewModelScope.launch {
+        karaokeDownloadJob = viewModelScope.launch {
             val urls = m.urlsFor(karaokeDownloadChannel)
             val (ok, msg) = karaokeModelStore.download(
                 m,
@@ -553,9 +561,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 掐掉在下的模型下载（2026-10-24 需求：状态转变要干净——切换/删除模型、关页面时
+     * 在背后白跑的下载必须停下，进度状态一并清零，不留"半下载还转圈"的悬空态）。
+     * 断点续传的 .part 文件保留：下次再点同一个模型不从头来。
+     */
+    private fun cancelKaraokeDownload() {
+        if (karaokeDownloadId == null) return
+        karaokeDownloadJob?.cancel()
+        karaokeDownloadJob = null
+        karaokeDownloadId = null
+        karaokeDownloadPct = 0f
+        karaokeDownloadHost = ""
+        karaokeDownloadPhase = ""
+        karaokeDownloadMsg = ""
+    }
+
     /** 删除已下载的模型。**内置的那个删了也会在下次使用时自动解包回来**，如实说明。 */
     fun deleteKaraokeModel(id: String) {
         val m = com.shiyin.music.data.karaoke.MdxModel.byId(id)
+        // 正在下的就是要删的这个 ⇒ 先掐下载再删（否则边删边写、删完 .part 又长出来）
+        if (karaokeDownloadId == id) cancelKaraokeDownload()
         karaokeModelStore.delete(m)
         // 删掉的正好是默认模型 ⇒ 默认值退回内置的那个，免得下次点伴唱拿到一个不存在的模型
         if (karaokeModelId == m.id && !m.bundled) setKaraokeModelId(com.shiyin.music.data.karaoke.MdxModel.default().id)

@@ -3555,8 +3555,9 @@ private fun KaraokeMixPanel(vm: MainViewModel) {
                 com.shiyin.music.ui.components.KARAOKE_ORIGINAL_INDEX -> OIcon(Lucide.Disc, 38.dp, tint)
                 else -> OIcon(Lucide.AudioLines, 38.dp, tint)
             }
-            // 选中未出声 = 图标边缘转圈（原样保留）
-            if (visuals.getOrNull(i) == KModeVisual.COMPUTING) KaraokeSpinRing(46.dp, c.accent)
+            // 选中未出声 = 图标外围转圈（2026-10-24：46dp 罩不住 38dp 的满幅图标——
+            // 圈内缘只有 ~42dp，人头图标直接顶穿圆环。放大到 58dp，仍在 116dp 方块内）
+            if (visuals.getOrNull(i) == KModeVisual.COMPUTING) KaraokeSpinRing(58.dp, c.accent)
         }
         Spacer(Modifier.height(14.dp))
         ThreeStopSegmentedControl(
