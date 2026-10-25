@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -50,23 +52,27 @@ private val HEX_RADII = floatArrayOf(0.5429f,0.5420f,0.5372f,0.5332f,0.5296f,0.5
 /**
  * 六边形路径：**形状来自用户设计图**（极角→半径表），Loading 态是正圆。
  *
- * [cornerFrac]：0 = 正圆（半径 = 方框半高，与「あ」的 38dp 圆一致）；1 = 设计图那枚六边形。
- * 中间值按半径线性插值 —— 因为两张形状都是"星形"（对中心可见），半径插值天然连续，
- * 不会像"极角解析式 + 分扇区分支"那样在扇区边界上留下波浪/凹口。
+ * [cornerFrac]：0 = 正圆；1 = 设计图那枚六边形。中间值按半径线性插值 —— 因为两张形状
+ * 都是"星形"（对中心可见），半径插值天然连续，不会像"极角解析式 + 分扇区分支"那样在
+ * 扇区边界上留下波浪/凹口。
+ *
+ * [circleR]：cornerFrac=0 时那枚圆的半径，**独立于方框半高**。之所以要独立：终态六边形
+ * 的面积（盒 40.3dp → 1346.6dp²）与 ⌀41.4 圆（1346.1dp²）相等，让加载圆取 ⌀41.4 而非
+ * 盒半高 ⌀40.3，整段形变才**面积守恒**（全程差 0.04%），过程中没有膨胀/收缩感。
  *
  * 注：设计里的六边形**不是正六边形**（宽高比 1.086，正六边形必然是 1.155），
  * 所以不再用"正六边形 + 圆角系数"去逼近 —— 那些近似怎么做都与原图对不上。
  */
-private fun hexagonPath(w: Float, h: Float, cornerFrac: Float): Path {
+private fun hexagonPath(w: Float, h: Float, cornerFrac: Float, circleR: Float): Path {
     val cx = w / 2f
     val cy = h / 2f
-    val rc = minOf(w, h) / 2f              // 圆半径（= 方框半高）
+    val rc = minOf(w, h) / 2f              // 方框半高（= 表里"半高 0.5"的换基准）
     val n = HEX_RADII.size
     val p = Path()
     for (i in 0 until n) {
         val th = 2.0 * Math.PI * i / n
         val rHex = HEX_RADII[i] * 2f * rc   // 表里"半高=0.5" → 换算成 px
-        val r = rc + (rHex - rc) * cornerFrac
+        val r = circleR + (rHex - circleR) * cornerFrac
         val x = cx + r * cos(th).toFloat()
         val y = cy + r * sin(th).toFloat()
         if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
@@ -138,28 +144,34 @@ fun KaraokeMicButton(
     val micSrc = remember { MutableInteractionSource() }
     Box(
         modifier
-            .size(38.dp)
+            .size(MIC_BOX_DP)
             .graphicsLayer { alpha = if (dimmed) 0.35f else 1f }
             .pressFeedback(micSrc)
             .clickable(
                 interactionSource = micSrc,
                 indication = null,
                 onClick = onClick,
-            ),
+            )
+            .semantics { contentDescription = "伴唱" },
         contentAlignment = Alignment.Center,
     ) {
-        // 形状底层：用 Canvas 画（**不加 clip**）——六边形顶点会伸出 38dp 方框约 1.9dp，
-        // 加 clip(shape) 会把顶点裁掉（那正是上一轮"六条边不等长"的原因）。
+        // 形状底层：用 Canvas 画（**不加 clip**）——六边形顶点会伸出方框约 1.7dp，
+        // 加载圆（⌀41.4）也大于盒（40.3dp），加 clip(shape) 会把它们裁掉
+        //（那正是上一轮"六条边不等长"的原因）。
         Canvas(Modifier.matchParentSize()) {
-            drawPath(hexagonPath(size.width, size.height, morph), bg)
+            drawPath(
+                hexagonPath(size.width, size.height, morph, LOAD_CIRCLE_D_DP.toPx() / 2f),
+                bg,
+            )
         }
         if (isLoading) {
-            // 圆周加载弧（38dp 正圆上，与「譯」同款；draw 期读值不重组）
+            // 圆周加载弧:画在加载圆(⌀41.4)上而非盒(40.3)上——保持与「譯」同款的
+            // "弧外缘与盘缘齐平"关系(弧是内圈,不是骑在边上)。
             Canvas(Modifier.matchParentSize()) {
                 val sw = 2.dp.toPx()
-                val inset = sw / 2f
-                val arcSize = Size(size.width - sw, size.height - sw)
-                val topLeft = Offset(inset, inset)
+                val d = LOAD_CIRCLE_D_DP.toPx() - sw
+                val arcSize = Size(d, d)
+                val topLeft = Offset((size.width - d) / 2f, (size.height - d) / 2f)
                 drawArc(
                     color = lyricBackground.copy(alpha = 0.25f),
                     startAngle = 0f, sweepAngle = 360f, useCenter = false,
@@ -184,9 +196,20 @@ fun KaraokeMicButton(
     }
 }
 
-// 图标尺寸：与「あ」「譯」的字形（18sp ≈ 18dp）同量级——定稿「比例太大，
-// 参考片假名和译文的字号，缩小一点」。话筒是斜置图形，其对角线跨度即此值。
-private val MIC_ICON_DP = 19.dp
+/** 按钮方框 = 六边形的外框基准（顶点会再左右各伸出约 1.7dp，故不加 clip）。 */
+private val MIC_BOX_DP = 40.3.dp
+
+/**
+ * 加载 / 形变起点的正圆直径。取 41.4 而非"盒半高 40.3"，是为了让整段形变**面积守恒**：
+ * 终态六边形面积 1346.6dp²、⌀41.4 圆面积 1346.1dp²（差 0.04%），过程中无膨胀/收缩感。
+ * 同时它与「あ」同径（⌀41.4），加载期间两个按钮看起来一样大。
+ */
+private val LOAD_CIRCLE_D_DP = 41.4.dp
+
+// 图标尺寸：与「あ」「譯」的字形同量级（话筒是斜置图形，其对角线跨度即此值）。
+// 随外框等比放大（19 → 20.1，1.06×）：图标是**实心多边形填充**、没有描边宽度参数，
+// "加粗一档"在本实现里不存在，只能整体缩放（墨量 ×1.12）。
+private val MIC_ICON_DP = 20.1.dp
 
 // ── 以下四组坐标由样图矢量化得到（归一化到 0..1，已含 45° 斜置）──────────────
 // 来源：定稿 提供的话筒样图；工具：Moore 边界跟踪 + Douglas-Peucker(ε≈1.2px)。

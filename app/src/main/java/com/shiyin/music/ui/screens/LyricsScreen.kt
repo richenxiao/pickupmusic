@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +70,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow as boundsInWindowExt
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1120,12 +1124,17 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                 //   · 两个都在左边时留 16dp 间距（六边形激活时顶点略外凸，要留余量）；
                 //   · 总开关（设置→歌词本「启用伴唱功能」）关闭时不显示麦克风。
                 // 左右固定宽必须相等，播放键才居中——下面按四种组合算出补偿空位。
-                val slot = 38.dp
+                // 三个槽位宽度**各自不同**：形状不同却要"看起来一样大"，就得让面积相等——
+                // 六边形（盒 40.3dp）1346.6dp² ≈ 圆（⌀41.4dp）1346.1dp²，差 0.04%；
+                // 「譯」是不变基准（38dp；其圆角方块态 1340dp²）。
+                val micSlot = 40.3.dp
+                val kanaSlot = 41.4.dp
+                val yiSlot = 38.dp
                 val karaokeGap = 16.dp
-                val leftW = (if (hasKana) slot else 0.dp) +
+                val leftW = (if (hasKana) kanaSlot else 0.dp) +
                     (if (hasKana && vm.karaokeEnabled) karaokeGap else 0.dp) +
-                    (if (vm.karaokeEnabled) slot else 0.dp)
-                val rightW = slot // 右槽恒为 38（「譯」或等宽占位）
+                    (if (vm.karaokeEnabled) micSlot else 0.dp)
+                val rightW = yiSlot // 右槽恒为 38（「譯」或等宽占位）
                 val padL = (rightW - leftW).coerceAtLeast(0.dp)
                 val padR = (leftW - rightW).coerceAtLeast(0.dp)
                 Spacer(Modifier.width(padL))
@@ -1148,7 +1157,7 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                     val kanaSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                     Box(
                         Modifier
-                            .size(38.dp)
+                            .size(kanaSlot)
                             .clip(CircleShape)
                             .background(if (furiganaOn) artFg else androidx.compose.ui.graphics.Color.Transparent)
                             .pressFeedback(kanaSrc)
@@ -1158,20 +1167,22 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                             ) {
                                 furiganaOn = !furiganaOn
                                 vm.rememberFuriganaChoice(track.id, furiganaOn)
-                            } else Modifier),
+                            } else Modifier)
+                            // 描述挂在**可点节点**上（不是字形上），TalkBack 只念一次。
+                            .semantics { contentDescription = "振假名" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            "あ",
-                            // v1.2.0 #1b: Trim.Both 剥掉 CJK 字体 ascent/descent 额外量，使「あ」在圆里居中
-                            // （includeFontPadding API 在 Compose 1.6+ 已移除，lineHeightStyle.Trim 等效）。
-                            style = body(18f, FontWeight.ExtraBold, if (furiganaOn) safeBg else artFg).copy(
-                                lineHeight = 18.sp,
-                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                ),
-                            ),
+                        // 字形改为自带矢量（Noto Sans CJK JP Black 轮廓，见
+                        // res/drawable/ic_furigana_a.xml）。原实现是 Text，而所用字体
+                        // Figtree 无 CJK 覆盖 ⇒ 实际由系统 fallback 字体渲染，字面与字重
+                        // 随 ROM 变化、不可控。
+                        // 视口 100×100 = 圆直径，故 Icon 取圆尺寸即可，**无需任何居中补偿**：
+                        // 该矢量的外接框中心与墨迹质心的折中点正落在视口 (50,50)。
+                        Icon(
+                            painter = painterResource(com.shiyin.music.R.drawable.ic_furigana_a),
+                            contentDescription = null,
+                            tint = if (furiganaOn) safeBg else artFg,
+                            modifier = Modifier.size(kanaSlot),
                         )
                     }
                 }
@@ -1327,7 +1338,7 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                 }
                 } else {
                     // 纯中文歌词:无翻译需求,补等宽空位保持播放键居中(同左侧「あ」的 else 分支)。
-                    Spacer(Modifier.size(38.dp))
+                    Spacer(Modifier.size(yiSlot))
                 }
             }
             // breathing room so the play button sits above the bottom edge.

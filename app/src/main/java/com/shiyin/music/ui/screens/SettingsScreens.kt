@@ -3207,6 +3207,17 @@ private fun AboutScreen(vm: MainViewModel) {
                 .padding(top = 4.dp, start = 24.dp, end = 24.dp)
                 .clickable { vm.openExternalUrl("https://www.edrdg.org/edrdg/licence.html") },
         )
+        // 歌词本「あ」字形是 Noto Sans CJK JP 的轮廓（矢量，随包分发），
+        // 与上一条同属许可归属义务；点击打开 OFL 全文。
+        Text(
+            "振假名字形取自 Noto Sans CJK JP（SIL OFL 1.1）",
+            style = body(10.5f, FontWeight.Normal, c.n500),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp, start = 24.dp, end = 24.dp)
+                .clickable { vm.openExternalUrl("https://openfontlicense.org/") },
+        )
         Box(Modifier.height(114.dp))
         }
         // 赞赏页(整页):提示语 + 微信/支付宝赞赏码(各占整行,放大;点击保存到相册)
