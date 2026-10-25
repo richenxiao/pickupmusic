@@ -328,18 +328,12 @@ fun AgentScreen(vm: MainViewModel) {
             }, contentAlignment = Alignment.Center) {
                 OIcon(Lucide.ChevronLeft, 20.dp, c.text)
             }
-            Text("拾光Agent", style = heading(22), modifier = Modifier.weight(1f))
-            // v1.3.9: 新对话 —— 当前对话先落库再清屏(与主流产品的 New Chat 同构)。
-            Box(Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable(enabled = !vm.agentRunning) { vm.newAgentConversation() }, contentAlignment = Alignment.Center) {
-                OIcon(Lucide.Plus, 18.dp, c.text)
-            }
-            // v1.3.8: 历史入口 —— 与设置键同尺寸/同底色/同圆角/同间距,只是多一颗。
-            Box(Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable { vm.agentHistoryOpen = true }, contentAlignment = Alignment.Center) {
-                OIcon(Lucide.History, 18.dp, c.text)
-            }
-            Box(Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable { vm.openAgentSettings() }, contentAlignment = Alignment.Center) {
-                OIcon(Lucide.Settings, 18.dp, c.text)
-            }
+            // v1.6 顶栏改版:标题吃弹性空间(右侧模型区有宽度上限,长模型名走省略号,
+            // 不会把标题挤扁或顶偏);「新对话/历史/设置」三个圆钮收进最右的「⋮」。
+            Text("拾光Agent", style = heading(22), maxLines = 1, modifier = Modifier.weight(1f))
+            // 模型选择区与「⋮」是**两个独立入口**——模型切换不进更多菜单。
+            AgentModelSelector(vm)
+            AgentMoreMenu(vm)
         }
 
         // 对话列表
@@ -852,6 +846,156 @@ private fun ProviderChip(text: String, selected: Boolean, active: Boolean, onCli
  * 供应商配置卡片(点 chip 后展开)。含 API Key、官网链接(仅自定义)、模型下拉。
  * 模型下拉项:[LlmClient.listModels] 运行时 GET {baseUrl}/models 拉取;失败回退手输。
  */
+// ── v1.6 顶栏右侧:模型选择区 + 更多菜单 ──────────────────────────────────────
+/**
+ * 顶栏右侧的**模型选择区**:供应商名在上、当前模型名在下,右侧下拉箭头。
+ *
+ * 与最右的「⋮」是**两个独立交互入口**——模型切换不塞进更多菜单。
+ *
+ * 列表获取**复用设置页那一条链路**,不另造:同一支 `LlmClient.listModels`(GET
+ * {baseUrl}/models)、同一套空 Key 拦截与失败文案;选中后走同一个
+ * `setLlmProviders` 落库 ⇒ 改的是真实配置,不只是界面文字。
+ */
+@Composable
+private fun AgentModelSelector(vm: MainViewModel) {
+    val c = LocalOrganic.current
+    val active = vm.llmProviders.firstOrNull { it.key == vm.llmActiveProvider }
+    var open by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    /** 拉取可用模型列表——与设置页 ProviderConfigCard.fetchModels 同一逻辑与文案。 */
+    fun fetch() {
+        val p = active ?: return
+        if (p.apiKey.isBlank()) { error = "请先填 API Key"; return }
+        loading = true; error = null
+        scope.launch {
+            val list = LlmClient.listModels(p)
+            loading = false
+            if (list.isEmpty()) error = "获取失败，请检查 Key 和网络" else models = list
+        }
+    }
+
+    /** 选中即落库:重建列表交给 setLlmProviders(与设置页改模型同一条路径)。 */
+    fun pick(m: String) {
+        val p = active ?: return
+        vm.setLlmProviders(vm.llmProviders.map { if (it.key == p.key) it.copy(model = m) else it })
+    }
+
+    Box {
+        Row(
+            Modifier
+                .widthIn(max = 168.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(c.surface)
+                // 首次点开先拉一次;之后点开直接用已有列表(刷新键随时重拉)。
+                .clickable { open = true; if (models.isEmpty() && !loading) fetch() }
+                .padding(start = 12.dp, end = 9.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(
+                    active?.displayName ?: "未选择供应商",
+                    style = body(9.5f, FontWeight.SemiBold, c.n500),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    active?.model?.takeIf { it.isNotBlank() } ?: "未选择模型",
+                    style = body(12.5f, FontWeight.ExtraBold, c.text),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OIcon(Lucide.ChevronDown, 14.dp, c.n500)
+        }
+        androidx.compose.material3.DropdownMenu(
+            open, { open = false },
+            containerColor = c.surface,
+            modifier = Modifier.widthIn(min = 190.dp, max = 260.dp),
+        ) {
+            // 标题行 + 最右刷新(真拉取,不是转个圈糊弄)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("切换模型", style = body(13f, FontWeight.ExtraBold, c.text), modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).clickable(enabled = !loading) { fetch() },
+                    contentAlignment = Alignment.Center,
+                ) { OIcon(Lucide.RefreshCw, 15.dp, if (loading) c.n400 else c.accent) }
+            }
+            // 加载/失败反馈沿用列表下的灰字一行(与设置页同款),不额外加装饰
+            if (loading || error != null) {
+                Text(
+                    error ?: "获取中…",
+                    style = body(10.5f, FontWeight.Normal, c.n500),
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                )
+            }
+            for (m in models) {
+                com.shiyin.music.ui.SourcePickerRow(
+                    label = m,
+                    active = active?.model == m,
+                    enabled = true,
+                    onClick = { pick(m); open = false },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 顶栏最右的「⋮」:新建对话 / 历史记录 / 设置。
+ * 三项都接**原有入口**(只是把三个圆钮收进来),业务行为一字未改——其中「新建对话」
+ * 保留原先"对话进行中不可点"的约束。
+ */
+@Composable
+private fun AgentMoreMenu(vm: MainViewModel) {
+    val c = LocalOrganic.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable { open = true },
+            contentAlignment = Alignment.Center,
+        ) { OIcon(Lucide.MoreVertical, 18.dp, c.text) }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = c.surface) {
+            MoreMenuRow(Lucide.Plus, "新建对话", enabled = !vm.agentRunning) {
+                open = false; vm.newAgentConversation()
+            }
+            MoreMenuRow(Lucide.History, "历史记录") { open = false; vm.agentHistoryOpen = true }
+            MoreMenuRow(Lucide.Settings, "设置") { open = false; vm.openAgentSettings() }
+        }
+    }
+}
+
+/** 更多菜单的一行:图标 + 文字左对齐,行高与项目其它菜单一致。 */
+@Composable
+private fun MoreMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val c = LocalOrganic.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OIcon(icon, 16.dp, if (enabled) c.n600 else c.n400)
+        Text(
+            label,
+            style = body(14f, FontWeight.SemiBold, if (enabled) c.text else c.n400),
+        )
+    }
+}
+
 @Composable
 private fun ProviderConfigCard(
     provider: LlmProviderConfig,

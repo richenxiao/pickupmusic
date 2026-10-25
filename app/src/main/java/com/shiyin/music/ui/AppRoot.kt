@@ -902,9 +902,12 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
 }
 
 /** v1.3.x: 歌词来源弹窗的选项行——激活项浅橙高亮底+强调色文字+勾(选择效果),
- *  禁用置灰;零水平内边距,行内容与弹窗标题左对齐。 */
+ *  禁用置灰;零水平内边距,行内容与弹窗标题左对齐。
+ *
+ * v1.6:可见性 private → internal,供 Agent 顶栏的模型选择菜单复用同一套选中态
+ * (「a200 底 + 加粗 + 实心圆点」)——同一语言不在两处各写一遍。 */
 @Composable
-private fun SourcePickerRow(
+internal fun SourcePickerRow(
     label: String,
     active: Boolean,
     enabled: Boolean,
