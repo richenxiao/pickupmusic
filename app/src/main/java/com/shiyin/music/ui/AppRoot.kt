@@ -3588,8 +3588,14 @@ private fun HeadWaveIcon(diameter: androidx.compose.ui.unit.Dp, tint: Color) {
         val style = androidx.compose.ui.graphics.drawscope.Stroke(
             stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round,
         )
-        val headCx = w * 0.34f
-        val headCy = h * 0.32f
+        // 这套锚点（头 0.34w / 声波 0.58w / 肩 0.58h）画出来的**墨迹外接框不在方框正中**：
+        // 偏左 0.05w、偏下 0.0178h（几何推导，非目测）。外围那圈加载环是按**方框**居中的
+        // ⇒ 环一套上来就露馅："左边贴合、右边空一截"（⌀58 环下实测左 6.8dp / 右 10.6dp）。
+        // 故整体平移把墨迹摆正——**形状一个像素不动**，只改它在方框里的落点。
+        val ox = w * 0.05f
+        val oy = -h * 0.0178f
+        val headCx = w * 0.34f + ox
+        val headCy = h * 0.32f + oy
         // 头
         drawCircle(
             color = tint,
@@ -3603,12 +3609,14 @@ private fun HeadWaveIcon(diameter: androidx.compose.ui.unit.Dp, tint: Color) {
             startAngle = 180f,
             sweepAngle = 180f,
             useCenter = false,
-            topLeft = androidx.compose.ui.geometry.Offset(headCx - shoulderW / 2f, h * 0.58f),
+            topLeft = androidx.compose.ui.geometry.Offset(
+                headCx - shoulderW / 2f, h * 0.58f + oy,
+            ),
             size = androidx.compose.ui.geometry.Size(shoulderW, h * 0.70f),
             style = style,
         )
         // 右侧两道声波
-        val waveCx = w * 0.58f
+        val waveCx = w * 0.58f + ox
         listOf(w * 0.15f, w * 0.28f).forEach { r ->
             drawArc(
                 color = tint,
