@@ -145,10 +145,32 @@ fun PlaylistCover(vm: MainViewModel, pid: String, size: Dp, shape: Shape) {
     val chosenTrack = remember(pl?.coverAlbumId) {
         pl?.coverAlbumId?.let { aid -> tracks.firstOrNull { it.albumId == aid } }
     }
-    if (chosenTrack != null) {
-        CoverArt(chosenTrack, size, shape = shape, modifier = Modifier.shadowSm(shape))
+    // 2026-10-26：**只有用户显式设过自定义封面**才走新分支；
+    // 没设过 ⇒ 与改动前逐字相同（爱心 / 拼接 / 专辑封面三条老路一行未动）。
+    val customUri = pl?.coverUri?.takeIf { it.isNotBlank() }
+    when {
+        customUri != null -> PlaylistCustomCover(customUri, size, shape, fillToParent = false)
+        chosenTrack != null -> CoverArt(chosenTrack, size, shape = shape, modifier = Modifier.shadowSm(shape))
+        else -> CoverArtMosaic(tracks, size, shape = shape, modifier = Modifier.shadowSm(shape))
+    }
+}
+
+/**
+ * 歌单**自定义封面**（`file://` 本地图 或 `http(s)://` 链接）的**唯一渲染出口**。
+ *
+ * 三处调用点（列表封面 / 网格封面 / 详情大图）共用，避免同样的取图+占位写三遍。
+ * 图还没解码出来（或链接裂了）时铺一块**占位底色**，**不回退 mosaic**——回退会让用户
+ * 以为"没换成功"，而占位色明确表示"这里本该是一张图"。
+ */
+@Composable
+private fun PlaylistCustomCover(uri: String, size: Dp, shape: Shape, fillToParent: Boolean) {
+    val c = LocalOrganic.current
+    val bmp = rememberCandidateArt(uri, size)
+    val box = if (fillToParent) Modifier.fillMaxSize() else Modifier.size(size).shadowSm(shape).clip(shape)
+    if (bmp != null) {
+        Image(bitmap = bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = box)
     } else {
-        CoverArtMosaic(tracks, size, shape = shape, modifier = Modifier.shadowSm(shape))
+        Box(box.background(c.n200))
     }
 }
 
@@ -163,6 +185,7 @@ fun PlaylistCoverFill(vm: MainViewModel, pid: String, shape: Shape) {
     val chosenTrack = remember(pl?.coverAlbumId) {
         pl?.coverAlbumId?.let { aid -> tracks.firstOrNull { it.albumId == aid } }
     }
+    val customUri = pl?.coverUri?.takeIf { it.isNotBlank() }
     Box(
         Modifier
             .fillMaxWidth()
@@ -170,10 +193,10 @@ fun PlaylistCoverFill(vm: MainViewModel, pid: String, shape: Shape) {
             .shadowSm(shape)
             .clip(shape),
     ) {
-        if (chosenTrack != null) {
-            CoverArt(chosenTrack, 130.dp, shape = RoundedCornerShape(0.dp), fillToParent = true)
-        } else {
-            CoverArtMosaic(tracks, 130.dp, shape = RoundedCornerShape(0.dp), fillToParent = true)
+        when {
+            customUri != null -> PlaylistCustomCover(customUri, 130.dp, shape, fillToParent = true)
+            chosenTrack != null -> CoverArt(chosenTrack, 130.dp, shape = RoundedCornerShape(0.dp), fillToParent = true)
+            else -> CoverArtMosaic(tracks, 130.dp, shape = RoundedCornerShape(0.dp), fillToParent = true)
         }
     }
 }
@@ -776,6 +799,8 @@ private fun PlaylistDetail(vm: MainViewModel, pid: String) {
     val tracks = vm.playlistTrackList(pid)
     val (bg, fg) = coverPalette(((pid.hashCode() and 0x7fffffff) % 8) + 1)
     val chosenCover = vm.playlistCoverTrack(pid)
+    // 2026-10-26：用户自定义封面（file:// 本地图 / http(s) 链接）。为空 ⇒ 下面三条老路原样。
+    val customCoverUri = pl.coverUri.takeIf { it.isNotBlank() }
     // v1.2.0 #6: 歌单详情重建为专辑页样式(大封面+名+播放按钮+曲目行),但曲目行显各自专辑封面
     // (showCover=true,歌单跨专辑);大封面为用户手选 or 4 拼 mosaic(跨专辑拼各自封面)。
     LazyColumn(
@@ -798,6 +823,9 @@ private fun PlaylistDetail(vm: MainViewModel, pid: String) {
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
+                        // 自定义封面优先于"空歌单占位"——空歌单也能设封面，设了就显示。
+                        // （没设过的用户 customCoverUri == null，走下面三条**原有**分支。）
+                        customCoverUri != null -> PlaylistCustomCover(customCoverUri, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
                         tracks.isEmpty() -> OIcon(Lucide.ListMusic, 64.dp, fg.copy(alpha = 0.5f))
                         chosenCover != null -> CoverArt(chosenCover, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
                         else -> CoverArtMosaic(tracks, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
@@ -882,6 +910,17 @@ private fun PlaylistDetail(vm: MainViewModel, pid: String) {
         )
     }
 
+    // ⚠️ 相册选择器必须注册在下面 `if (vm.plCoverPickerFor == pid)` **之外**。
+    // 那个块只在对话框打开时才组合；把 launcher 放进去的话，点「从相册选择」→ 对话框先关
+    // → 该块离开组合 → launcher 注销 → **选图回调永远不回来**，表现为"点了没反应"。
+    // （AppRoot 的专辑封面那边踩过同一个坑，见其血泪注释。）
+    val plCoverPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) vm.setPlaylistCoverFromFile(pid, uri)
+        vm.plCoverPickerFor = null
+    }
+
     // ── cover picker: choose an album from the playlist's tracks ────────────
     if (vm.plCoverPickerFor == pid) {
         // Collect distinct albums present in the playlist.
@@ -898,19 +937,76 @@ private fun PlaylistDetail(vm: MainViewModel, pid: String) {
             title = { Text("选择封面", style = body(15f, FontWeight.ExtraBold, c.text)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // "Revert to mosaic" option
+                    // ── 2026-10-26 新增：自定义封面两种来源（file:// / http(s)://）────────
+                    val isLocalFile = pl.coverUri.startsWith("file://")
+                    val isLink = pl.coverUri.startsWith("http://") || pl.coverUri.startsWith("https://")
+                    // 「自动拼贴」= 恢复默认 ⇒ **两个字段都空**才算处于默认态
+                    // （设了自定义图时 coverAlbumId 已被清空，单看它会误判成"默认"）
+                    val isDefault = currentCover == null && pl.coverUri.isBlank()
+
+                    // ① 从相册选择（系统 Photo Picker）
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.setPlaylistCover(pid, null); vm.plCoverPickerFor = null }
+                            .clickable {
+                                plCoverPicker.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                    ),
+                                )
+                            }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        OIcon(Lucide.LayoutGrid, 18.dp, if (currentCover == null) c.accent else c.n500)
-                        Text("自动拼贴", style = body(14f, FontWeight.SemiBold, if (currentCover == null) c.accent else c.text), modifier = Modifier.weight(1f))
-                        if (currentCover == null) OIcon(Lucide.Check, 16.dp, c.accent)
+                        OIcon(Lucide.Photo, 18.dp, if (isLocalFile) c.accent else c.n500)
+                        Text("从相册选择", style = body(14f, FontWeight.SemiBold, if (isLocalFile) c.accent else c.text), modifier = Modifier.weight(1f))
+                        if (isLocalFile) OIcon(Lucide.Check, 16.dp, c.accent)
+                        else Spacer(Modifier.weight(1f))
+                    }
+
+                    // ② 图片链接（写法与专辑封面那边一致：FQN + 显式 colors）
+                    var linkUrl by remember { mutableStateOf("") }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = linkUrl,
+                            onValueChange = { linkUrl = it },
+                            label = { Text("图片链接", style = body(12f, FontWeight.Normal, c.n500)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            textStyle = body(13f, FontWeight.Normal, c.text),
+                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
+                                focusedBorderColor = c.accent, unfocusedBorderColor = c.n400,
+                                focusedLabelColor = c.accent, unfocusedLabelColor = c.n500,
+                            ),
+                        )
+                        androidx.compose.material3.TextButton(onClick = {
+                            if (linkUrl.isNotBlank()) {
+                                vm.setPlaylistCoverFromUrl(pid, linkUrl)
+                                vm.plCoverPickerFor = null
+                            }
+                        }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
+                    }
+
+                    // ③ 「自动拼贴」= **恢复默认**：两个字段一起清（专辑封面 + 自定义图/链接）
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { vm.clearPlaylistCover(pid); vm.plCoverPickerFor = null }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OIcon(Lucide.LayoutGrid, 18.dp, if (isDefault) c.accent else c.n500)
+                        Text("自动拼贴", style = body(14f, FontWeight.SemiBold, if (isDefault) c.accent else c.text), modifier = Modifier.weight(1f))
+                        if (isDefault) OIcon(Lucide.Check, 16.dp, c.accent)
                         else Spacer(Modifier.weight(1f))
                     }
                     for ((aid, pair) in albumOptions) {

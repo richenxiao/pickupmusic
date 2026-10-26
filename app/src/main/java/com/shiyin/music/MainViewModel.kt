@@ -6803,9 +6803,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { dao.renamePlaylist(id, name.trim()) }
     }
 
-    /** Set a playlist's cover to a chosen album, or null to revert to the auto mosaic. */
+    /**
+     * Set a playlist's cover to a chosen album, or null to revert to the auto mosaic.
+     *
+     * 2026-10-26：与自定义封面（[setPlaylistCoverFromFile] / [setPlaylistCoverFromUrl]）
+     * **互斥** —— 选了专辑封面就清掉自定义图/链接。否则自定义那层仍优先显示，
+     * 用户点了专辑却看不到变化（"点了没反应"）。
+     */
     fun setPlaylistCover(id: String, albumId: Long?) {
-        viewModelScope.launch(Dispatchers.IO) { dao.setPlaylistCover(id, albumId) }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setPlaylistCover(id, albumId)
+            if (albumId != null) dao.setPlaylistCoverUri(id, "")
+        }
+    }
+
+    /**
+     * 2026-10-26：设置歌单自定义封面（**从相册选的本地图片**）。
+     *
+     * 与 [setAlbumCoverFromFile] 同一条既有范式：**Photo Picker 给的 content:// 读权限是
+     * 临时的**（官方原文 "until the device is restarted"）——直接存 content:// 的话，
+     * 用户重启手机后封面就裂了。所以先 `copyTo` 到 app 私有目录，再存 `file://`。
+     *
+     * ⚠️ 只**读取**相册里那一张图 + 在私有目录写一份副本：不改 / 不移动 / 不删除相册原图，
+     * 也不碰任何音乐文件。
+     */
+    fun setPlaylistCoverFromFile(id: String, contentUri: android.net.Uri) {
+        viewModelScope.launch {
+            val fileUri: String? = withContext(Dispatchers.IO) {
+                runCatching {
+                    val ctx = getApplication<android.app.Application>()
+                    val dir = java.io.File(ctx.filesDir, "playlist_cover_override").apply { mkdirs() }
+                    // 同一歌单只保留最新一份副本（旧副本是这次覆盖之前的，已无引用）
+                    dir.listFiles()?.filter { it.name.startsWith("pl_${id}_") }?.forEach { it.delete() }
+                    val file = java.io.File(dir, "pl_${id}_${System.currentTimeMillis()}.jpg")
+                    val input = ctx.contentResolver.openInputStream(contentUri)
+                        ?: return@runCatching null
+                    input.use { i -> file.outputStream().use { o -> i.copyTo(o) } }
+                    "file://${file.absolutePath}"
+                }.getOrNull()
+            }
+            if (fileUri == null) {
+                showToast("封面保存失败", null)
+                return@launch
+            }
+            // 库写完 `playlistsFlow` 才推新值 ⇒ 界面拿到的一定是新 uri
+            // （不存在专辑那边"先失效缓存、再写库 → 取到旧图"的坑）。
+            // 两个字段一起提交：设了自定义图就清掉"从歌曲选的专辑封面"。
+            withContext(Dispatchers.IO) {
+                dao.setPlaylistCoverUri(id, fileUri)
+                dao.setPlaylistCover(id, null)
+            }
+            showToast("歌单封面已更新", null)
+        }
+    }
+
+    /**
+     * 设置歌单封面为**图片链接**（http/https）。
+     * 链接**不落盘** —— `ArtCache.decodeUri` 对 http(s) 走 `downloadBitmap` 自带的磁盘缓存。
+     */
+    fun setPlaylistCoverFromUrl(id: String, url: String) {
+        val u = url.trim()
+        if (!u.startsWith("http://") && !u.startsWith("https://")) {
+            showToast("请输入 http(s) 图片链接", null)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setPlaylistCoverUri(id, u)
+            dao.setPlaylistCover(id, null)
+        }
+        showToast("歌单封面已更新", null)
+    }
+
+    /** 恢复歌单默认封面（「我的喜欢」爱心 / 其他歌单拼接）：**两个字段一起清**。 */
+    fun clearPlaylistCover(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.setPlaylistCover(id, null)
+            dao.setPlaylistCoverUri(id, "")
+        }
+        showToast("已恢复默认封面", null)
     }
 
     fun deletePlaylist(id: String) {

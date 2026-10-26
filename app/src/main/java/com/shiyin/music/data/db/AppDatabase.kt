@@ -66,6 +66,11 @@ data class PlaylistEntity(
     // v3.0: nullable. When present, this album's cover is used as the playlist
     // cover instead of the auto-generated 2x2 mosaic. Null = mosaic/auto.
     val coverAlbumId: Long? = null,
+    // 2026-10-26：用户自定义封面。兼容两种来源（"从歌单内歌曲选封面"仍走上面的 coverAlbumId）：
+    //   file://      —— 相册选的本地图（**已落盘**：Photo Picker 的 content:// 读权限只到重启）
+    //   http(s)://   —— 粘贴的图片链接（不落盘，ArtCache.decodeUri 走 downloadBitmap 的盘缓存）
+    // 空串 = 未自定义 ⇒ 继续用默认封面（爱心 / 拼接）。**默认显示逻辑一行未动。**
+    val coverUri: String = "",
 )
 
 @Entity(tableName = "playlist_track", primaryKeys = ["playlistId", "mediaId"])
@@ -872,6 +877,10 @@ interface ShiyinDao {
     @Query("UPDATE playlist SET coverAlbumId = :albumId WHERE id = :id")
     suspend fun setPlaylistCover(id: String, albumId: Long?)
 
+    // playlist cover (2026-10-26): 用户自定义封面（file:// 本地图 / http(s) 链接）。空串 = 用默认。
+    @Query("UPDATE playlist SET coverUri = :uri WHERE id = :id")
+    suspend fun setPlaylistCoverUri(id: String, uri: String)
+
     @Query("DELETE FROM playlist_track WHERE playlistId = :id")
     suspend fun clearPlaylistTracks(id: String)
 
@@ -1186,7 +1195,7 @@ data class PlayEventKey(val mediaId: Long, val playedAt: Long)
         // v1.3.10: Agent 长期记忆（数据层 + FTS4 检索表）
         AgentMemoryEntity::class, AgentMemoryFtsEntity::class,
     ],
-    version = 25,
+    version = 26,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -1637,9 +1646,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 2026-10-26：歌单自定义封面。
+         *
+         * 只是**加一列**，既有行为不变——老行拿到空串 ⇒ 继续用默认封面（爱心 / 拼接）。
+         *
+         * ⚠️ 加字段这件事**四处必须同时改**，缺任何一处都在启动时崩：
+         *   ① `PlaylistEntity` 加字段  ② 本迁移对象  ③ `version` +1
+         *   ④ 在 `get()` 的 `addMigrations(...)` 链里**注册本对象**
+         *   （④ 最容易被漏：迁移写了但没注册，Room 报 "A migration from 25 to 26 was
+         *     required but not found"。本项目刻意不用 fallbackToDestructiveMigration，
+         *    所以是崩溃而非静默删库——宁可崩也不删用户数据。）
+         */
+        private val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playlist ADD COLUMN coverUri TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "shiyin.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
                 // 不使用 fallbackToDestructiveMigration：迁移失败时宁可崩溃也不要删全库。
                 // 之前该选项导致迁移异常时删除所有用户数据（排序、专辑名、播放历史等）。
                 .addCallback(object : Callback() {
