@@ -54,6 +54,18 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     /** Bumped on any queue mutation so snapshots recompose. */
     var queueVersion by mutableStateOf(0); private set
 
+    /**
+     * 当前队列的**自然顺序**（打乱前的那一份曲目表）——关掉随机时按它复原
+     * 「当前曲之后」的播放顺序。
+     *
+     * 只活在内存里：队列本身**不跨重启恢复**（已核实：全仓库没有恢复队列的逻辑），
+     * 所以它也不需要持久化。
+     */
+    private var naturalTracks: List<Track> = emptyList()
+
+    /** 本轮打乱用的种子——留痕便于复现同一轮；每换一次队列/每重排一次取一个新种子。 */
+    private var shuffleSeed: Long = 0L
+
     /** Kept in sync with the DataStore setting by the ViewModel. */
     var gaplessEnabled: Boolean = true
 
@@ -818,17 +830,33 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
         // v22: 拆分单曲从它自己的区间起点开始播（整轨文件坐标）。
         // v1.4.0: 被裁剪的条目，播放器时间轴从裁剪起点算起 → 相对起点恒为 0；
         // 未裁剪（普通曲目，或拆分但没标注区间）沿用文件绝对起点。
-        val startCarry = planProvider?.invoke(tracks[index])
-        val startPos = if (startCarry != null && runBounds.containsKey(tracks[index].id)) {
+        val startTrack = tracks[index]
+        val startCarry = planProvider?.invoke(startTrack)
+        val startPos = if (startCarry != null && runBounds.containsKey(startTrack.id)) {
             0L
         } else {
             startCarry?.let { SplitCarry.startMsOf(it) } ?: 0L
         }
-        c.setMediaItems(tracks.map(::buildItem), index, startPos)
+        // ── 随机播放：**队列顺序本身就是随机顺序**（起播曲居首）────────────────
+        // 不用 Media3 的 shuffleModeEnabled：`Player` 接口上只有开关、**没有自定义
+        // ShuffleOrder**（javap 实证），而 Media3 自带随机是全排列、REPEAT_OFF 下走到
+        // 排列末尾就停 ⇒ 起播曲在排列里位置之前的那些歌这一轮播不到。顺序自己管就没这问题，
+        // 且队首恰是起播曲 ⇒ 既有的"播到底回绕到第 0 首"自动变成"回到这一轮开头"。
+        naturalTracks = tracks
+        val orderIds = if (shuffleFlag && tracks.size > 1) {
+            shuffleSeed = java.util.Random().nextLong()
+            ShuffleOrder.startFirstPermutation(tracks.map { it.id }, startId, shuffleSeed)
+        } else {
+            tracks.map { it.id }
+        }
+        val byId = tracks.associateBy { it.id }
+        val startIdx = orderIds.indexOf(startTrack.id).coerceAtLeast(0)
+        c.setMediaItems(orderIds.mapNotNull { byId[it]?.let(::buildItem) }, startIdx, startPos)
         // Pending manual-queue items survive a context switch (v1.7 semantics).
         manualQueue.removeAll { it.id == startId }
-        manualQueue.forEachIndexed { i, t -> c.addMediaItem(index + 1 + i, buildItem(t)) }
-        c.shuffleModeEnabled = shuffleFlag && key == null
+        manualQueue.forEachIndexed { i, t -> c.addMediaItem(startIdx + 1 + i, buildItem(t)) }
+        // 恒 false：随机顺序已经写在队列里，Media3 再插一脚会叠出**第二层**排列。
+        c.shuffleModeEnabled = false
         c.prepare()
         currentId = startId
         queueVersion++
@@ -988,6 +1016,12 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
         val c = controller ?: return
         val cur = currentId ?: return
         if (tracks.none { it.id == cur }) return
+        // 随机态：**保住现有顺序**（那正是用户这一轮听到的顺序），只剔除已删、新增随机插
+        // 到当前曲之后 —— 走增量、当前曲不动（见 syncQueueShuffled）。
+        // 非随机态：顺序要按自然序重排（专辑曲序/热度序可能变了），可能连「当前曲之前的
+        // 条目」都要挪 ⇒ **增量做不到，退回整队重建**（本方法既有实现，逐字保留）。
+        if (shuffleFlag) { syncQueueShuffled(tracks); return }
+        naturalTracks = tracks
         val newIds = tracks.map { it.id.toString() }
         val oldIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
         if (newIds == oldIds) return
@@ -1006,6 +1040,40 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
         c.prepare()
         c.playWhenReady = wasPlaying
         queueVersion++
+    }
+
+    /**
+     * 随机态下的 resync：**保住现有队列顺序**（用户正在听的就是这一轮），只做到两件事：
+     *  · 已从库里消失的曲目**剔除**；
+     *  · 新增的曲目**随机插进「当前曲之后」的剩余部分**（不打断正在播的这一轮）；
+     *  · 手动加队的条目不动（它们不受库变化影响）；
+     *  · **当前曲与它之前的条目一律不碰** ⇒ 不重置、不重新 prepare、不顿挫。
+     * 全程走增量 API（[replaceTail]），不触发整队重建。
+     */
+    private fun syncQueueShuffled(tracks: List<Track>) {
+        val c = controller ?: return
+        val curIdx = c.currentMediaItemIndex
+        if (curIdx < 0) return
+        naturalTracks = tracks
+        val manualIds = manualQueue.map { it.id }.toSet()
+        val aliveIds = tracks.map { it.id }.toSet()
+        val oldItems = (curIdx + 1 until c.mediaItemCount).map { c.getMediaItemAt(it) }
+        val kept = oldItems.filter { mi ->
+            val id = mi.mediaId.toLongOrNull()
+            id == null || id in aliveIds || id in manualIds
+        }
+        val knownIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
+        val added = tracks.filter { it.id.toString() !in knownIds }
+        if (kept.size == oldItems.size && added.isEmpty()) return   // 无变化：一个字都不动
+        val newTail: List<MediaItem> = if (added.isEmpty()) kept else {
+            computeRunBounds(tracks)   // 新增条目可能带裁剪区间，buildItem 需要最新的 runBounds
+            val rnd = java.util.Random(java.util.Random().nextLong())
+            val ins = ArrayList<MediaItem>(kept.size + added.size)
+            ins.addAll(kept)
+            for (t in added) ins.add(rnd.nextInt(ins.size + 1), buildItem(t))
+            ins
+        }
+        replaceTail(newTail)
     }
 
     fun stopAndClear() {
@@ -1289,14 +1357,59 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
         c.play()
     }
 
+    /**
+     * 播放页的随机开关。**重排只发生在「当前曲之后」**——当前曲不重置、不重新 prepare、
+     * 不顿挫（见表 [reshuffleTail]）。
+     */
     fun toggleShuffle() {
         shuffleFlag = !shuffleFlag
-        controller?.shuffleModeEnabled = shuffleFlag && queueKey == null
+        reshuffleTail()
     }
 
+    /**
+     * 同 [toggleShuffle]。**已经是目标值就什么都不做**——多个入口（播放专辑/歌单/歌手页）
+     * 会在装载前重复调它，幂等才不会白重排一次队列。
+     */
     fun setShuffle(on: Boolean) {
+        if (shuffleFlag == on) return
         shuffleFlag = on
-        controller?.shuffleModeEnabled = on && queueKey == null
+        reshuffleTail()
+    }
+
+    /**
+     * 按当前 [shuffleFlag] 重排「当前曲**之后**」的条目。
+     *
+     * · **增量 API**：`removeMediaItems` + `addMediaItems`，且只动"当前曲之后"的下标
+     *   ⇒ 当前曲下标不变、不会被重新 prepare ⇒ **不打断播放**；
+     * · 手动加队的条目**恒在当前曲之后、相对顺序不变**（排在重排段的头部）；
+     * · 关掉随机 = 尾部回到 [naturalTracks] 的**自然顺序**，当前曲之后接着自然顺序播；
+     * · 打乱只在这一层进行，而队列里已经是各 run 的**代表条目**（调用方先 collapseSplitRuns）
+     *   ⇒ 分轨的相邻段不会被拆散。
+     */
+    private fun reshuffleTail() {
+        val c = controller ?: return
+        val cur = currentId ?: return
+        if (c.currentMediaItemIndex < 0) return
+        val manualIds = manualQueue.map { it.id }
+        val byId = naturalTracks.associateBy { it.id }
+        val restIds = naturalTracks.map { it.id }.filter { it != cur && it !in manualIds }
+        val ordered = if (shuffleFlag) {
+            shuffleSeed = java.util.Random().nextLong()
+            ShuffleOrder.startFirstPermutation(restIds, null, shuffleSeed)
+        } else {
+            restIds
+        }
+        replaceTail(manualQueue.map(::buildItem) + ordered.mapNotNull { byId[it]?.let(::buildItem) })
+    }
+
+    /** 用增量 API 只替换「当前曲之后」的条目——当前曲与它之前的条目一律不碰。 */
+    private fun replaceTail(newTail: List<MediaItem>) {
+        val c = controller ?: return
+        val curIdx = c.currentMediaItemIndex
+        if (curIdx < 0) return
+        if (c.mediaItemCount > curIdx + 1) c.removeMediaItems(curIdx + 1, c.mediaItemCount)
+        if (newTail.isNotEmpty()) c.addMediaItems(curIdx + 1, newTail)
+        queueVersion++
     }
 
     fun cycleRepeat() {
