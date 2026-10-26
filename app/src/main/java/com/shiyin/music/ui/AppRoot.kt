@@ -908,6 +908,7 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                         label = src,
                         active = src == curSrc,
                         enabled = true,
+                        icon = lyricsSourceIcon(src),
                     ) {
                         vm.lyricsSourcePicker = false
                         vm.rematchSource(src)
@@ -918,17 +919,31 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                     label = "agent websearch",
                     active = curSrc == "agent websearch",
                     enabled = agentReady,
+                    // 拾光 logo（用户指定）
+                    icon = androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_agent),
                 ) {
                     vm.lyricsSourcePicker = false
                     vm.rematchWithAgentWeb()
                 }
                 // ── 本地 .lrc 文件(预览卡 Idle/Failed 态的快捷入口保留,此处为常驻入口) ──
-                SourcePickerRow(label = "本地 lrc 文件", active = false, enabled = pickTarget != null) {
+                SourcePickerRow(
+                    label = "本地 lrc 文件",
+                    active = false,
+                    enabled = pickTarget != null,
+                    // 「文本文件」——.lrc 就是一个文本文件，语义直接对应
+                    icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.FileText),
+                ) {
                     vm.lyricsSourcePicker = false
                     lrcPicker.launch(arrayOf("*/*"))
                 }
                 // ── 粘贴导入(原"导入歌词文本"根菜单行并入此处) ──
-                SourcePickerRow(label = "导入歌词文本", active = false, enabled = true) {
+                SourcePickerRow(
+                    label = "导入歌词文本",
+                    active = false,
+                    enabled = true,
+                    // 「手输/粘贴文本」——本图标集里没有 clipboard/paste 类，铅笔是语义最贴的
+                    icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.Pencil),
+                ) {
                     vm.lyricsSourcePicker = false
                     vm.lyricsImportDialog = true
                 }
@@ -938,6 +953,23 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
             DialogActionsRow(listOf(DialogAction("取消") { vm.lyricsSourcePicker = false }))
         },
     )
+}
+
+/**
+ * 歌词源名 → 行首图标。
+ *
+ * 内置三家有**现成的品牌图标**（2026-10-26 用户提供：LRCLIB / 网易云音乐 / LrcShare），
+ * 原色渲染——**不 tint**，品牌色本身就是识别度（置灰时由 [SourcePickerRow] 统一转 n400）。
+ * 用户自定义源没有品牌图 ⇒ 给中性的「数据源」图标，避免与内置三家的品牌图混淆。
+ * 名字必须与 [com.shiyin.music.data.lyrics.LyricsFetcher.SOURCES] 里的字面量逐字一致。
+ */
+@Composable
+private fun lyricsSourceIcon(src: String): androidx.compose.ui.graphics.painter.Painter = when (src) {
+    "LRCLIB" -> androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_lyrics_lrclib)
+    "网易云音乐" -> androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_lyrics_netease)
+    com.shiyin.music.data.lyrics.LyricsFetcher.LRCSHARE ->
+        androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_lyrics_lrcshare)
+    else -> androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.Database)
 }
 
 /** v1.3.x: 歌词来源弹窗的选项行——激活项浅橙高亮底+强调色文字+勾(选择效果),
@@ -950,6 +982,11 @@ internal fun SourcePickerRow(
     label: String,
     active: Boolean,
     enabled: Boolean,
+    /**
+     * 行首图标。**不染色**（品牌图标自带配色，染了就没品牌识别）；
+     * 置灰时统一 tint 成 n400。null = 不占位（AgentScreen 复用本行时沿用老样式）。
+     */
+    icon: androidx.compose.ui.graphics.painter.Painter? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalOrganic.current
@@ -965,10 +1002,22 @@ internal fun SourcePickerRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // v1.3.10 需求 A31(二改):**去掉每源图标**——验收指出"图标跟供应商完全无关",
-        // 语义图标反而误导。改成用户给的方案:**选中项前面一个实心圆点**。
+        // 泛化语义图标反而误导。改成用户给的方案:**选中项前面一个实心圆点**。
         // 非选中项保留等宽空位(9dp),保证所有标签左缘对齐。
+        // 2026-10-26：品牌图标补齐后按用户要求**加回图标**——但加的是**每源专属**图标
+        // （LRCLIB/网易云/LrcShare 品牌图、拾光 logo、文件/文本图标），
+        // 正是当年缺的那种"跟供应商有关"的图标。**圆点保留不动**：选中态的表达是 A31
+        // 定过的，不因为加图标而改。
         Box(Modifier.size(9.dp), contentAlignment = Alignment.Center) {
             if (active) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
+        }
+        if (icon != null) {
+            Image(
+                painter = icon,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+                colorFilter = if (enabled) null else androidx.compose.ui.graphics.ColorFilter.tint(c.n400),
+            )
         }
         Text(
             label,

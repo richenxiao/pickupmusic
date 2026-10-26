@@ -653,21 +653,10 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
         else -> artFg
     }
     val context = LocalContext.current
-    val pickTarget = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                val name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "导入.lrc"
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
-                if (text != null) vm.importLrcContent(name, text, pickTarget.longValue)
-            } catch (_: Exception) {
-            }
-        }
-    }
-    val launchPicker = {
-        pickTarget.longValue = track.id
-        lrcPicker.launch(arrayOf("*/*"))
-    }
+    // 2026-10-26：原「导入 .lrc」按钮连同它的 SAF 选择器（pickTarget / lrcPicker /
+    // launchPicker 三件套）一并删除——那颗 pill 已移除，这套管道再没有触发点，
+    // 留着就是死代码。导入入口现在只有一处：来源弹窗的「本地 lrc 文件」
+    // （AppRoot 的 LyricsSourcePickerDialog 里有它自己的独立选择器）。
 
     Column(
         Modifier
@@ -772,9 +761,10 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
                             style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
                         )
                     }
-                    // v1.3.10 需求 A32:三个按钮,「在线匹配歌词」放在**中间**
-                    // (用户定稿:"在他们中间加一个")。用 FlowRow 而不是 Row:
-                    // 三个 pill 在窄屏一行放不下时会自动换行,不挤爆卡片。
+                    // v1.3.10 需求 A32:「在线匹配歌词」放在**中间**(用户定稿:"在他们中间加一个")。
+                    // 用 FlowRow 而不是 Row:pill 在窄屏一行放不下时会自动换行,不挤爆卡片。
+                    // 2026-10-26:「导入 .lrc 文件」pill **删除**——「切换歌词来源」弹窗里
+                    // 已有常驻的「本地 lrc 文件」入口，同一能力不必摆两处（用户明确要求）。
                     androidx.compose.foundation.layout.FlowRow(
                         Modifier.padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -794,13 +784,6 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
                                 .clickable { vm.rematchAuto() }
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artFg)) }
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(btnBg)
-                                .clickable { launchPicker() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) { Text("导入 .lrc 文件", style = body(12.5f, FontWeight.Bold, artFg)) }
                     }
                 }
                 LyState.Idle -> {
@@ -809,6 +792,7 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
                         "按「歌名 + 歌手 + 时长」在线匹配，或导入同名 .lrc 文件",
                         style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
                     )
+                    // 2026-10-26:「导入 .lrc」pill 同样删除（同上——来源弹窗里有常驻入口）。
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier
@@ -817,13 +801,6 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
                                 .clickable { vm.matchLyricsManually() }
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artBg)) }
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(btnBg)
-                                .clickable { launchPicker() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) { Text("导入 .lrc", style = body(12.5f, FontWeight.Bold, artFg)) }
                     }
                 }
             }
