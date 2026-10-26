@@ -4,18 +4,22 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,9 +57,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1312,14 +1318,44 @@ fun PillButton(
 @Composable
 fun OrganicSwitch(checked: Boolean, onToggle: () -> Unit) {
     val c = LocalOrganic.current
-    val knobX by animateDpAsState(if (checked) 22.dp else 0.dp, tween(200), label = "knob")
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
+
+    // 切换用**带回弹**的曲线（y1>1 = 轻微过冲），按压用**纯缓出** —— 两种动作两种手感。
+    // 若都走同一条曲线，按下去会显得迟钝。
+    val knobX by animateDpAsState(
+        targetValue = if (checked) 22.dp else 0.dp,
+        animationSpec = tween(
+            durationMillis = 260,
+            easing = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f),
+        ),
+        label = "knob",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = if (pressed) tween(90) else spring(dampingRatio = 0.55f, stiffness = 700f),
+        label = "switchPress",
+    )
+
     Box(
         Modifier
             .width(52.dp)
             .height(30.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(999.dp))
             .background(if (checked) c.accent else c.n400)
-            .clickable(onClick = onToggle)
+            .clickable(interactionSource = interaction, indication = null) {
+                // 触感：按"切完之后的那个状态"给反馈（开→ToggleOn / 关→ToggleOff）。
+                // 部分国产 ROM 会截断或无感，加了没反应属正常，不当 bug 排查。
+                haptics.performHapticFeedback(
+                    if (checked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                )
+                onToggle()
+            }
             .padding(3.dp)
     ) {
         Box(

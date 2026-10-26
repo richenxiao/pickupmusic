@@ -131,6 +131,7 @@ import com.shiyin.music.ui.components.DialogAction
 import com.shiyin.music.ui.components.DialogActionsRow
 import com.shiyin.music.ui.components.FavIcon
 import com.shiyin.music.ui.components.OIcon
+import com.shiyin.music.ui.components.OrganicSlider
 import com.shiyin.music.ui.components.OrganicSwitch
 import com.shiyin.music.ui.components.PillButton
 import com.shiyin.music.ui.components.RoundCheck
@@ -1886,7 +1887,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     ) {
                         Text("小时", style = body(13f, FontWeight.Normal, c.n500), modifier = Modifier.width(36.dp))
                         // 连续滑块，无 steps → 无刻度点；取值时 roundToInt
-                        Slider(
+                        OrganicSlider(
                             value = h,
                             onValueChange = { h = it.roundToInt().toFloat().coerceIn(0f, 10f) },
                             valueRange = 0f..10f,
@@ -1904,7 +1905,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     ) {
                         Text("分钟", style = body(13f, FontWeight.Normal, c.n500), modifier = Modifier.width(36.dp))
                         // 连续滑块，无 steps → 无刻度点；取值时 roundToInt
-                        Slider(
+                        OrganicSlider(
                             value = m,
                             onValueChange = { m = it.roundToInt().toFloat().coerceIn(0f, 59f) },
                             valueRange = 0f..59f,
@@ -2025,7 +2026,10 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     // 分段控件下方那一条，不再在速度数字下面重复一遍。
                     // 连续滑块，无 steps → 无刻度点；onValueChange 内 0.05 量化
                     var sliderVal by remember { mutableFloatStateOf(vm.playbackSpeed) }
-                    androidx.compose.material3.Slider(
+                    // 注：动画指南 4.5 建议"拖动中只更新本地、松手才 setSpeed"以省掉每帧重组，
+                    // 但那会改变"拖动时实时听到变速"的行为——指南自己要求先确认产品预期，
+                    // 故本次**只换组件、不动提交时机**（保持原样实时生效）。
+                    OrganicSlider(
                         value = sliderVal,
                         onValueChange = {
                             val stepped = com.shiyin.music.playback.quantizeSpeed(it)

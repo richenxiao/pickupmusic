@@ -67,6 +67,7 @@ import com.shiyin.music.ui.components.EqBars
 import com.shiyin.music.ui.components.DialogAction
 import com.shiyin.music.ui.components.DialogActionsRow
 import com.shiyin.music.ui.components.OIcon
+import com.shiyin.music.ui.components.OrganicSlider
 import com.shiyin.music.ui.components.OrganicSwitch
 import com.shiyin.music.ui.components.PasswordField
 import com.shiyin.music.ui.components.PillButton
@@ -2397,7 +2398,7 @@ private fun EqualizerScreen(vm: MainViewModel, scrollStates: MutableMap<String, 
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(EQ_BAND_LABELS[i], style = body(12.5f, FontWeight.SemiBold, c.text), modifier = Modifier.width(56.dp))
-                        androidx.compose.material3.Slider(
+                        OrganicSlider(
                             value = drag ?: stored.toFloat(),
                             onValueChange = { drag = it },
                             onValueChangeFinished = {
@@ -2406,11 +2407,8 @@ private fun EqualizerScreen(vm: MainViewModel, scrollStates: MutableMap<String, 
                             },
                             valueRange = -1500f..1500f,
                             enabled = vm.equalizerOn,
-                            colors = androidx.compose.material3.SliderDefaults.colors(
-                                thumbColor = c.accent,
-                                activeTrackColor = c.accent,
-                                inactiveTrackColor = c.n200,
-                            ),
+                            // 均衡器原本用更浅的 n200 作未激活轨道色——传进去保住原观感
+                            inactiveTrackColor = c.n200,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
