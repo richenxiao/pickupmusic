@@ -502,7 +502,10 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                 if (kotlin.math.abs(d) > 0.5f) {
                     listState.animateScrollBy(
                         d.toFloat(),
-                        tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                        // 2026-10-26 跟行流畅度：240ms 在 60Hz 下只有 15 帧、最大单帧位移
+                        // 8.18dp（人眼阈值约 4dp）⇒ "一格一格跳"。700ms → 42 帧、单帧约 2.9dp。
+                        // 与下面正常跟行那处**保持一致**（打轴模式同样按行居中滚动）。
+                        tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                     )
                 }
             } else {
@@ -552,7 +555,12 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                     if (kotlin.math.abs(d) > 0.5f) {
                         listState.animateScrollBy(
                             d.toFloat(),
-                            tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            // 2026-10-26 跟行流畅度（用户："像只有 30 帧，不丝滑"）：
+                            // 240ms 在 60Hz 下只有 15 帧、最大单帧位移 8.18dp（人眼阈值约 4dp）
+                            // ⇒ "一格一格跳"。700ms → 42 帧、单帧约 2.9dp。
+                            // 安全：LaunchedEffect(activeI) 在 activeI 变化时会取消上一个协程，
+                            // 长动画只会平滑衔接，不会与下一行堆积。
+                            tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                         )
                     }
                 } else {
