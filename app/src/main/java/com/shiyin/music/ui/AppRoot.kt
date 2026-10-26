@@ -311,12 +311,14 @@ fun AppRoot(vm: MainViewModel) {
                     AnimatedContent(
                         targetState = contentKey,
                         transitionSpec = {
-                            // 交接式淡化 + 克制位移（动画指南 P0 + P1）。
+                            // 交接式淡化 + 位移（动画指南 P0 + P1，幅度已按实测反馈放宽）。
                             // P0：旧页先快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加的窗口
                             //     从 150ms 砍到 60ms（重叠期内两页仍都可见，只是窗口很短）。
                             // P1：位移方向由 routeDepth 判断（深度变大=前进→新页从右进）。
-                            //     进场只走 1/12 屏宽、退场走 1/24（视差）——够"感觉到动"，
-                            //     又不会在两页之间露出窗口底色。曲线/时长见 ui/theme/Motion.kt。
+                            //     幅度见 Motion.EnterSlideDiv / ExitSlideDiv（**越小位移越大**）。
+                            //     初版取 1/12 实测"一点都感觉不出来"，确认旧显示问题未复现后放宽到 1/6。
+                            // ⚠️ 此处历史上曾用过 slide 并被否决（"切换途中错误渲染前一页元素"），
+                            //     若该症状重现，直接删掉这两处 slide* 调用即可退回纯淡化。
                             val forward = routeDepth(targetState) >= routeDepth(initialState)
                             val dir = if (forward) 1 else -1
                             (fadeIn(
@@ -330,7 +332,7 @@ fun AppRoot(vm: MainViewModel) {
                                     durationMillis = Motion.EnterMs,
                                     easing = Motion.EmphasizedDecelerate,
                                 ),
-                                initialOffsetX = { dir * it / 12 },
+                                initialOffsetX = { dir * it / Motion.EnterSlideDiv },
                             )) togetherWith (fadeOut(
                                 animationSpec = tween(
                                     durationMillis = Motion.ExitMs,
@@ -341,7 +343,7 @@ fun AppRoot(vm: MainViewModel) {
                                     durationMillis = Motion.ExitMs,
                                     easing = Motion.EmphasizedAccelerate,
                                 ),
-                                targetOffsetX = { -dir * it / 24 },
+                                targetOffsetX = { -dir * it / Motion.ExitSlideDiv },
                             ))
                         },
                         label = "screen",

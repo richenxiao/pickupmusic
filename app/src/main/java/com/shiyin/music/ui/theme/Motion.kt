@@ -29,6 +29,15 @@ object Motion {
     /** 进场延迟。这段延迟就是"交接窗口"，让旧页先走一步，避免双层叠加。 */
     const val EnterDelayMs = 90
 
+    // ── 转场位移：单位是"屏宽的**分之一**"（**越小位移越大**）──
+    // 2026-10-26 实测反馈："动画优化一点都感觉不出来"。原因之一是原取 1/12（≈30dp）过于克制，
+    // 配着淡化看起来就是一次普通淡入。经确认"以前 slide 被否决的那个显示问题没有复现"后放宽。
+    /** 进场位移 = 屏宽 / 6（≈60dp@360dp 屏）——切页能看出"推进来"。 */
+    const val EnterSlideDiv = 6
+
+    /** 退场位移 = 屏宽 / 12 —— 取进场的一半，形成视差（老页退得慢，新页进得快）。 */
+    const val ExitSlideDiv = 12
+
     // ── 曲线：与 material3.tokens.MotionTokens 官方值逐位一致 ──
     /** 进场曲线（官方 EasingEmphasizedDecelerate） */
     val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)

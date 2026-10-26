@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -318,24 +320,37 @@ fun LibraryScreen(vm: MainViewModel) {
     AnimatedContent(
         targetState = subKey,
         transitionSpec = {
-            // 交接式淡化：旧页先快速退场，新页延迟进场。
-            // 原为 fadeIn(250) togetherWith fadeOut(90)——两页同时在场，且旧页 90ms 就淡完，
-            // 观感"闪一下"。现在双层半透明叠加的窗口从 150ms 砍到 **60ms**。
-            // （注：重叠期内两页**都还挺实**——进场用的 EmphasizedDecelerate 是"起步快"的
-            //  曲线，新页到 100ms 已约 35%。所以准确说法是"交叉窗口很短"，不是"看不见叠加"。）
-            // 曲线/时长见 ui/theme/Motion.kt（Material 3 官方 token）。
-            fadeIn(
+            // 交接式淡化 + 位移（与 AppRoot 那条同一套语言）。
+            // 淡化：旧页先快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加的窗口 150ms → 60ms。
+            // 位移：root↔详情 方向由 libRouteDepth 判断；幅度见 Motion.EnterSlideDiv
+            //      （**越小位移越大**）。此前这条只有淡化、没有位移——"点专辑/歌手"这条
+            //      最常走的转场因此看不出动效。
+            val forward = libRouteDepth(targetState) >= libRouteDepth(initialState)
+            val dir = if (forward) 1 else -1
+            (fadeIn(
                 animationSpec = tween(
                     durationMillis = Motion.EnterMs,
                     delayMillis = Motion.EnterDelayMs,
                     easing = Motion.EmphasizedDecelerate,
                 ),
-            ) togetherWith fadeOut(
+            ) + slideInHorizontally(
+                animationSpec = tween(
+                    durationMillis = Motion.EnterMs,
+                    easing = Motion.EmphasizedDecelerate,
+                ),
+                initialOffsetX = { dir * it / Motion.EnterSlideDiv },
+            )) togetherWith (fadeOut(
                 animationSpec = tween(
                     durationMillis = Motion.ExitMs,
                     easing = Motion.EmphasizedAccelerate,
                 ),
-            )
+            ) + slideOutHorizontally(
+                animationSpec = tween(
+                    durationMillis = Motion.ExitMs,
+                    easing = Motion.EmphasizedAccelerate,
+                ),
+                targetOffsetX = { -dir * it / Motion.ExitSlideDiv },
+            ))
         },
         label = "libSub",
     ) { key ->
@@ -2075,3 +2090,10 @@ private fun ArtistMergeDialog(vm: MainViewModel, name: String) {
         },
     )
 }
+
+/**
+ * 音乐库**内部**路由深度：只用来判断转场方向（`root` → 详情 = 前进，详情 → `root` = 后退）。
+ * 详情之间（专辑 ↔ 歌手）深度相同 → 视为前进，方向一致即可，不需要更细。
+ * 与 AppRoot 的 `routeDepth` 同构，但作用域是库内子路由，故各留一份。
+ */
+private fun libRouteDepth(key: String): Int = if (key == "root") 0 else 1
