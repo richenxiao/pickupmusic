@@ -153,6 +153,7 @@ import com.shiyin.music.ui.screens.PlayerScreen
 import com.shiyin.music.ui.screens.SearchScreen
 import com.shiyin.music.ui.screens.SettingsHost
 import com.shiyin.music.ui.theme.LocalOrganic
+import com.shiyin.music.ui.theme.Motion
 import kotlin.math.roundToInt
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -306,7 +307,24 @@ fun AppRoot(vm: MainViewModel) {
                     }
                     AnimatedContent(
                         targetState = contentKey,
-                        transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
+                        transitionSpec = {
+                            // 交接式淡化：旧页先快速退场，新页延迟进场。
+                            // 原为两页同时淡（250 入 / 150 出）⇒ 0~150ms 双层半透明叠加，
+                            // 元素密集的页面必然重影。现在重叠窗口压到 60ms，且重叠期间新页
+                            // 不透明度仅 0~15%，肉眼基本看不到叠加。曲线/时长见 ui/theme/Motion.kt。
+                            fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = Motion.EnterMs,
+                                    delayMillis = Motion.EnterDelayMs,
+                                    easing = Motion.EmphasizedDecelerate,
+                                ),
+                            ) togetherWith fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = Motion.ExitMs,
+                                    easing = Motion.EmphasizedAccelerate,
+                                ),
+                            )
+                        },
                         label = "screen",
                     ) { key ->
                         // v1.2.0 #6: 非歌手页加 statusBarsPadding(内容回到状态栏下);歌手页由 LibraryScreen 内部

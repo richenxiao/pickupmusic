@@ -113,6 +113,7 @@ import com.shiyin.music.ui.components.trackSubtitle
 import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.Caprasimo
 import com.shiyin.music.ui.theme.LocalOrganic
+import com.shiyin.music.ui.theme.Motion
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -303,6 +304,7 @@ private fun FastScrollRail(
 
 @Composable
 fun LibraryScreen(vm: MainViewModel) {
+    val c = LocalOrganic.current
     // 7-B: hoist the root LazyListState so AnimatedContent can tear down/rebuild
     // LibraryRoot across album/playlist/artist detail transitions without losing
     // the user's scroll position in the music library list.
@@ -315,12 +317,31 @@ fun LibraryScreen(vm: MainViewModel) {
     }
     AnimatedContent(
         targetState = subKey,
-        transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(90)) },
+        transitionSpec = {
+            // 交接式淡化：旧页先快速退场，新页延迟进场。
+            // 原为 fadeIn(250) togetherWith fadeOut(90)——两页同时在场，且旧页 90ms 就淡完，
+            // 观感"闪一下"。重叠窗口现在压缩到 60ms，且重叠期间新页不透明度仅 0~15%，
+            // 肉眼看不到双层叠加。曲线/时长见 ui/theme/Motion.kt（Material 3 官方 token）。
+            fadeIn(
+                animationSpec = tween(
+                    durationMillis = Motion.EnterMs,
+                    delayMillis = Motion.EnterDelayMs,
+                    easing = Motion.EmphasizedDecelerate,
+                ),
+            ) togetherWith fadeOut(
+                animationSpec = tween(
+                    durationMillis = Motion.ExitMs,
+                    easing = Motion.EmphasizedAccelerate,
+                ),
+            )
+        },
         label = "libSub",
     ) { key ->
         when {
-            key.startsWith("pl:") -> Box(Modifier.fillMaxSize().statusBarsPadding()) { PlaylistDetail(vm, key.removePrefix("pl:")) }
-            key.startsWith("alb:") -> Box(Modifier.fillMaxSize().statusBarsPadding()) { AlbumDetail(vm, key.removePrefix("alb:")) }
+            // 2026-10-26：详情页容器补**不透明底**——与 AppRoot 的每页 `background(c.bg)`
+            // 同一策略。缺它时转场期间（新旧页都在半透明）下层列表会透出来。
+            key.startsWith("pl:") -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) { PlaylistDetail(vm, key.removePrefix("pl:")) }
+            key.startsWith("alb:") -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) { AlbumDetail(vm, key.removePrefix("alb:")) }
             key.startsWith("art:") -> ArtistDetail(vm, key.removePrefix("art:"))  // 写真铺到 y=0,不加 statusBarsPadding
             else -> {
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
