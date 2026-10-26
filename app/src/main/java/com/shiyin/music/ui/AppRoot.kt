@@ -16,7 +16,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
@@ -308,22 +310,38 @@ fun AppRoot(vm: MainViewModel) {
                     AnimatedContent(
                         targetState = contentKey,
                         transitionSpec = {
-                            // 交接式淡化：旧页先快速退场，新页延迟进场。
-                            // 原为两页同时淡（250 入 / 150 出）⇒ 0~150ms 双层半透明叠加，
-                            // 元素密集的页面必然重影。现在重叠窗口压到 60ms，且重叠期间新页
-                            // 不透明度仅 0~15%，肉眼基本看不到叠加。曲线/时长见 ui/theme/Motion.kt。
-                            fadeIn(
+                            // 交接式淡化 + 克制位移（动画指南 P0 + P1）。
+                            // P0：旧页先快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加的窗口
+                            //     从 150ms 砍到 60ms（重叠期内两页仍都可见，只是窗口很短）。
+                            // P1：位移方向由 routeDepth 判断（深度变大=前进→新页从右进）。
+                            //     进场只走 1/12 屏宽、退场走 1/24（视差）——够"感觉到动"，
+                            //     又不会在两页之间露出窗口底色。曲线/时长见 ui/theme/Motion.kt。
+                            val forward = routeDepth(targetState) >= routeDepth(initialState)
+                            val dir = if (forward) 1 else -1
+                            (fadeIn(
                                 animationSpec = tween(
                                     durationMillis = Motion.EnterMs,
                                     delayMillis = Motion.EnterDelayMs,
                                     easing = Motion.EmphasizedDecelerate,
                                 ),
-                            ) togetherWith fadeOut(
+                            ) + slideInHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = Motion.EnterMs,
+                                    easing = Motion.EmphasizedDecelerate,
+                                ),
+                                initialOffsetX = { dir * it / 12 },
+                            )) togetherWith (fadeOut(
                                 animationSpec = tween(
                                     durationMillis = Motion.ExitMs,
                                     easing = Motion.EmphasizedAccelerate,
                                 ),
-                            )
+                            ) + slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = Motion.ExitMs,
+                                    easing = Motion.EmphasizedAccelerate,
+                                ),
+                                targetOffsetX = { -dir * it / 24 },
+                            ))
                         },
                         label = "screen",
                     ) { key ->
@@ -3680,4 +3698,18 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
             size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
         )
     }
+}
+
+/**
+ * 路由深度：**只用来判断转场方向**（深度变大 = 前进，变小 = 后退），
+ * 转场时决定位移朝左还是朝右。刻意只做粗粒度分层——够决定左右即可，不需要精确。
+ *
+ * 漏了某个 key 会落到 `else -> 0`，最坏情况是**方向反了**，不会崩。
+ */
+private fun routeDepth(key: String): Int = when {
+    key.startsWith("tab:") -> 0
+    key == "recent" || key == "stats" || key == "updates" || key == "agent" -> 1
+    key == "split" -> 1
+    key.startsWith("settings:") -> if (key == "settings:Root") 1 else 2
+    else -> 0
 }

@@ -320,8 +320,10 @@ fun LibraryScreen(vm: MainViewModel) {
         transitionSpec = {
             // 交接式淡化：旧页先快速退场，新页延迟进场。
             // 原为 fadeIn(250) togetherWith fadeOut(90)——两页同时在场，且旧页 90ms 就淡完，
-            // 观感"闪一下"。重叠窗口现在压缩到 60ms，且重叠期间新页不透明度仅 0~15%，
-            // 肉眼看不到双层叠加。曲线/时长见 ui/theme/Motion.kt（Material 3 官方 token）。
+            // 观感"闪一下"。现在双层半透明叠加的窗口从 150ms 砍到 **60ms**。
+            // （注：重叠期内两页**都还挺实**——进场用的 EmphasizedDecelerate 是"起步快"的
+            //  曲线，新页到 100ms 已约 35%。所以准确说法是"交叉窗口很短"，不是"看不见叠加"。）
+            // 曲线/时长见 ui/theme/Motion.kt（Material 3 官方 token）。
             fadeIn(
                 animationSpec = tween(
                     durationMillis = Motion.EnterMs,
