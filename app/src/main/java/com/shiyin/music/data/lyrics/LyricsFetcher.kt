@@ -156,11 +156,21 @@ object LyricsFetcher {
     private fun fetchLrclib(title: String, artist: String, album: String, durationSec: Long): String? {
         // Exact match endpoint first.
         val albumParam = if (album.isNotBlank() && album != "—") "&album_name=${enc(album)}" else ""
-        http(
-            "https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}" +
+        val exactUrl = { t: String ->
+            "https://lrclib.net/api/get?track_name=${enc(t)}&artist_name=${enc(artist)}" +
                 albumParam + "&duration=$durationSec"
-        )?.let { body ->
+        }
+        http(exactUrl(title))?.let { body ->
             pickLyric(JSONObject(body))?.let { return it }
+        }
+        // 2026-10-26：精确接口按**原始串**匹配，本地曲名带 `AAA（feat. XXX）` / `AAA feat. XXX`
+        // 而库里只记 `AAA` 时直接 0 条。剥掉出场歌手尾巴**再试一次同样的精确接口**——
+        // 只试一次，且不改变后面搜索兜底的顺序与判据。
+        val stripped = FeatNotation.strip(title)
+        if (stripped != title) {
+            http(exactUrl(stripped))?.let { body ->
+                pickLyric(JSONObject(body))?.let { return it }
+            }
         }
         // Search fallback with duration tolerance.
         searchLrclib(title, artist, durationSec, requireArtistMatch = false)?.let { return it }
@@ -324,29 +334,35 @@ object LyricsFetcher {
             android.util.Log.i("Lyrics", "lrcshare 跳过:目录里没有「$title / $artist」")
             return null
         }
-        // ③ 结构化搜索
-        val q = buildString {
-            append("${LrcShareApi.HOST}/v1/search?type=song")
-            append("&title=${enc(title)}")
-            // LrcShare 支持重复 artist 参数(AND)。只按明确的合作分隔符拆——
-            // 不拆 "/":AC/DC 这类乐队名不能误拆(规格 V)。
-            for (a in artist.split(Regex("""\s*[,,&、]\s*""")).map { it.trim() }.filter { it.isNotBlank() }
-                .ifEmpty { listOf(artist.trim()) }
-            ) append("&artist=${enc(a)}")
+        // ③ 结构化搜索：**先整串查（原行为），0 条才退主歌手重查一次**（见 lrcShareArtistVariants）
+        val items = firstNonEmptyQuery(lrcShareArtistVariants(artist)) { artistParam ->
+            val q = buildString {
+                append("${LrcShareApi.HOST}/v1/search?type=song")
+                append("&title=${enc(title)}")
+                // LrcShare 支持重复 artist 参数(AND)。只按明确的合作分隔符拆——
+                // 不拆 "/":AC/DC 这类乐队名不能误拆(规格 V)。
+                for (a in artistParam.split(Regex("""\s*[,,&、]\s*""")).map { it.trim() }.filter { it.isNotBlank() }
+                    .ifEmpty { listOf(artistParam.trim()) }
+                ) append("&artist=${enc(a)}")
+            }
+            val (searchCode, searchBody) = lrcShareGetWithSessionRetry(q)
+            when {
+                // 限流 ⇒ **硬失败**：立刻收手，**不退查**（退查只会把请求量放大一倍）
+                searchCode == 429 -> {
+                    android.util.Log.i("Lyrics", "lrcshare 被限流(429):本次放弃,不退避重试、也不退查")
+                    null
+                }
+                searchBody == null -> {
+                    android.util.Log.i("Lyrics", "lrcshare 搜索失败: HTTP $searchCode")
+                    null
+                }
+                else -> runCatching { JSONObject(searchBody).optJSONObject("data")?.optJSONArray("items") }
+                    .getOrNull()?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+            }
         }
-        val (searchCode, searchBody) = lrcShareGetWithSessionRetry(q)
-        if (searchCode == 429) {
-            android.util.Log.i("Lyrics", "lrcshare 被限流(429):本次放弃,不退避重试")
-            return null
-        }
-        if (searchBody == null) {
-            android.util.Log.i("Lyrics", "lrcshare 搜索失败: HTTP $searchCode")
-            return null
-        }
-        val items = runCatching { JSONObject(searchBody).optJSONObject("data")?.optJSONArray("items") }.getOrNull()
-        android.util.Log.i("Lyrics", "lrcshare 搜索: 候选 ${items?.length() ?: 0}")
+        android.util.Log.i("Lyrics", "lrcshare 搜索: 候选 ${items?.size ?: 0}")
         // 空结果是**正常业务结果**(小众人工曲库,命中本就是概率事件)——静默掉给下一个源
-        if (items == null || items.length() == 0) return null
+        if (items.isNullOrEmpty()) return null
         val picked = pickLrcShareCandidate(items, title, artist, album) ?: return null
         val id = picked.optString("id").takeIf { it.isNotBlank() } ?: return null
         android.util.Log.i("Lyrics", "lrcshare 选中 id=$id")
@@ -404,42 +420,121 @@ object LyricsFetcher {
     }
 
     /**
-     * LrcShare 候选评分。不盲目取第一条(规格 VI):
-     *  - title:完全相等 +50,归一化后互相包含 +40,都不满足 → 这一条直接淘汰;
-     *  - artist:完全相等 +40,归一化后互相包含 +30,全不中 +0;
-     *  - album 一致 +15(加分项,不强制——很多冷门曲没有专辑名)。
-     * 最低可信阈值 = title 命中 + artist 命中(40+30)。缺 artist 信息的候选
-     * (score 只来自 title)到不了阈值 → 同名异曲不会被误配。
+     * LrcShare 搜索的**歌手查询候选**（纯逻辑，单测直接打这里）：
+     * ① 原行为：整串（请求侧再按 `,,&、` 拆成多个 AND 参数）；
+     * ② 退查：**只用主歌手** —— 剥掉出场歌手尾巴（`AAA feat. XXX` → `AAA`），
+     *    再取第一个合作分隔符之前的部分（`AAA, XXX` → `AAA`）。刻意不拆 `/`（AC/DC）。
+     * 两者相同则只留一个 ⇒ 不会产生第二次请求。
+     *
+     * 第 ② 个什么时候用：见 [firstNonEmptyQuery] —— 整串查 **0 条**才退查。
+     * 起因：站方库常不记 featuring，本地带 `feat.` 时整串查直接 0 条。
      */
-    private fun pickLrcShareCandidate(items: JSONArray, title: String, artist: String, album: String): JSONObject? {
-        val tN = normText(title)
-        val aK = normArtist(artist)
-        val alN = normText(album)
+    internal fun lrcShareArtistVariants(artist: String): List<String> {
+        val full = artist.trim()
+        val main = FeatNotation.strip(full).split(Regex("""\s*[,,&、]\s*"""))
+            .firstOrNull()?.trim().orEmpty()
+        return listOfNotNull(
+            full.takeIf { it.isNotBlank() },
+            main.takeIf { it.isNotBlank() && it != full },
+        ).distinct()
+    }
+
+    /**
+     * 依次试每个查询串，**返回第一个非空结果**。查询函数由调用方注入 ⇒ 单测里换成假实现
+     * 就能覆盖全部分支（不引入新的 mock server 依赖）。
+     *
+     * 三条语义都要紧：
+     *  · 命中即返回 ⇒ **不退查**（不多发请求，站方有 WAF：100 次/10 秒封 IP）；
+     *  · 0 条 ⇒ 试下一个（**最多一次**退查，不无限重试）；
+     *  · `query` 返回 **null = 硬失败**（限流 429 / 网络错）⇒ 返回 null **立即收手**，
+     *    **不**退查 —— 限流时退查会把请求量放大一倍，正是要避免的。
+     */
+    internal fun <T> firstNonEmptyQuery(
+        variants: List<String>,
+        query: (String) -> List<T>?,
+    ): List<T>? {
+        for (v in variants) {
+            val r = query(v) ?: return null
+            if (r.isNotEmpty()) return r
+        }
+        return null
+    }
+
+    /**
+     * LrcShare 候选挑选：逐条打分（[scoreLrcShareCandidate]），取最高分，
+     * **够不到阈值 70 就判无**（不盲目取第一条，规格 VI）——阈值 = 标题命中 + 歌手命中。
+     *
+     * 入参用 `List<JSONObject>` 而不是 `JSONArray`：打分本身已抽成不碰 JSON 的纯函数，
+     * 这里只做"取字段"的搬运，顺带让抽出来的部分能在 JVM 单测里跑
+     * （`org.json` 在单测里是空壳）。
+     */
+    private fun pickLrcShareCandidate(items: List<JSONObject>, title: String, artist: String, album: String): JSONObject? {
         var best: JSONObject? = null
         var bestScore = -1
-        for (i in 0 until items.length()) {
-            val it = items.optJSONObject(i) ?: continue
-            val rt = normText(it.optString("title"))
-            if (rt.isBlank()) continue
-            var score = 0
-            if (rt == tN) score += 50 else if (rt.contains(tN) || tN.contains(rt)) score += 40 else continue
+        for (it in items) {
             val rn = it.optJSONArray("artists")?.let { arr ->
                 (0 until arr.length())
                     .mapNotNull { k -> arr.optJSONObject(k)?.optString("name") }
                     .joinToString(" ")
             } ?: ""
-            val rK = normArtist(rn)
-            score += when {
-                rK.isBlank() -> 0
-                rK == aK -> 40
-                rK.contains(aK) || aK.contains(rK) -> 30
-                else -> 0
-            }
-            val al = normText(it.optJSONObject("album")?.optString("name").orEmpty())
-            if (alN.isNotBlank() && al.isNotBlank() && (al == alN || al.contains(alN) || alN.contains(al))) score += 15
+            val score = scoreLrcShareCandidate(
+                remoteTitle = it.optString("title"),
+                remoteArtists = rn,
+                remoteAlbum = it.optJSONObject("album")?.optString("name").orEmpty(),
+                title = title,
+                artist = artist,
+                album = album,
+            ) ?: continue          // 标题不沾 ⇒ 淘汰
             if (score > bestScore) { bestScore = score; best = it }
         }
         return best?.takeIf { bestScore >= 70 }
+    }
+
+    /**
+     * LrcShare 候选的**纯打分**（不碰 JSON，可直接单测）。
+     *
+     * 分档（阈值 70 = 标题命中 + 歌手命中，缺一不可）：
+     *  · 标题：归一后**完全相等 +50**；互相包含 **+40**；都不沾 → 返回 null **淘汰**；
+     *  · 歌手：拆成集合比对 —— 集合相等 **+40**；**有交集 +30**（主歌手命中即算）；
+     *    词级互相包含 **+30**（保底，等价于旧"双向包含"但作用在拆分后的词上）；全不中 +0；
+     *  · 专辑：一致 +15（加分项，很多冷门曲没有专辑名）。
+     *
+     * 为什么歌手改成集合：远端常把合作者拆成独立记录 `["AAA","XXX"]`，本地 tag 常是
+     * 一整串 `"AAA feat. XXX"`。旧的**整串双向包含**在这种形状下两边互不包含 ⇒ 只有标题分
+     * 50，够不到阈值 70 ⇒ **正确歌词被判无**。拆成集合取交集就没有这个问题，且"主歌手命中
+     * 即 ≥30"正是我们要的语义。
+     */
+    internal fun scoreLrcShareCandidate(
+        remoteTitle: String,
+        remoteArtists: String,
+        remoteAlbum: String,
+        title: String,
+        artist: String,
+        album: String,
+    ): Int? {
+        val tN = normText(title)
+        val rt = normText(remoteTitle)
+        if (rt.isBlank() || tN.isBlank()) return null
+        var score = when {
+            rt == tN -> 50
+            rt.contains(tN) || tN.contains(rt) -> 40
+            else -> return null
+        }
+        val aTokens = artistTokens(artist)
+        val rTokens = artistTokens(remoteArtists)
+        score += when {
+            rTokens.isEmpty() -> 0
+            rTokens == aTokens -> 40
+            aTokens.any { it in rTokens } -> 30
+            aTokens.any { a -> rTokens.any { r -> r.contains(a) || a.contains(r) } } -> 30
+            else -> 0
+        }
+        val alN = normText(album)
+        val al = normText(remoteAlbum)
+        if (alN.isNotBlank() && al.isNotBlank() && (al == alN || al.contains(alN) || alN.contains(al))) {
+            score += 15
+        }
+        return score
     }
 
     /**
@@ -536,8 +631,17 @@ object LyricsFetcher {
      * 正则提成 object 级常量:原实现每次调用都 Pattern.compile 两遍,
      * 20 条候选 × 多个字段 ≈ 每搜一次 200+ 次编译。
      */
-    private fun normText(s: String): String =
-        com.shiyin.music.data.search.FuzzySearch.normalize(BRACKET_SUFFIX.replace(s, ""))
+    /**
+     * 归一化。internal：歌词匹配的单测直接打这里（行为不因可见性改变）。
+     *
+     * 顺序：**先剥括号**（`AAA（feat. X）` 整段没了）→ **再剥无括号的 feat. 尾巴**
+     * （`AAA feat. X`）→ 最后走共享 normalize。两处都走 [FeatNotation] 这一个实现，
+     * 不再各写一套正则。
+     */
+    internal fun normText(s: String): String =
+        com.shiyin.music.data.search.FuzzySearch.normalize(
+            FeatNotation.strip(BRACKET_SUFFIX.replace(s, "")),
+        )
 
     /**
      * v1.3.9: 歌手名的**去标点**归一——在 [normText] 基础上再剥掉所有非字母数字字符
@@ -545,8 +649,24 @@ object LyricsFetcher {
      * 动机:多歌手串与变体写法里,分隔符差异(「PlayerJ/步步高先生」vs「Player J, 步步高先生」)
      * 会让双向包含判定失败 → 歌手闸门拒光候选 → 有歌词却报无。
      */
-    private fun normArtist(s: String): String =
+    internal fun normArtist(s: String): String =
         normText(s).filter { it.isLetterOrDigit() }
+
+    /** 多歌手串的分隔符：`/ , & ; 、` 与 `feat./ft./featuring`（出场歌手不是主歌手）。 */
+    private val ARTIST_SEP = Regex(
+        """\s*[/,，、;&＆]\s*|\s+(?:feat|featuring|ft)[.．]?\s+""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * 歌手串 → **归一化后的名字集合**（拆分再归一，顺序无关）。
+     *
+     * 为什么要拆：远端常把合作者拆成独立记录（`["AAA","XXX"]`），本地 tag 常写成
+     * 一整串（`"AAA feat. XXX"`）。整串双向包含在这种形状下必定失败 ⇒ 改用集合比对
+     * （见 [scoreLrcShareCandidate]）。主歌手 = 集合里的第一个（[artist] 拆分的首项）。
+     */
+    internal fun artistTokens(raw: String): Set<String> =
+        raw.split(ARTIST_SEP).map { normArtist(it) }.filter { it.isNotBlank() }.toSet()
 
     /** 两串的公共前缀长度(受控兜底的"歌手相似"判据)。 */
     private fun commonPrefixLen(a: String, b: String): Int {

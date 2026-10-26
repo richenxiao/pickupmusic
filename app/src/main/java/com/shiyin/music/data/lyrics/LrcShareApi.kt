@@ -131,15 +131,15 @@ object LrcShareApi {
             .filter { it.isLetterOrDigit() }
 
     /**
-     * **不带括号**的演唱者补充说明：`AAA feat. XXX` / `AAA ft. XXX` / `AAA featuring XXX`。
+     * 剥掉出场歌手尾巴（`AAA feat. XXX` / `AAA ft. XXX` / `AAA featuring XXX`）。
      *
-     * 只认 feat/ft/featuring 这三个词头 —— 不碰 `with`：`Dance with Me` 这类是歌名本身
-     * 的一部分，剥了会把完全不同的一首歌认成同一首。
+     * 实现已**收口到 [FeatNotation]**——全仓库唯一一份。此前这里自带一条正则，而三个源的
+     * 候选打分都不剥 feat.，正是"目录预筛放行、打分却匹配不上"的来源。
+     * 具体规则（ft 必须带点、绝不剥 with、数字后的 ft. 是长度单位…）见该文件。
      */
-    private fun stripFeat(s: String): String = FEAT.replace(s, " ").trim()
+    private fun stripFeat(s: String): String = FeatNotation.strip(s)
 
     private val BRACKET = Regex("""[(（\[【].*?[)）\]】]""")
-    private val FEAT = Regex("""\s*[(（\[]?\s*\b(?:feat|ft|featuring)\b\.?\s.*$""", RegexOption.IGNORE_CASE)
 
     // ── 目录响应解析（手写取键：本工程禁止 Gson 反射绑定，只用它的树 API）──────────
 
