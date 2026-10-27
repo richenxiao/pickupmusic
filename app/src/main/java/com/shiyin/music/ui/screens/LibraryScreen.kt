@@ -352,37 +352,25 @@ fun LibraryScreen(vm: MainViewModel) {
         AnimatedContent(
         targetState = subKey,
         transitionSpec = {
-            // 交接式淡化 + 位移（与 AppRoot 那条同一套语言）。
-            // 淡化：旧页先快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加的窗口 150ms → 60ms。
-            // 位移：root↔详情 方向由 libRouteDepth 判断；幅度见 Motion.EnterSlideDiv
-            //      （**越小位移越大**）。此前这条只有淡化、没有位移——"点专辑/歌手"这条
-            //      最常走的转场因此看不出动效。
-            val forward = libRouteDepth(targetState) >= libRouteDepth(initialState)
-            val dir = if (forward) 1 else -1
-            (fadeIn(
+            // J7（2026-10-27）：**去掉整页位移，只留淡化**。
+            // 用户："封面→详情页转场很好。但其他元素……转场效果场景有点太大了，不自然。
+            // 虽然丝滑但不自然。" 原因是两种运动叠在一起：共享元素（封面）是**点对点**的
+            // 形变，观感好；而整页 `slideInHorizontally` 让**整个场景**同时在横移。
+            // 现在让封面形变成为**唯一的运动主体**，页面本身只负责交接淡化
+            // （旧页快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加窗口 60ms）。
+            // ⚠️ 只改这一条：AppRoot 那条（跨 tab 切换）**保持不动**（用户明确要求）。
+            fadeIn(
                 animationSpec = tween(
                     durationMillis = Motion.EnterMs,
                     delayMillis = Motion.EnterDelayMs,
                     easing = Motion.EmphasizedDecelerate,
                 ),
-            ) + slideInHorizontally(
-                animationSpec = tween(
-                    durationMillis = Motion.EnterMs,
-                    easing = Motion.EmphasizedDecelerate,
-                ),
-                initialOffsetX = { dir * it / Motion.EnterSlideDiv },
-            )) togetherWith (fadeOut(
+            ) togetherWith fadeOut(
                 animationSpec = tween(
                     durationMillis = Motion.ExitMs,
                     easing = Motion.EmphasizedAccelerate,
                 ),
-            ) + slideOutHorizontally(
-                animationSpec = tween(
-                    durationMillis = Motion.ExitMs,
-                    easing = Motion.EmphasizedAccelerate,
-                ),
-                targetOffsetX = { -dir * it / Motion.ExitSlideDiv },
-            ))
+            )
         },
         label = "libSub",
     ) { key ->
