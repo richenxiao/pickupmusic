@@ -287,7 +287,10 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
     Box(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 22.dp, end = 22.dp, top = 0.dp, bottom = 8.dp),
+                // J9c（2026-10-27）：底留白 8 → **4dp**。用户："顶栏能不能再削矮一点，
+                // 只要不超过歌手名位置。" 只收底部留白（标题自身行高不动）⇒ 顶栏整体矮 4dp、
+                // 歌词列表上移 4dp；标题与返回键的相对关系（A33 / I5 定的）逐字未动。
+                .padding(start = 22.dp, end = 22.dp, top = 0.dp, bottom = 4.dp),
         ) {
             // v1.3.10 需求 A33(第2版,真机实测反馈):**标题居中 + 返回键不挪位**。
             // 第1版在左侧加 38dp 占位让标题居中,却把返回键一并推右了(真机实测:
@@ -915,12 +918,36 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
             // 遮罩让文字**淡出到背景色**：视觉上是自然消失，而不是被刀切。
             // ⚠️ 方向与底部那条**正好相反**：顶部不透明 → 下方透明。
             // 纯绘制、零性能开销、**不动任何布局/滚动逻辑**（文档第二步的"限制滚动"等反馈再定）。
+            // J9a/J9b（2026-10-27）——用户装机后三条反馈里的前两条：
+            //  ① "第一行不该有渐隐，它不可能往上挤" ⇒ 遮罩**只在列表已滚离顶部时才出现**。
+            //     判据读 firstVisibleItemIndex / firstVisibleItemScrollOffset；**在 graphicsLayer
+            //     的 lambda 里读**属于绘制期读取 ⇒ 不触发重组（与上面那条"重组风暴"的教训一致）。
+            //  ② "渐隐感觉加太多了" ⇒ 高度 90 → **64dp**，并改用 colorStops 让渐变更"陡"
+            //     （到 50% 处已全透明 ⇒ 真正的渐变带 ≈32dp，不再铺满整条）。
+            // （第三条"顶栏削矮"见上方 header 的 padding。）
+            val topFadeVisible by remember {
+                androidx.compose.runtime.derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            val topFadeAlpha = androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (topFadeVisible) 1f else 0f,
+                animationSpec = tween(180),
+                label = "lyricsTopFade",
+            )
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(90.dp)
+                    .height(64.dp)
                     .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(safeBg, safeBg.copy(alpha = 0f)))),
+                    .graphicsLayer { alpha = topFadeAlpha.value }
+                    .background(
+                        Brush.verticalGradient(
+                            0f to safeBg,
+                            0.5f to safeBg.copy(alpha = 0f),
+                            1f to safeBg.copy(alpha = 0f),
+                        )
+                    ),
             )
         } // 渐隐遮罩包裹 Box 闭合
 
