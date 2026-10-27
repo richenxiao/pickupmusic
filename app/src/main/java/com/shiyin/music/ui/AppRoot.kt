@@ -919,8 +919,14 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                     label = "agent websearch",
                     active = curSrc == "agent websearch",
                     enabled = agentReady,
-                    // 拾光 logo（用户指定）
-                    icon = androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_agent),
+                    // 拾光 logo（用户指定）。**必须按主题选变体**——用户做了两版：
+                    // `agent_brand`（浅色主题：米白盘）/ `agent_brand_dark`（深色主题：黑胶盘）。
+                    // 此前这里用的是 `ic_agent`（纯黑 #000000）⇒ 深色主题下**认不清**（用户实测）。
+                    // 同一套选法见 AgentScreen 的品牌标（`:2490`）。
+                    icon = androidx.compose.ui.res.painterResource(
+                        if (c.isDark) com.shiyin.music.R.drawable.agent_brand_dark
+                        else com.shiyin.music.R.drawable.agent_brand,
+                    ),
                 ) {
                     vm.lyricsSourcePicker = false
                     vm.rematchWithAgentWeb()
@@ -997,20 +1003,17 @@ internal fun SourcePickerRow(
             // v1.3.10 需求 A31:选中态加实——底色 a100→a200。
             .background(if (active) c.a200 else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 11.dp),
+            // ⚠️ **零水平内边距**——这是 A31 就定下的：行内容（图标）必须与弹窗标题左缘对齐。
+            // 后来代码漂成了 horizontal = 10.dp，而弹窗标题另有一层 TextPadding ⇒ 图标比标题
+            // 右缩 10dp。2026-10-27 用户："图标应该是和标题对齐的，你空那么多干嘛" ⇒ 改回 0。
+            .padding(vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // v1.3.10 需求 A31(二改):**去掉每源图标**——验收指出"图标跟供应商完全无关",
-        // 泛化语义图标反而误导。改成用户给的方案:**选中项前面一个实心圆点**。
-        // 非选中项保留等宽空位(9dp),保证所有标签左缘对齐。
-        // 2026-10-26：品牌图标补齐后按用户要求**加回图标**——但加的是**每源专属**图标
-        // （LRCLIB/网易云/LrcShare 品牌图、拾光 logo、文件/文本图标），
-        // 正是当年缺的那种"跟供应商有关"的图标。**圆点保留不动**：选中态的表达是 A31
-        // 定过的，不因为加图标而改。
-        Box(Modifier.size(9.dp), contentAlignment = Alignment.Center) {
-            if (active) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
-        }
+        // 2026-10-27（用户："为什么移动位置？图标应该是和标题对齐的"）：
+        // 行首**不再留 9dp 的圆点空位**。加回图标后左侧变成「空位 + 图标 + 两处间距」，
+        // 标签被整体推右、留白刺眼。现在：**图标贴行首** → 标签紧随其后 →
+        // **选中圆点移到行尾**（A31 定的"实心圆点=选中"语义保留，只换位置，零浪费）。
         if (icon != null) {
             Image(
                 painter = icon,
@@ -1033,6 +1036,9 @@ internal fun SourcePickerRow(
             ),
             modifier = Modifier.weight(1f),
         )
+        // 选中圆点：A31 定的"实心圆点=选中"语义**保留**，只是从行首挪到**行尾**
+        // —— 行首那个位置要让给品牌图标，且不再需要"等宽空位"来对齐标签。
+        if (active) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
     }
 }
 
