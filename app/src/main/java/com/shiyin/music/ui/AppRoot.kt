@@ -441,7 +441,10 @@ fun AppRoot(vm: MainViewModel) {
                     .padding(horizontal = 20.dp)
                     .padding(top = com.shiyin.music.ui.components.TopBarTop),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                // 2026-10-27（用户："最近播放的位置不要动，但调整一下这些功能中间的高度，
+                // 稍微调大一点点"）：条目间距 16 → 20dp。**首个条目（最近播放）位置不受影响**
+                // ——它由上方 BrandMark 的排布决定，这里只加大条目之间的间隙。
+                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     BrandMark()
                     // v4: sidebar restructured — 5 items, no file-management here.
                     // v1.3.x: Agent 提到"设置"前面(AI 是高频入口,不该排在最后),

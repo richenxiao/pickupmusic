@@ -908,12 +908,17 @@ private fun AgentModelSelector(vm: MainViewModel) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            OIcon(Lucide.ChevronDown, 14.dp, c.n500)
+            // 2026-10-27（用户："去掉 ^"）：胶囊右侧的下拉指示箭头去掉——胶囊本身就是可点按的
+            // 按钮，不再额外挂指示符。
         }
         androidx.compose.material3.DropdownMenu(
             open, { open = false },
             containerColor = c.surface,
-            modifier = Modifier.widthIn(min = 190.dp, max = 260.dp),
+            // 2026-10-27（用户："下拉的框需要是圆角的，且大小调整一下——现在比配置和模型展示的
+            // 区域（胶囊）大很多，给我缩小成合适的大小"）：圆角 16dp；宽度下限 190→150、
+            // 上限 260→200。
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            modifier = Modifier.widthIn(min = 150.dp, max = 200.dp),
         ) {
             // 标题行 + 最右刷新(真拉取,不是转个圈糊弄)
             Row(
@@ -935,12 +940,16 @@ private fun AgentModelSelector(vm: MainViewModel) {
                 )
             }
             for (m in models) {
-                com.shiyin.music.ui.SourcePickerRow(
-                    label = m,
-                    active = active?.model == m,
-                    enabled = true,
-                    onClick = { pick(m); open = false },
-                )
+                // 2026-10-27：`SourcePickerRow` 现在**零水平内边距**（为了让它贴左缘与弹窗
+                // 标题对齐），所以这里由调用方补一层 12dp——菜单项贴着下拉框边缘会显得很挤。
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    com.shiyin.music.ui.SourcePickerRow(
+                        label = m,
+                        active = active?.model == m,
+                        enabled = true,
+                        onClick = { pick(m); open = false },
+                    )
+                }
             }
         }
     }
