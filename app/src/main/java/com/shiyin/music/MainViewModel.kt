@@ -8582,6 +8582,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ── navigation helpers (mirror the prototype's setState calls) ─────────
+    /**
+     * J8/J12（2026-10-27）：**从别的 tab 跳进音乐库的子页**时置位。消费方是 LibraryScreen。
+     *
+     * 起因（用户实测）："首页它触发不了这个专辑封面的跳转（共享元素）"、"从播放页这个大封面
+     * 开始，如果点击封面进去这个专辑页面，它是不是也要做一个转变呢？"
+     *
+     * 根因：首页点专辑 / 播放页点封面 = **切 tab + 设 albumKey，同一帧完成** ⇒ LibraryScreen
+     * 是**新组合**的，它内部 AnimatedContent 的 initialState 已经等于 targetState（都是
+     * "alb:…"）⇒ **根本没有转场**，共享元素自然无从播放（列表侧的 `sharedBounds` 与详情侧
+     * 的那一对 key 从未"跨状态"出现过）。
+     *
+     * 现在：置位后 LibraryScreen **首帧先停在 root**，下一帧再放开到目标子页 ⇒ 内部转场真正
+     * 发生，封面从（此刻可见的）列表行长成详情大封面。库内导航（已经在本 tab）逐字不变。
+     *
+     * ⚠️ **不改变导航语义**：tab 照样切、albumKey 照样设，只是让音乐库这一帧的动画有机会发生。
+     */
+    var pendingLibraryReveal by mutableStateOf(false)
+
     fun openPlaylist(pid: String) {
         // v1.3.3 返回恢复:tab 即将从非 Library 切到 Library → 记来源(仅第一次离开,
         // 连续下钻歌手→专辑时不清,返回层层恢复仍回原 tab)。
@@ -8589,18 +8607,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // v1.3.15:不再顺手把 libChip 设成 "pls" —— 实测反馈"点我的喜欢再退出,歌单筛选
         // 被自动选中了"。歌单行在 chip==null 时本来就显示(见 LibraryScreen 的 chip==null
         // 分支),所以这里改选筛选既没必要、又会在退出后留下一个用户没选过的筛选态。
+        if (tab != Tab.Library) pendingLibraryReveal = true
         plId = pid; tab = Tab.Library
         settingsOpen = false; albumKey = null; artistKey = null
     }
 
     fun openArtist(name: String) {
         if (tab != Tab.Library && prevTab == null) prevTab = tab
+        if (tab != Tab.Library) pendingLibraryReveal = true
         artistKey = name; tab = Tab.Library
         settingsOpen = false; artistMerge = false; albumKey = null; plId = null
     }
 
     fun openAlbum(key: String) {
         if (tab != Tab.Library && prevTab == null) prevTab = tab
+        if (tab != Tab.Library) pendingLibraryReveal = true
         albumKey = key; albumEdit = false; tab = Tab.Library; settingsOpen = false
         // v4: mark album as "viewed" for 你的更新 (one-shot lifecycle)
         if (key.startsWith("aid:")) {
