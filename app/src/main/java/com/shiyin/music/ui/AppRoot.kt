@@ -913,6 +913,7 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                         enabled = true,
                         icon = lyricsSourceIcon(src),
                         iconSize = lyricsSourceIconSize(src),
+                        tintIcon = src !in listOf("LRCLIB", "网易云音乐", com.shiyin.music.data.lyrics.LyricsFetcher.LRCSHARE),
                     ) {
                         vm.lyricsSourcePicker = false
                         vm.rematchSource(src)
@@ -946,6 +947,7 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                     enabled = pickTarget != null,
                     // 「文本文件」——.lrc 就是一个文本文件，语义直接对应
                     icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.FileText),
+                    tintIcon = true,
                 ) {
                     vm.lyricsSourcePicker = false
                     lrcPicker.launch(arrayOf("*/*"))
@@ -957,6 +959,7 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                     enabled = true,
                     // 「手输/粘贴文本」——本图标集里没有 clipboard/paste 类，铅笔是语义最贴的
                     icon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.Pencil),
+                    tintIcon = true,
                 ) {
                     vm.lyricsSourcePicker = false
                     vm.lyricsImportDialog = true
@@ -1035,6 +1038,8 @@ internal fun SourcePickerRow(
      * 需要按实测补偿（见 [lyricsSourceIconSize]）——**框一样大 ≠ 看起来一样大**。
      */
     iconSize: androidx.compose.ui.unit.Dp = 17.dp,
+    /** 矢量图标随主题取色；品牌图保持原色。禁用时统一置灰。 */
+    tintIcon: Boolean = false,
     onClick: () -> Unit,
 ) {
     val c = LocalOrganic.current
@@ -1061,7 +1066,11 @@ internal fun SourcePickerRow(
                 painter = icon,
                 contentDescription = null,
                 modifier = Modifier.size(iconSize),
-                colorFilter = if (enabled) null else androidx.compose.ui.graphics.ColorFilter.tint(c.n400),
+                colorFilter = when {
+                    !enabled -> androidx.compose.ui.graphics.ColorFilter.tint(c.n400)
+                    tintIcon -> androidx.compose.ui.graphics.ColorFilter.tint(c.text)
+                    else -> null
+                },
             )
         }
         Text(
