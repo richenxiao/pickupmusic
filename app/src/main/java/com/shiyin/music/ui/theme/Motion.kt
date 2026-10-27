@@ -12,6 +12,26 @@ import androidx.compose.animation.core.CubicBezierEasing
  *  - EmphasizedDecelerate: 进场用，起步快、收尾缓
  *  - EmphasizedAccelerate: 退场用，起步缓、收尾快
  * 两者配对使用才有"呼吸感"，单用一个会显得生硬。
+ *
+ * ### K-A（2026-10-27）：**不要**再自己加"动画时长闸门"——Compose 已经自带
+ *
+ * 任务里要求"照 FlClash 的 `motionDuration` 加一道闸，系统『移除动画』开关一开就归零"，
+ * 并断言"本项目完全没有，属于无障碍缺陷"。**这个前提不成立**：
+ *
+ *  · Flutter **需要**手写这道闸（框架不管）；
+ *  · Compose **自带**：`androidx.compose.ui.MotionDurationScale` 这个 coroutine-context
+ *    元素由 Android 实现 `androidx.compose.ui.platform.MotionDurationScaleImpl` 提供，
+ *    它读的就是 `Settings.Global.ANIMATOR_DURATION_SCALE`。`Transition` / `Animatable` /
+ *    `animate*AsState` **全部**按它缩放播放时长 ⇒ 系统把动画缩放设成 0 时，
+ *    Compose 动画**自动**变成 0 时长。
+ *
+ *  证据（本仓库依赖里确认存在，非推测）：对 gradle 缓存中的 compose AAR 做只读扫描，
+ *  命中 `MotionDurationScale.class` / `MotionDurationScale$Key.class` /
+ *  `platform/MotionDurationScaleImpl.class`（compose-ui 1.8.2）。
+ *
+ * ⇒ 加闸门是**重复劳动**，还会让"时长"有两个真源（配置 + 系统），日后必然打架。
+ *   所以本文件**只加这条说明、不加代码**；真正要测的是"开了『移除动画』之后转场是否
+ *   瞬时完成"，那属于真机验收项。完整结论见 docs/requirements-live.md 的 K-A。
  */
 object Motion {
     // ── 时长：全部取自 Material 3 官方 duration 刻度 ──
