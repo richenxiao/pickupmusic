@@ -1,8 +1,9 @@
 package com.shiyin.music.data.lyrics
 
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -61,18 +62,38 @@ object LyricsFetcher {
 
     /** Returns raw lyric text (LRC or plain) or null when no match. */
     suspend fun fetch(source: String, title: String, artist: String, album: String, durationSec: Long): String? =
-        withContext(Dispatchers.IO) {
-            try {
-                when (source) {
-                    "LRCLIB" -> fetchLrclib(title, artist, album, durationSec)
-                    "网易云音乐" -> fetchNetease(title, artist, durationSec)
-                    LRCSHARE -> fetchLrcShare(title, artist, album, durationSec)
-                    // v1.3.10 需求 A29:用户自定义源(URL 模板 + JSON 路径)
-                    else -> customSource(source)?.let { fetchCustom(it, title, artist, album) }
-                }
-            } catch (_: Exception) {
-                null
+        // 2026-10-27（J1）：**必须是 runInterruptible，不能是 withContext**。
+        // 所有取词都是**阻塞式 HttpURLConnection**，协程取消**不会中断 socket**；
+        // 外层那个 `withTimeoutOrNull(4000)` 因此形同虚设 —— 更糟的是，卡住的那一层
+        // 因为"子协程还没结束"而**连超时都返回不了**（ScopeCoroutine 完成要等子协程），
+        // 于是 `awaitAll()` 被最慢的源拖死。这正是"网易云明明有也要十几秒"的根因。
+        // runInterruptible 在取消/超时时**真的 interrupt 线程** ⇒ socket 抛
+        // InterruptedIOException ⇒ 超时是真超时、取消是真取消（退避重试里的
+        // `Thread.sleep` 同样会被打断）。
+        runInterruptible(Dispatchers.IO) {
+            fetchBlocking(source, title, artist, album, durationSec)
+        }
+
+    /** [fetch] 的阻塞实现（runInterruptible 要求块内不可挂起）。 */
+    private fun fetchBlocking(
+        source: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationSec: Long,
+    ): String? =
+        try {
+            when (source) {
+                "LRCLIB" -> fetchLrclib(title, artist, album, durationSec)
+                "网易云音乐" -> fetchNetease(title, artist, durationSec)
+                LRCSHARE -> fetchLrcShare(title, artist, album, durationSec)
+                // v1.3.10 需求 A29:用户自定义源(URL 模板 + JSON 路径)
+                else -> customSource(source)?.let { fetchCustom(it, title, artist, album) }
             }
+        } catch (e: CancellationException) {
+            throw e          // 取消必须往上抛——不能被下面的"吞异常"吃掉
+        } catch (_: Exception) {
+            null
         }
 
     private fun http(
@@ -454,6 +475,16 @@ object LyricsFetcher {
             main.takeIf { it.isNotBlank() && it != full },
         ).distinct()
     }
+
+    /**
+     * 从"已到达的源结果"里按**源顺序**（= 优先级）取第一个。
+     *
+     * 2026-10-27（J1）：并发拉取后"谁先返回谁先进表"，**到达顺序与优先级无关**，
+     * 所以必须拿 [order] 重新排一遍再取 —— 否则会退化成"最快的源赢"，与
+     * "源顺序 = 优先级"的语义相反。空表返回 null（调用方据此判"全都没结果"）。
+     */
+    internal fun pickBySourceOrder(order: List<String>, arrived: Map<String, String>): Pair<String, String>? =
+        order.firstOrNull { arrived.containsKey(it) }?.let { it to arrived.getValue(it) }
 
     /**
      * 依次试每个查询串，**返回第一个非空结果**。查询函数由调用方注入 ⇒ 单测里换成假实现

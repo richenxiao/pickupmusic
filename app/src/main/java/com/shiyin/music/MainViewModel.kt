@@ -7184,33 +7184,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             listOf(sources[sourceIndex % sources.size])
         }
-        val results: List<Pair<String, String?>> = kotlinx.coroutines.coroutineScope {
+        val arrivedPlain = linkedMapOf<String, String>()   // src -> raw（**到达顺序**，非优先级）
+        var found: Pair<String, String>? = null
+        kotlinx.coroutines.coroutineScope {
             val scope = this
-            toTry.map { src ->
+            val chan = kotlinx.coroutines.channels.Channel<Pair<String, String?>>(toTry.size)
+            val jobs = toTry.map { src ->
                 scope.async(kotlinx.coroutines.Dispatchers.IO) {
+                    val t0 = System.currentTimeMillis()
                     val raw = runCatching {
                         kotlinx.coroutines.withTimeoutOrNull(perSourceMs) {
                             LyricsFetcher.fetch(src, track.title, track.artist, track.album, track.durationSec)
                         }
                     }.getOrNull()
-                    android.util.Log.i("Lyrics", "源 $src 返回 ${raw?.length ?: 0} 字（并发）")
-                    src to raw
+                    android.util.Log.i(
+                        "Lyrics",
+                        "源 $src 耗时 ${System.currentTimeMillis() - t0}ms 返回 ${raw?.length ?: 0} 字",
+                    )
+                    runCatching { chan.send(src to raw) }   // 被取消后再发会抛取消异常，忽略
                 }
-            }.awaitAll()
-        }
-        var syncedFound: Pair<String, String>? = null
-        var plainFound: Pair<String, String>? = null
-        for ((src, raw) in results) {
-            if (raw == null) continue
-            val parsed = LrcParser.parse(raw)
-            if (parsed.isEmpty) continue
-            if (parsed.synced) {
-                if (syncedFound == null) syncedFound = src to raw   // 源顺序 = 优先级
-            } else if (plainFound == null) {
-                plainFound = src to raw
             }
+            var received = 0
+            // 谁先带回**时间轴**谁先出；纯文本先暂存，不抢在带轴结果前面。
+            while (received < jobs.size && found == null) {
+                val (src, raw) = chan.receive()
+                received++
+                if (raw == null) continue
+                val parsed = LrcParser.parse(raw)
+                if (parsed.isEmpty) continue
+                if (parsed.synced) found = src to raw else arrivedPlain[src] = raw
+            }
+            jobs.forEach { it.cancel() }   // 已经够好 ⇒ 不等剩下的（runInterruptible 会真中断 socket）
         }
-        var found: Pair<String, String>? = syncedFound ?: plainFound
+        // 没有任何源给出带时间轴的歌词 ⇒ 退回纯文本，仍按**源顺序**取优先级最高的
+        if (found == null) found = LyricsFetcher.pickBySourceOrder(toTry, arrivedPlain)
         // v1.3.x: 旧 v2.0 DeepSeek 兜底已下线——硬编码的 deepseek-chat 模型名 2026-07 停用,
         // 该路径注定失败还拖慢级联;联网搜歌词改走 rematchWithAgentWeb(来源菜单手动选)。
         if (found == null) {
