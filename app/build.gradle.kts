@@ -32,7 +32,10 @@ android {
 
         // v1.5.0 伴唱 P0 Spike：onnxruntime-android 的 .so 体积大，spike 期间限定 arm64-v8a
         // （规格 §11 本就要求显式 abiFilters；正式取舍由 S4 体积实测后拍板）。
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // 本机模拟器验证：x86_64 模拟器装不上 arm64-only 包（INSTALL_FAILED_NO_MATCHING_ABIS）。
+        // 需要时在 gitignored 的 local.properties 写 EXTRA_ABI=x86_64 追加，仓库默认仍只有 arm64。
+        val extraAbi = props.getProperty("EXTRA_ABI", "").trim()
+        ndk { abiFilters += listOf("arm64-v8a") + if (extraAbi.isEmpty()) emptyList() else listOf(extraAbi) }
     }
 
     // v1.5.0 伴唱 P0 Spike：开发期把模型打进 APK（用户 2026-10-11 拍板，A57）。
