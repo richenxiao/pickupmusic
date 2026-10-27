@@ -95,8 +95,15 @@ object LyricsFetcher {
     ): Pair<Int, String?> {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
+            // 2026-10-27：**这两个值就是"歌词识别要等多久"的真正上限**。
+            // 原为 8000/8000 ⇒ 某个源卡住时最坏 8~16s；而 `matchOnline` 里那个
+            // `withTimeoutOrNull(4000)` **取消不了阻塞式的 HttpURLConnection 读**
+            // （协程取消不会中断 socket）⇒ 超时形同虚设，并发批次 `awaitAll()` 会一直
+            // 等到它自己结束 —— 用户实测"网易云明明有也要 8-10s"正是这么来的。
+            // 压到 3000/4000：让**阻塞调用本身**有界，与"每个源最多 4s"的设计意图对齐
+            // （读 4000 略等于 perSourceMs；歌词响应就是几十 KB，4s 足够）。
+            conn.connectTimeout = 3000
+            conn.readTimeout = 4000
             conn.setRequestProperty("User-Agent", UA)
             if (referer != null) conn.setRequestProperty("Referer", referer)
             // v1.3.10 需求 A29:自定义源的附加请求头(如鉴权)——用户填的,原样带上
