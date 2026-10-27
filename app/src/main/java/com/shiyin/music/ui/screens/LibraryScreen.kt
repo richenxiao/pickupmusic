@@ -769,6 +769,12 @@ private fun MixedListRow(
                         // modifier 属于"被共享的绘制内容"，会被渲染进 overlay 并按**动画中的
                         // bounds** 缩放 ⇒ 阴影跟着封面一起长大，接近终态（≈0.3-0.4s）时铺满
                         // 四周，看起来像"突然冒出来一圈阴影"。过渡结束再画，静置观感逐字不变。
+                        // ⚠️ 这里依赖 `isTransitionActive()` 的**可观察性**（它改了要在组合里触发重组）。
+                        // 已拷实（对 gradle 缓存里的 compose-animation 1.8.2 AAR 只读扫描
+                        // SharedTransitionScopeImpl.class 的常量池）：命中 `isTransitionActive$delegate`、
+                        // `mutableStateOf$default`、`SnapshotStateKt`、`setTransitionActive`、
+                        // `updateTransitionActiveness` ⇒ 它**是** mutableStateOf 支撑的委托属性，
+                        // 组合里读会订阅、翻转时会重组。**不需要**退回"直接删阴影"的方案 B。
                         .then(if (sharedScope.isTransitionActive()) Modifier else Modifier.shadowSm(item.shape)),
                 )
             }
