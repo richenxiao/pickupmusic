@@ -264,6 +264,8 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
     // 指针闸门+nestedScroll 守卫双层防御)。listState 提前声明保留(P3 守卫
     // 还要用 canScrollBackward)。
     val listState = rememberLazyListState()
+    // 当前行的完整高度可能包含振假名和译文；以其中心对齐底部渐隐之上的安全区中心。
+    val bottomFadePx = with(LocalDensity.current) { 110.dp.toPx() }
     Box(Modifier
         .fillMaxSize()
         .background(safeBg)
@@ -505,7 +507,9 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
             val viewport = info.viewportSize.height
             val target = info.visibleItemsInfo.firstOrNull { it.index == vm.tapSyncCurrentLine }
             if (target != null) {
-                val d = target.offset - (viewport / 2 - 60)
+                val rowCenter = target.offset + target.size / 2f
+                val safeBottom = viewport - bottomFadePx
+                val d = rowCenter - safeBottom / 2f
                 if (kotlin.math.abs(d) > 0.5f) {
                     listState.animateScrollBy(
                         d.toFloat(),
@@ -558,7 +562,9 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                 val viewport = info.viewportSize.height
                 val target = info.visibleItemsInfo.firstOrNull { it.index == activeI }
                 if (target != null) {
-                    val d = target.offset - (viewport / 2 - 60)
+                    val rowCenter = target.offset + target.size / 2f
+                    val safeBottom = viewport - bottomFadePx
+                    val d = rowCenter - safeBottom / 2f
                     if (kotlin.math.abs(d) > 0.5f) {
                         listState.animateScrollBy(
                             d.toFloat(),
