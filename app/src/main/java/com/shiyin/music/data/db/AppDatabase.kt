@@ -1671,7 +1671,17 @@ abstract class AppDatabase : RoomDatabase() {
                 // 之前该选项导致迁移异常时删除所有用户数据（排序、专辑名、播放历史等）。
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL("INSERT INTO playlist (id, name, sortIdx) VALUES ('p3', '我的喜欢', 0)")
+                        // 2026-10-27：**必须显式写 coverUri**。该列在 v25→v26 迁移里是
+                        // `TEXT NOT NULL DEFAULT ''`，但默认值只对**迁移路径**生效；全新安装
+                        // 走的是 Room 生成的建表语句（实体里 coverUri 无 @ColumnInfo 默认值），
+                        // 这里 INSERT 不给值 ⇒ NOT NULL 约束失败 ⇒ 全新用户首次启动必崩
+                        // （真机/模拟器全新安装均复现：SQLiteConstraintException: NOT NULL
+                        //  constraint failed: playlist.coverUri）。老用户库早已建好，不走这里，
+                        // 所以历次测试都没暴露。
+                        db.execSQL(
+                            "INSERT INTO playlist (id, name, sortIdx, coverUri) " +
+                                "VALUES ('p3', '我的喜欢', 0, '')",
+                        )
                     }
                 })
                 .build()
