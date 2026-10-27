@@ -329,9 +329,13 @@ fun PlayerScreen(vm: MainViewModel) {
                         .clip(CircleShape)
                         .combinedClickable(
                             interactionSource = favSrc,
-                            // 传 LocalIndication 保持原有的涟漪反馈不变 ——
-                            // 这个重载里 indication 是必填参数（没有默认值）。
-                            indication = androidx.compose.foundation.LocalIndication.current,
+                            // J5（2026-10-27）：**关掉涟漪**。用户："点赞按钮点了之后会有个虚影的
+                            // 反馈……点下去会有影子一样的颜色提示反馈范围，这个不好看。"
+                            // 无底色按钮上的涟漪就是"一个孤零零的圆圈"，本仓库早有同一结论
+                            // （见 PressFeedback.kt 的类注释，歌词页那几个按钮也是 indication = null）。
+                            // 反馈并没丢：FavIcon 自己按 interactionSource 做 0.88 缩放 + spring 回弹，
+                            // 加上状态翻转那记 1.25 弹跳 —— 感知够，且不会多出一个视觉块。
+                            indication = null,
                             onClick = { vm.toggleFav(track.id) },
                             onLongClick = { vm.saveSheetFor = track.id },
                         ),
