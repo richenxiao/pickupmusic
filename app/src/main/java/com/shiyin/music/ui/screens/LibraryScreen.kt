@@ -733,7 +733,16 @@ private fun MixedListRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = item.onOpen)
+            // J13（2026-10-27）：**关掉行点击的涟漪/阴影反馈**。用户："点击音乐库专辑时该行
+            // 也会有阴影反馈，这个也去掉。" 三个入口（专辑/歌单/歌手）的点击**必然**触发一次
+            // 页面转场 —— 那次转场本身就是反馈，涟漪只是在转场之前多糊一层灰。
+            // 故这里**不替代、直接去掉**（无底色行上的涟漪 = PressFeedback.kt 类注释里
+            // 说的"孤零零一个圆圈"，本仓库早有同一结论）。
+            .clickable(
+                indication = null,
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                onClick = item.onOpen,
+            )
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(13.dp),
         verticalAlignment = Alignment.CenterVertically,
