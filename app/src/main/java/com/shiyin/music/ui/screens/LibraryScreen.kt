@@ -1017,12 +1017,10 @@ private fun PlaylistDetail(
             containerColor = c.surface,
             title = { Text("更换歌单封面", style = body(15f, FontWeight.ExtraBold, c.text)) },
             text = {
-                // 与专辑弹窗同一套：说明行 → 候选网格 → 图片链接（间距也用专辑那档 12dp）
+                // J3（2026-10-27）：**删掉说明小字**。用户："不需要写小字，也不需要
+                // '更换歌名/封面'下面那种小字。按钮就很明白了，这种一看就清楚的东西，
+                // 注解小字都要删掉。"（标题「更换歌单封面」+ 封面候选 + 三个按钮已自解释。）
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "从歌单内歌曲的专辑封面中选择，或从相册挑选一张、粘贴图片链接。",
-                        style = body(12f, FontWeight.Normal, c.n600),
-                    )
                     // ── 2026-10-26 新增：自定义封面两种来源（file:// / http(s)://）────────
                     // 2026-10-27（用户："不要给我重新做一版界面…与专辑更换封面逻辑是一样的"）：
                     // 「从相册选择」从行内挪到**底部按钮排**（专辑弹窗就是"选相册 / 恢复默认 / 取消"
@@ -1061,49 +1059,35 @@ private fun PlaylistDetail(
                     // 「自动拼贴」那一行**删除**——拼接本来就是默认封面，不需要摆一个"选它"的项。
                     // 恢复默认改由底部「恢复默认」按钮承担（与专辑弹窗同一排）。
 
-                    // 2026-10-27（用户："不要给我重新做一版界面…不都是一张图片吗？大小形状一样
-                    // 不复用？"）：候选**改成与专辑弹窗同一套视觉**——84dp 圆角缩略图网格
-                    // （我之前做成"专辑名文字列表"，那就是另一版界面）。
-                    // 候选仍是**歌单内各专辑的封面**（用户明确：不走在线搜，那是专辑/写真才有的）。
-                    Box(
-                        Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                    // J3（2026-10-27）：用户："像歌手可以根据专辑封面换写真，它是从左到右滑动的，
+                    // 省空间也美观。你完全可以复用专辑封面、歌手写真的界面。但你还是写了一套。
+                    // 不需要写小字……这种一看就清楚的东西，注解小字都要删掉。"
+                    // ⇒ 候选区**照搬歌手写真弹窗那条横滑**（本文件 ArtistPhotoPickerDialog 的
+                    // `Row(Modifier.fillMaxWidth().horizontalScroll(...))` + 64dp CoverArt），
+                    // 而不是 FlowRow 网格；专辑名标签也一并去掉（横滑那条本来就没有标签，
+                    // 封面本身就是识别物）——那正是"注解小字"。
+                    // 候选数据不变：仍是**歌单内各专辑的封面**（用户明确不走在线搜，那是专辑/写真才有的）。
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        androidx.compose.foundation.layout.FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            for ((aid, pair) in albumOptions) {
-                                val (albumName, _) = pair
-                                val active = aid == currentCover
-                                val rep = tracks.firstOrNull { it.albumId == aid }
-                                Column(
-                                    Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { vm.setPlaylistCover(pid, aid); vm.plCoverPickerFor = null }
-                                        .padding(2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(84.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .then(
-                                                if (active) {
-                                                    Modifier.border(2.dp, c.accent, RoundedCornerShape(8.dp))
-                                                } else Modifier,
-                                            ),
-                                    ) {
-                                        if (rep != null) {
-                                            CoverArt(rep, 84.dp, RoundedCornerShape(8.dp), fillToParent = true)
-                                        }
-                                    }
-                                    Text(
-                                        albumName,
-                                        style = body(10.5f, FontWeight.SemiBold, if (active) c.accent else c.n600),
-                                        maxLines = 1,
+                        for ((aid, _) in albumOptions) {
+                            val active = aid == currentCover
+                            val rep = tracks.firstOrNull { it.albumId == aid }
+                            Box(
+                                Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .then(
+                                        if (active) {
+                                            Modifier.border(2.dp, c.accent, RoundedCornerShape(8.dp))
+                                        } else Modifier,
                                     )
+                                    .clickable { vm.setPlaylistCover(pid, aid); vm.plCoverPickerFor = null },
+                            ) {
+                                if (rep != null) {
+                                    CoverArt(rep, 64.dp, RoundedCornerShape(8.dp), fillToParent = true)
                                 }
                             }
                         }
