@@ -920,6 +920,7 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                         active = src == curSrc,
                         enabled = true,
                         icon = lyricsSourceIcon(src),
+                        iconSize = lyricsSourceIconSize(src),
                     ) {
                         vm.lyricsSourcePicker = false
                         vm.rematchSource(src)
@@ -938,6 +939,10 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
                         if (c.isDark) com.shiyin.music.R.drawable.agent_brand_dark
                         else com.shiyin.music.R.drawable.agent_brand,
                     ),
+                    // J4：拾光 logo 的墨迹只占视口 64.4%（圆盘四周天然留白）⇒ 17dp 框里
+                    // 看着只有 ~11dp。放大到 22dp 让墨迹高 ~14dp，与另外三家对齐（实测见
+                    // [lyricsSourceIconSize] 的表）。
+                    iconSize = 22.dp,
                 ) {
                     vm.lyricsSourcePicker = false
                     vm.rematchWithAgentWeb()
@@ -982,11 +987,40 @@ private fun LyricsSourcePickerDialog(vm: MainViewModel) {
  */
 @Composable
 private fun lyricsSourceIcon(src: String): androidx.compose.ui.graphics.painter.Painter = when (src) {
-    "LRCLIB" -> androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_lyrics_lrclib)
+    "LRCLIB" -> androidx.compose.ui.res.painterResource(
+        // J6（2026-10-27）：用户装机实测"选择歌词那个图标没做好适配，深色模式下展示
+        // 浅色图标好看"。LRCLIB 的品牌标是 **#000042 方块 + 白字** —— 深色底上整块消失、
+        // 只剩白色字母浮着。深色主题换**浅底深字**变体（几何逐字相同，只对调两个颜色）。
+        // 网易云的品牌红 #D81E06 与 LrcShare 的品牌紫 #7B52A4 在两种主题下都可辨，不换。
+        if (LocalOrganic.current.isDark) com.shiyin.music.R.drawable.ic_lyrics_lrclib_light
+        else com.shiyin.music.R.drawable.ic_lyrics_lrclib
+    )
     "网易云音乐" -> androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_lyrics_netease)
     com.shiyin.music.data.lyrics.LyricsFetcher.LRCSHARE ->
         androidx.compose.ui.res.painterResource(com.shiyin.music.R.drawable.ic_lyrics_lrcshare)
     else -> androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.Database)
+}
+
+/**
+ * J4（2026-10-27）：**同一个方框里各品牌图标看起来大小不一**的真正原因是**墨迹占框比例**
+ * 不同，不是尺寸写错了。用 `tools/` 里的包围盒脚本实测（视口都是正方形，故按**墨迹高度**
+ * 换算视觉等效尺寸，17dp 框）：
+ *
+ * | 图标 | 视口 | 墨迹 | 覆盖率(高) | 17dp 框下的墨迹高 |
+ * |---|---|---|---|---|
+ * | LRCLIB   | 175²   | 175.0×175.0 | 100.0% | 17.0dp |
+ * | 网易云    | 1024²  | 921.6×921.6 |  90.0% | 15.3dp |
+ * | LrcShare | 640²   | 542.5×471.8 |  73.7% | **12.5dp** ← 用户点名"也一样小" |
+ * | 拾光      | 267.59²| 250.0×172.4 |  64.4% | **11.0dp** ← 用户点名"太小" |
+ *
+ * ⇒ LrcShare 放大到 20dp（墨迹高 14.7）、拾光 logo 放大到 22dp（墨迹高 14.2），
+ * 与网易云的 15.3dp 对齐（差 ≤7%）。**不缩 LRCLIB/网易云**——用户没嫌它们大。
+ * 另外 LrcShare 取 20dp 有个附带好处：20 ≤ 文字行高 ⇒ **该行行高不变**；
+ * 拾光那行会高 2dp（22 > 文字行高），仅此一行。
+ */
+private fun lyricsSourceIconSize(src: String): androidx.compose.ui.unit.Dp = when (src) {
+    com.shiyin.music.data.lyrics.LyricsFetcher.LRCSHARE -> 20.dp
+    else -> 17.dp
 }
 
 /** v1.3.x: 歌词来源弹窗的选项行——激活项浅橙高亮底+强调色文字+勾(选择效果),
@@ -1004,6 +1038,11 @@ internal fun SourcePickerRow(
      * 置灰时统一 tint 成 n400。null = 不占位（AgentScreen 复用本行时沿用老样式）。
      */
     icon: androidx.compose.ui.graphics.painter.Painter? = null,
+    /**
+     * J4（2026-10-27）：图标方框边长。默认 17dp；品牌图**墨迹占框比例**各不相同，
+     * 需要按实测补偿（见 [lyricsSourceIconSize]）——**框一样大 ≠ 看起来一样大**。
+     */
+    iconSize: androidx.compose.ui.unit.Dp = 17.dp,
     onClick: () -> Unit,
 ) {
     val c = LocalOrganic.current
@@ -1029,7 +1068,7 @@ internal fun SourcePickerRow(
             Image(
                 painter = icon,
                 contentDescription = null,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(iconSize),
                 colorFilter = if (enabled) null else androidx.compose.ui.graphics.ColorFilter.tint(c.n400),
             )
         }
