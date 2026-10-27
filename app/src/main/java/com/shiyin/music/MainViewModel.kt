@@ -7741,8 +7741,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun markManualLyricsDeleted(mediaId: Long) {
         synchronized(manualDeletedLyrics) { manualDeletedLyrics += mediaId }
+        saveManualDeletedLyrics()
+    }
+
+    /** 把黑名单整体写回 prefs。**增（删除歌词）与删（恢复自动匹配）两条路共用同一个写入口**
+     *  —— 否则很容易演变成"一边写了、另一边忘了写"，重启后行为就打架。 */
+    private fun saveManualDeletedLyrics() {
         val prefs = getApplication<Application>().getSharedPreferences("lyrics_blacklist", android.content.Context.MODE_PRIVATE)
         prefs.edit().putString("ids", synchronized(manualDeletedLyrics) { manualDeletedLyrics.joinToString(",") }).apply()
+    }
+
+    /** 这首歌是否因"用户删过歌词"而**永久跳过自动匹配**。
+     *  UI 用它决定要不要说明原因并给出恢复入口（否则用户只看到"少部分歌莫名其妙不自动匹配"）。 */
+    fun isLyricsAutoBlocked(id: Long): Boolean = synchronized(manualDeletedLyrics) { id in manualDeletedLyrics }
+
+    /**
+     * 2026-10-26：把某首歌从"删过歌词"黑名单里移除，并**立刻重新匹配一次**。
+     *
+     * 起因：删过一次就永远不再自动匹配（SharedPreferences 持久化、跨重启），而界面此前
+     * **一个字都不说** —— 用户只会觉得"少部分歌莫名其妙不自动匹配"。
+     * 重试直接复用既有的 [matchLyricsManually]（同一条链路、同样的进度态），不另造一条。
+     */
+    fun restoreLyricsAutoMatch(id: Long) {
+        synchronized(manualDeletedLyrics) { manualDeletedLyrics -= id }
+        saveManualDeletedLyrics()
+        if (player.currentId == id) matchLyricsManually()
     }
 
     private fun loadManualDeletedLyrics() {

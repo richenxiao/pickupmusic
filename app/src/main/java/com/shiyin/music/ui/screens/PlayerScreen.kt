@@ -791,11 +791,15 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
                 }
                 LyState.Idle -> {
                     Text("这首歌暂无歌词", style = body(16f, FontWeight.ExtraBold, artFg), modifier = Modifier.padding(top = 2.dp))
+                    // 2026-10-26：删过歌词的歌**永远不会再自动匹配**（持久化黑名单、跨重启），
+                    // 而此前界面一个字都不说 ⇒ 用户只会觉得"少部分歌莫名其妙不自动匹配"。
+                    // 用户拍板：**加说明 + 恢复入口**。
+                    val autoBlocked = vm.isLyricsAutoBlocked(track.id)
                     Text(
-                        "按「歌名 + 歌手 + 时长」在线匹配，或导入同名 .lrc 文件",
+                        if (autoBlocked) "你删过这首歌的歌词，已停止自动匹配"
+                        else "按「歌名 + 歌手 + 时长」在线匹配，或导入同名 .lrc 文件",
                         style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
                     )
-                    // 2026-10-26:「导入 .lrc」pill 同样删除（同上——来源弹窗里有常驻入口）。
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier
@@ -804,6 +808,17 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
                                 .clickable { vm.matchLyricsManually() }
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artBg)) }
+                        // 恢复：把这首歌移出黑名单并立刻重试（复用"手动匹配"那条链路）。
+                        // 只在被挡时出现——正常歌单摆一个会误导。
+                        if (autoBlocked) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(btnBg)
+                                    .clickable { vm.restoreLyricsAutoMatch(track.id) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) { Text("恢复自动匹配", style = body(12.5f, FontWeight.Bold, artFg)) }
+                        }
                     }
                 }
             }
