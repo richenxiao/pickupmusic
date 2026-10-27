@@ -1278,6 +1278,23 @@ private fun AgentBubble(
                                 animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
                             ),
                         ) {
+                            // K-B（2026-10-27，依据 docs/FlClash一镜到底实现分析.md §10.1）：
+                            // **错峰展开** —— 不是所有条目同时出现，而是"**离中央最近的最先**"淡入。
+                            // 依据：用户视觉焦点在屏幕中央；按 index 从上到下依次出现会让视线跟着
+                            // 跑，从中央向外扩散才符合"内容从焦点展开"的直觉。
+                            // 做法照 §10.1：**单控制器 + 每项自算 Interval**（不用 N 个 Animatable），
+                            // ⚠️ progress 只在 graphicsLayer 的 lambda 里读 ⇒ 绘制期读取、不重组。
+                            // key 用 Unit（**不**用 steps.size）：否则思考链边流边加条目时会反复
+                            // 重播整段展开动画；静止在 p=1 后新到的条目 alpha 天然为 1，正常显示。
+                            val steps = msg.processHistory
+                            val unfold = remember { androidx.compose.animation.core.Animatable(0f) }
+                            LaunchedEffect(Unit) {
+                                unfold.snapTo(0f)
+                                unfold.animateTo(
+                                    1f,
+                                    tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                )
+                            }
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -1287,7 +1304,9 @@ private fun AgentBubble(
                                 // v1.3.9(P6): 每条记录 = 类型图标 + 单行极简状态文字(+可选缩进展开)。
                                 // 图标随动作类型切换(思考=方盒/搜索=放大镜/浏览=文档)——"换了图标"
                                 // 本身就是"这是一条新记录"的信号。所有记录共用同一左基线,不加深缩进。
-                                for (step in msg.processHistory) ProcessRecordRow(step, c)
+                                for ((stepIndex, step) in steps.withIndex()) {
+                                    UnfoldEntry(unfold, stepIndex, steps.size) { ProcessRecordRow(step, c) }
+                                }
                             }
                         }
                     }
@@ -1768,6 +1787,40 @@ private fun processTypeIcon(type: String) = when {
     type.contains("search") || type.contains("web") || type.contains("fetch") -> Lucide.Search
     type.contains("browse") || type.contains("page") || type.contains("doc") -> Lucide.FileText
     else -> Lucide.Box
+}
+
+/**
+ * K-B（2026-10-27）：折叠区里**单条**的"错峰入场"。
+ *
+ * 移植自 `docs/FlClash一镜到底实现分析.md` §10.1 的 `UnfoldEntryTransition`：
+ *  · **离中央最近的最先淡入**（`distance` 越小 `start` 越小），不是按 index 顺序；
+ *  · **单控制器**（父级一个 [Animatable] 驱动 0..1）+ 每项自算 Interval —— 不用 N 个 Animatable；
+ *  · 每项同时带一点向上滑入（`translationY` 从负值归零）。
+ *
+ * ⚠️ `progress.value` 只在 `graphicsLayer { }` 的 lambda 里读：那是**绘制期**读取，
+ * 每帧只重绘、**不重组**（本项目 `LyricsScreen` 里多处同一经验）。
+ *
+ * @param progress 0..1，由父级一个 Animatable 驱动（展开时 0 → 1）。
+ * @param index 该条在列表中的下标。@param visibleCount 列表条目总数。
+ */
+@Composable
+private fun UnfoldEntry(
+    progress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    index: Int,
+    visibleCount: Int,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier.graphicsLayer {
+            val half = visibleCount / 2f
+            val distance = if (half <= 0f) 0f else kotlin.math.abs(half - index - 0.5f) / half
+            val fadeLen = 0.5f                       // 每项各自的淡入长度（占 progress 的比例）
+            val start = minOf(1f, distance) * (1f - fadeLen)
+            val p = progress.value
+            alpha = ((p - start) / fadeLen).coerceIn(0f, 1f)
+            translationY = -(1f - p) * (index + 0.5f) * 40f   // px（≈13dp@3x），越靠后的条滑得越远
+        }
+    ) { content() }
 }
 
 /**
