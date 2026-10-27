@@ -4225,6 +4225,46 @@ private fun LyricsSourcesScreen(vm: MainViewModel, scrollStates: MutableMap<Stri
             var lrcShareKeyDialog by remember { mutableStateOf(false) }
             val lrcSrc = com.shiyin.music.data.lyrics.LyricsFetcher.LRCSHARE
             val lrcConfigured = vm.lrcshareApiKey.isNotBlank()
+            // 2026-10-27（用户："歌词识别更慢了，网易云就有的资源也要 8-10s，而我自己选择网易云
+            // 直接秒匹配"）：**查询顺序**。自动匹配是**按顺序逐个试**的，而默认把 LRCLIB 排第一
+            // —— 国内访问它慢，于是每次都先在那儿等完才轮到网易云。这里让顺序可调：
+            // **最上面 = 先查**（把常用的源提上来即可，不必改算法）。
+            // 单独成段、内置+自定义混排，而不是在原分区里各挂一组箭头：原分区是按「开关 / 删除」
+            // 分的，不是按查询顺序分的，跨分区交换会看着像"点了没反应"。
+            run {
+                val ordered = vm.lyricsSourceOrder.ifEmpty {
+                    com.shiyin.music.data.lyrics.LyricsFetcher.activeSources()
+                }
+                if (ordered.size > 1) {
+                    Text(
+                        "查询顺序（最上面先查）",
+                        style = body(12.5f, FontWeight.SemiBold, c.n500),
+                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                    )
+                    ordered.forEachIndexed { i, src ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("${i + 1}", style = body(12f, FontWeight.Bold, c.n500), modifier = Modifier.width(18.dp))
+                            Text(src, style = body(14f, FontWeight.SemiBold, c.text), modifier = Modifier.weight(1f), maxLines = 1)
+                            // ↑ / ↓：已到顶/到底时置灰，避免"点了没反应"的错觉
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape)
+                                    .clickable(enabled = i > 0) { vm.moveLyricsSource(src, up = true) },
+                                contentAlignment = Alignment.Center,
+                            ) { OIcon(Lucide.ChevronUp, 16.dp, if (i > 0) c.n700 else c.n300) }
+                            Box(
+                                Modifier.size(30.dp).clip(CircleShape)
+                                    .clickable(enabled = i < ordered.lastIndex) { vm.moveLyricsSource(src, up = false) },
+                                contentAlignment = Alignment.Center,
+                            ) { OIcon(Lucide.ChevronDown, 16.dp, if (i < ordered.lastIndex) c.n700 else c.n300) }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+                }
+            }
             builtins.forEachIndexed { i, src ->
                 val deleted = src in vm.lyricsDisabledSources
                 val isLrc = src == lrcSrc

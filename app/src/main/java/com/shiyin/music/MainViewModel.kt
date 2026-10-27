@@ -772,11 +772,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var lyricsDisabledSources by mutableStateOf<Set<String>>(emptySet()); private set
     var customLyricsSources by mutableStateOf<List<com.shiyin.music.data.lyrics.CustomLyricsSourceDef>>(emptyList())
         private set
+    /** 2026-10-27:歌词源**查询顺序**（最前 = 优先查询）。空 = 未设置过 ⇒ 用内置顺序。 */
+    var lyricsSourceOrder by mutableStateOf<List<String>>(emptyList()); private set
 
     /** v1.3.10 A29:把歌词源配置推给取歌词链路(它零依赖地读这个运行时配置)。 */
     private fun pushLyricsSourceConfig() {
         com.shiyin.music.data.lyrics.LyricsSourceConfig.disabledBuiltins = lyricsDisabledSources
         com.shiyin.music.data.lyrics.LyricsSourceConfig.customSources = customLyricsSources
+        com.shiyin.music.data.lyrics.LyricsSourceConfig.order = lyricsSourceOrder
+    }
+
+    /**
+     * 2026-10-27：把某个歌词源上移/下移一位（**最上面 = 优先查询**）。
+     *
+     * 起因（用户实测）："歌词识别更慢了，网易云就有的资源也要 8-10s，自己手选网易云却秒中"。
+     * 根因是默认顺序把 LRCLIB 排第一、国内访问它慢 ⇒ 每次都在那儿等完才轮到网易云。
+     * 顺序表为空时以 [LyricsFetcher.activeSources] 现算的列表为基准（保证首次点击就是对的操作）。
+     */
+    fun moveLyricsSource(source: String, up: Boolean) {
+        val cur = lyricsSourceOrder.ifEmpty { com.shiyin.music.data.lyrics.LyricsFetcher.activeSources() }
+        val i = cur.indexOf(source)
+        if (i < 0) return
+        val j = if (up) i - 1 else i + 1
+        if (j !in cur.indices) return
+        val next = cur.toMutableList().also { it[i] = cur[j]; it[j] = cur[i] }
+        lyricsSourceOrder = next
+        pushLyricsSourceConfig()
+        viewModelScope.launch { settingsStore.setLyricsSourceOrder(next) }
     }
 
     /** v1.3.10 A29:开关内置歌词源(关掉的不再参与自动匹配与来源菜单)。 */
@@ -1839,6 +1861,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // v1.3.10 A29:歌词源配置 → 运行时(取歌词链路读它)
                 lyricsDisabledSources = s.lyricsDisabledSources
                 customLyricsSources = s.customLyricsSources
+                lyricsSourceOrder = s.lyricsSourceOrder
                 pushLyricsSourceConfig()
                 // v1.3.x 歌词本翻译设置同步
                 translateAutoForeign = s.translateAutoForeign

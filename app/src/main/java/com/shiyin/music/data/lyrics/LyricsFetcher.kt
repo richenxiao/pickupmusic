@@ -32,10 +32,19 @@ object LyricsFetcher {
      * 2026-10-24:[LRCSHARE] 还要求已配置 API Key。没配就当它不存在 —— 否则用户库里
      * **每一首**前两个源没命中的歌都会去撞一个必然 401 的接口(既白费又扰人)。
      */
-    fun activeSources(): List<String> =
-        SOURCES.filterNot { it in LyricsSourceConfig.disabledBuiltins }
+    fun activeSources(): List<String> {
+        val available = SOURCES.filterNot { it in LyricsSourceConfig.disabledBuiltins }
             .filterNot { it == LRCSHARE && !LrcShareApi.hasKey() } +
             LyricsSourceConfig.customSources.map { it.name }
+        // 2026-10-27：用户可在「歌词源管理」里调**查询顺序**，最上面 = 优先查询
+        // （详见 [LyricsSourceConfig.order]）。空表 = 从未设置过 ⇒ 保持内置顺序（老行为不变）。
+        val order = LyricsSourceConfig.order
+        if (order.isEmpty()) return available
+        val rank = order.withIndex().associate { (i, name) -> name to i }
+        // `sortedBy` 是**稳定**排序：未登记的名字 rank 取 MAX ⇒ 保持彼此原有相对顺序、
+        // 整体追加到末尾（新加的内置源 / 新建的自定义源不会插队）。
+        return available.sortedBy { rank[it] ?: Int.MAX_VALUE }
+    }
 
     /** 该名字对应的自定义源定义(内置源/未知名字 → null)。 */
     private fun customSource(name: String): CustomLyricsSourceDef? =

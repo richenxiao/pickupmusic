@@ -114,6 +114,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     private val keyLyricsDisabledSources = stringSetPreferencesKey("lyrics_disabled_sources")
     /** v1.3.10 A29: 用户自定义歌词源列表(JSON,见 CustomLyricsSourceCodec)。 */
     private val keyCustomLyricsSources = stringPreferencesKey("custom_lyrics_sources")
+    /** 2026-10-27: 歌词源**查询顺序**（`\n` 分隔的源名，最前 = 优先查询）。 */
+    private val keyLyricsSourceOrder = stringPreferencesKey("lyrics_source_order")
     /** v1.3.x 歌词本翻译:有保存的译文时默认显示(默认 true——译完即存,进来就给看)。 */
     private val keyTranslateDefaultShow = booleanPreferencesKey("translate_default_show")
     /** A36: 翻译失败时弹提示(默认关——用户嫌失败提示太频繁,想安静时就不弹)。 */
@@ -207,6 +209,9 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
         val lyricsDisabledSources: Set<String>,
         /** v1.3.10 A29: 用户自定义歌词源。 */
         val customLyricsSources: List<com.shiyin.music.data.lyrics.CustomLyricsSourceDef>,
+        /** 2026-10-27: 歌词源**查询顺序**（用户可在「歌词源管理」里调，最前 = 优先查询）。
+         *  空 = 从未设置过 ⇒ 保持内置顺序（老用户行为不变）。 */
+        val lyricsSourceOrder: List<String>,
         /** v1.3.x 播放设置(设置·播放页)。 */
         val volumeNormalize: Boolean,
         val monoAudio: Boolean,
@@ -270,6 +275,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
             lyricsDisabledSources = p[keyLyricsDisabledSources] ?: emptySet(),
             customLyricsSources =
                 com.shiyin.music.data.lyrics.CustomLyricsSourceCodec.decode(p[keyCustomLyricsSources] ?: ""),
+            lyricsSourceOrder = (p[keyLyricsSourceOrder] ?: "")
+                .split("\n").filter { it.isNotBlank() },
             volumeNormalize = p[keyVolumeNormalize] ?: false,
             monoAudio = p[keyMonoAudio] ?: false,
             allowConcurrentPlayback = p[keyAllowConcurrent] ?: false,
@@ -449,6 +456,11 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     /** v1.5.1 ⑥: 清空全部被删除(禁用)的内置源 —— 「恢复官方源」一键。 */
     suspend fun clearDisabledLyricsSources() = context.dataStore.edit { p ->
         p.remove(keyLyricsDisabledSources)
+    }
+
+    /** 2026-10-27: 保存歌词源**查询顺序**（`\n` 分隔）。源名里不可能有换行，写入时再兜一道。 */
+    suspend fun setLyricsSourceOrder(order: List<String>) = context.dataStore.edit { p ->
+        p[keyLyricsSourceOrder] = order.joinToString("\n") { it.replace("\n", "") }
     }
 
     /** v1.3.10 A29: 保存自定义歌词源列表(JSON)。 */
