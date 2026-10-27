@@ -1,6 +1,7 @@
 package com.shiyin.music.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -34,7 +35,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,12 +134,15 @@ fun FavIcon(
     val c = LocalOrganic.current
     val p by animateFloatAsState(
         targetValue = if (fav) 1f else 0f,
-        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        // 2026-10-26（用户："目前的动效不明显"）：250 → 300ms，让 + → ✔ 的变形看得清。
+        // ⚠️ 别指望换曲线/加回弹来"变明显"——FavMorph.segments() 会把 p **夹在 0..1**，
+        //     几何上过冲不出来。"明显"由下面那记缩放弹跳负责。
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "favMorph",
     )
     // 按下缩放。条件式调用 @Composable 在这里是安全的：该条件对同一调用点是稳定的。
     val pressed = if (interactionSource != null) interactionSource.collectIsPressedAsState().value else false
-    val scale by animateFloatAsState(
+    val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.88f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -142,13 +150,26 @@ fun FavIcon(
         ),
         label = "favPress",
     )
+    // 2026-10-26：状态翻转时来一记**缩放弹跳**（1 → 1.25 → 回弹到 1）——这才是"动效明显"的主力。
+    //  · 首次组合**跳过**：否则每次打开播放页/列表都会平白弹一下；
+    //  · 与按下缩放**相乘**而非覆盖：长按收藏（按下态未松）时两者互不吞掉。
+    val pop = remember { Animatable(1f) }
+    var popArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(fav) {
+        if (!popArmed) { popArmed = true; return@LaunchedEffect }
+        pop.snapTo(1f)
+        pop.animateTo(1.25f, tween(durationMillis = 90, easing = FastOutSlowInEasing))
+        pop.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+    }
 
     Canvas(
         Modifier
             .size(size)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                // 在 graphicsLayer 块内读 State ⇒ 只在绘制阶段生效，不触发重组。
+                val s = pressScale * pop.value
+                scaleX = s
+                scaleY = s
             },
     ) {
         val u = this.size.minDimension / 24f          // 24 = 图标 viewBox

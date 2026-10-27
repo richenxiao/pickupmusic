@@ -322,7 +322,10 @@ fun PlayerScreen(vm: MainViewModel) {
                 val favSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 Box(
                     Modifier
-                        .size(28.dp)
+                        // 2026-10-26（用户："按钮可以再大一点"）：28 → 38dp 触区、图标 26 → 30dp。
+                        // 盒子刻意比图标大一圈：状态翻转时那记 1.25 倍弹跳（FavIcon 里的 pop）
+                        // 要放得下，否则会被这行 clip(CircleShape) 裁掉。
+                        .size(38.dp)
                         .clip(CircleShape)
                         .combinedClickable(
                             interactionSource = favSrc,
@@ -335,7 +338,7 @@ fun PlayerScreen(vm: MainViewModel) {
                     contentAlignment = Alignment.Center,
                 ) {
                     com.shiyin.music.ui.components.FavIcon(
-                        vm.isFav(track.id), 26.dp, c.n500, interactionSource = favSrc,
+                        vm.isFav(track.id), 30.dp, c.n500, interactionSource = favSrc,
                     )
                 }
             }
