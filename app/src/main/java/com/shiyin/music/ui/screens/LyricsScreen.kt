@@ -908,6 +908,20 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                     .align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(safeBg.copy(alpha = 0f), safeBg))),
             )
+            // 2026-10-27（用户："最上面一行歌词只显示一半，比如「金」只剩两个「日」"）：
+            // **顶部**对称加一条渐隐。根因不是偶发 bug，是布局必然——跟行要把活动行拉到
+            // `视口/2 - 60`，而列表 contentPadding.top 只有 10dp ⇒ 活动行还在列表前 5-6 行时，
+            // 得"滚到负位置"才居中，可列表滚不动 ⇒ 该行被顶出视口、上半被 LazyColumn 裁掉。
+            // 遮罩让文字**淡出到背景色**：视觉上是自然消失，而不是被刀切。
+            // ⚠️ 方向与底部那条**正好相反**：顶部不透明 → 下方透明。
+            // 纯绘制、零性能开销、**不动任何布局/滚动逻辑**（文档第二步的"限制滚动"等反馈再定）。
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(90.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(safeBg, safeBg.copy(alpha = 0f)))),
+            )
         } // 渐隐遮罩包裹 Box 闭合
 
         // v1.3.x 打轴模式:底部控制条替换——进行中显示撤销/跳过/微调;预览模式
