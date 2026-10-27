@@ -79,6 +79,9 @@ import com.shiyin.music.ui.components.shadowSm
 import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.Caprasimo
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -99,6 +102,27 @@ fun SettingsHost(
 ) {
     // view 来自 AnimatedContent 的 settings:* key 快照(见 AppRoot),不是实时 vm.filesView
     // ——转场期间旧层持有的旧 view 不随 vm.filesView 一起重组,各自渲染各自页面。
+    // 二级设置页整页从 94% 长到原尺寸；按 view 重置，返回一级页不重复播放。
+    var appear by remember(view) { mutableStateOf(view == FilesView.Root) }
+    LaunchedEffect(view) { appear = true }
+    val pageScale by animateFloatAsState(
+        targetValue = if (appear) 1f else 0.94f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "settingsPageScale",
+    )
+    val pageCorner by animateDpAsState(
+        targetValue = if (appear) 0.dp else 18.dp,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "settingsPageCorner",
+    )
+    Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            scaleX = pageScale
+            scaleY = pageScale
+            shape = RoundedCornerShape(pageCorner)
+            clip = true
+        },
+    ) {
     when (view) {
         FilesView.Root -> SettingsRoot(vm, scrollStates)
         FilesView.Clean -> CleanScreen(vm)
@@ -122,6 +146,7 @@ fun SettingsHost(
         FilesView.DataManage -> DataManageScreen(vm, scrollStates)
         FilesView.FilesManage -> FilesManageScreen(vm, scrollStates)
         FilesView.Artists -> ArtistsScreen(vm, scrollStates)
+    }
     }
 }
 
