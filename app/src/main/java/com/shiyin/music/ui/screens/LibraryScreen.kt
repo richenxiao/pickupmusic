@@ -875,15 +875,23 @@ private fun PlaylistDetail(
         // 大封面(75% 宽 1:1):手选封面 / 4 拼 mosaic / 空占位
         item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // J2（2026-10-27）：内置「我的喜欢」在**列表里是爱心封面**，详情页却掉进
+                // mosaic 拼接 —— 同一个歌单两副面孔。用户："应该也是爱心。" 这里补上
+                // 与列表侧**同一支** heartBrush()（不另画一套），底与图标一起换。
+                val isHeartPl = pid == "p3"
                 Box(
                     Modifier.fillMaxWidth(0.75f).aspectRatio(1f)
-                        .shadowLg(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(bg),
+                        .shadowLg(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                        .then(if (isHeartPl) Modifier.background(heartBrush()) else Modifier.background(bg)),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
                         // 自定义封面优先于"空歌单占位"——空歌单也能设封面，设了就显示。
                         // （没设过的用户 customCoverUri == null，走下面三条**原有**分支。）
                         customCoverUri != null -> PlaylistCustomCover(customCoverUri, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
+                        // 图标尺寸按**列表侧既有比例**放大，不是随手定的：列表 22dp / 56dp 框 ≈ 39%，
+                        // 网格 48dp / 130dp 框 ≈ 37% —— 320dp 大图取 122dp（≈38%）落在两者之间。
+                        isHeartPl -> OIcon(Lucide.HeartFilled, 122.dp, Color.White)
                         tracks.isEmpty() -> OIcon(Lucide.ListMusic, 64.dp, fg.copy(alpha = 0.5f))
                         chosenCover != null -> CoverArt(chosenCover, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
                         else -> CoverArtMosaic(tracks, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
