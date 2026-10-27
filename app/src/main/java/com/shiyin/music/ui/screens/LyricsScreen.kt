@@ -302,7 +302,11 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
             val rightKeysW = if (vm.tapSyncMode == MainViewModel.TapSyncMode.NotStarted) {
                 (if (showCalibKey) 38.dp else 0.dp) + (if (ly.canAdjust) 38.dp else 0.dp)
             } else 132.dp
-            val titleInset = maxOf(rightKeysW, 38.dp) + 4.dp
+            // 2026-10-26（用户："歌词本的返回键跟标题几乎合并在一起了"）：留白 4 → **18dp**。
+            // 量出来的病根：外层左右各 22dp、返回键触区 38dp、标题绝对居中且左右各留
+            // titleInset ⇒ 标题左缘离返回键触区右缘**只剩 4dp**，长歌名必然贴上去。
+            // 18dp 之后左缘距离约 18dp —— 仍是对称留白（标题严格居中不变），只是把间隙拉开。
+            val titleInset = maxOf(rightKeysW, 38.dp) + 18.dp
             // v1.3.x 虚影终版(用户三轮反馈定调):问题从来不是图标描边/实心风格,
             // 是图标外那层圆形色块背景本身不该存在。去掉 background(含全部半透明/
             // 黑纱/实心变体),Box 只保留尺寸+clip+clickable 当触区;图标还原描边
