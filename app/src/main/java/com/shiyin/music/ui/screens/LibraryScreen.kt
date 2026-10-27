@@ -934,37 +934,19 @@ private fun PlaylistDetail(vm: MainViewModel, pid: String) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { vm.plCoverPickerFor = null },
             containerColor = c.surface,
-            title = { Text("选择封面", style = body(15f, FontWeight.ExtraBold, c.text)) },
+            title = { Text("更换歌单封面", style = body(15f, FontWeight.ExtraBold, c.text)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // 与专辑弹窗同一套：说明行 → 候选网格 → 图片链接（间距也用专辑那档 12dp）
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "从歌单内歌曲的专辑封面中选择，或从相册挑选一张、粘贴图片链接。",
+                        style = body(12f, FontWeight.Normal, c.n600),
+                    )
                     // ── 2026-10-26 新增：自定义封面两种来源（file:// / http(s)://）────────
-                    val isLocalFile = pl.coverUri.startsWith("file://")
-                    val isLink = pl.coverUri.startsWith("http://") || pl.coverUri.startsWith("https://")
-                    // 「自动拼贴」= 恢复默认 ⇒ **两个字段都空**才算处于默认态
-                    // （设了自定义图时 coverAlbumId 已被清空，单看它会误判成"默认"）
-                    val isDefault = currentCover == null && pl.coverUri.isBlank()
-
-                    // ① 从相册选择（系统 Photo Picker）
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                plCoverPicker.launch(
-                                    androidx.activity.result.PickVisualMediaRequest(
-                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                    ),
-                                )
-                            }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OIcon(Lucide.Photo, 18.dp, if (isLocalFile) c.accent else c.n500)
-                        Text("从相册选择", style = body(14f, FontWeight.SemiBold, if (isLocalFile) c.accent else c.text), modifier = Modifier.weight(1f))
-                        if (isLocalFile) OIcon(Lucide.Check, 16.dp, c.accent)
-                        else Spacer(Modifier.weight(1f))
-                    }
+                    // 2026-10-27（用户："不要给我重新做一版界面…与专辑更换封面逻辑是一样的"）：
+                    // 「从相册选择」从行内挪到**底部按钮排**（专辑弹窗就是"选相册 / 恢复默认 / 取消"
+                    // 那一排）。行内那三行状态判断（isLocalFile/isLink/isDefault）随之作废——选中态
+                    // 现在由**网格上的 accent 描边环**表达（与专辑候选的选中一致）。
 
                     // ② 图片链接（写法与专辑封面那边一致：FQN + 显式 colors）
                     var linkUrl by remember { mutableStateOf("") }
@@ -994,45 +976,78 @@ private fun PlaylistDetail(vm: MainViewModel, pid: String) {
                         }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
                     }
 
-                    // ③ 「自动拼贴」= **恢复默认**：两个字段一起清（专辑封面 + 自定义图/链接）
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.clearPlaylistCover(pid); vm.plCoverPickerFor = null }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    // 2026-10-27（用户："自动拼接按钮不用展示因为这是默认的"）：
+                    // 「自动拼贴」那一行**删除**——拼接本来就是默认封面，不需要摆一个"选它"的项。
+                    // 恢复默认改由底部「恢复默认」按钮承担（与专辑弹窗同一排）。
+
+                    // 2026-10-27（用户："不要给我重新做一版界面…不都是一张图片吗？大小形状一样
+                    // 不复用？"）：候选**改成与专辑弹窗同一套视觉**——84dp 圆角缩略图网格
+                    // （我之前做成"专辑名文字列表"，那就是另一版界面）。
+                    // 候选仍是**歌单内各专辑的封面**（用户明确：不走在线搜，那是专辑/写真才有的）。
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
                     ) {
-                        OIcon(Lucide.LayoutGrid, 18.dp, if (isDefault) c.accent else c.n500)
-                        Text("自动拼贴", style = body(14f, FontWeight.SemiBold, if (isDefault) c.accent else c.text), modifier = Modifier.weight(1f))
-                        if (isDefault) OIcon(Lucide.Check, 16.dp, c.accent)
-                        else Spacer(Modifier.weight(1f))
-                    }
-                    for ((aid, pair) in albumOptions) {
-                        val (albumName, count) = pair
-                        val active = aid == currentCover
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { vm.setPlaylistCover(pid, aid); vm.plCoverPickerFor = null }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        androidx.compose.foundation.layout.FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            OIcon(Lucide.Disc, 18.dp, if (active) c.accent else c.n500)
-                            Column(Modifier.weight(1f)) {
-                                Text(albumName, style = body(14f, FontWeight.SemiBold, if (active) c.accent else c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$count 首", style = body(12f, FontWeight.Normal, c.n600))
+                            for ((aid, pair) in albumOptions) {
+                                val (albumName, _) = pair
+                                val active = aid == currentCover
+                                val rep = tracks.firstOrNull { it.albumId == aid }
+                                Column(
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { vm.setPlaylistCover(pid, aid); vm.plCoverPickerFor = null }
+                                        .padding(2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(84.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .then(
+                                                if (active) {
+                                                    Modifier.border(2.dp, c.accent, RoundedCornerShape(8.dp))
+                                                } else Modifier,
+                                            ),
+                                    ) {
+                                        if (rep != null) {
+                                            CoverArt(rep, 84.dp, RoundedCornerShape(8.dp), fillToParent = true)
+                                        }
+                                    }
+                                    Text(
+                                        albumName,
+                                        style = body(10.5f, FontWeight.SemiBold, if (active) c.accent else c.n600),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
-                            if (active) OIcon(Lucide.Check, 16.dp, c.accent)
                         }
                     }
                 }
             },
             confirmButton = {
-                DialogActionsRow(listOf(DialogAction("取消") { vm.plCoverPickerFor = null }))
+                // 与专辑弹窗**同一排**（少了「下一批」——歌单内专辑是本地的，不需要翻页）
+                DialogActionsRow(
+                    listOf(
+                        DialogAction("选相册") {
+                            vm.plCoverPickerFor = null
+                            plCoverPicker.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        },
+                        DialogAction("恢复默认") {
+                            vm.plCoverPickerFor = null
+                            vm.clearPlaylistCover(pid)      // 两个字段一起清（专辑封面 + 自定义图/链接）
+                        },
+                        DialogAction("取消") { vm.plCoverPickerFor = null },
+                    ),
+                )
             },
         )
     }
