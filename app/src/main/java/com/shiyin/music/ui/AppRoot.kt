@@ -423,11 +423,19 @@ fun AppRoot(vm: MainViewModel) {
                     .background(Color.Black)
                     .clickable(enabled = vm.sidebarOpen) { vm.sidebarOpen = false },
             )
-            // drawer panel: 50 % width, rounded right edge, slides in from left
+            // drawer panel: rounded right edge, slides in from left
+            // K-C（2026-10-27，依据 docs/FlClash一镜到底实现分析.md）：**宽度夹逼**。
+            // 原实现是无条件 `fillMaxWidth(0.5f)`：窄屏（≈320-360dp）只剩 160-180dp，
+            // 品牌区与条目会挤成一团；平板/折叠屏展开后又宽得离谱。
+            // FlClash 是 0.4 系数 + `clamp(360,560)`（那是**平板为主**的场景）；
+            // 手机按拍板用 **clamp(300, 420)**：下界 300 保证条目可读，上界 420 让大屏不至于半屏空荡。
+            // ⚠️ 纯视觉项，**待装机确认**（用户原话）。
+            val drawerW = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * 0.5f)
+                .coerceIn(300f, 420f).dp
             Box(
                 Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.5f)
+                    .width(drawerW)
                     .graphicsLayer {
                         translationX = -size.width * (1f - sidebarProgress.value)
                     }
