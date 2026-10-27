@@ -769,13 +769,14 @@ private fun MixedListRow(
                         // modifier 属于"被共享的绘制内容"，会被渲染进 overlay 并按**动画中的
                         // bounds** 缩放 ⇒ 阴影跟着封面一起长大，接近终态（≈0.3-0.4s）时铺满
                         // 四周，看起来像"突然冒出来一圈阴影"。过渡结束再画，静置观感逐字不变。
-                        // ⚠️ 这里依赖 `isTransitionActive()` 的**可观察性**（它改了要在组合里触发重组）。
+                        // ⚠️ 必须依赖 `isTransitionActive` 的**可观察性**（它改了要在组合里触发重组）。
                         // 已拷实（对 gradle 缓存里的 compose-animation 1.8.2 AAR 只读扫描
                         // SharedTransitionScopeImpl.class 的常量池）：命中 `isTransitionActive$delegate`、
                         // `mutableStateOf$default`、`SnapshotStateKt`、`setTransitionActive`、
-                        // `updateTransitionActiveness` ⇒ 它**是** mutableStateOf 支撑的委托属性，
+                        // `updateTransitionActiveness` ⇒ 它**是** mutableStateOf 支撑的**委托属性**
+                        // （注意是**属性**、不是函数：Kotlin 侧写 `isTransitionActive`，不带括号），
                         // 组合里读会订阅、翻转时会重组。**不需要**退回"直接删阴影"的方案 B。
-                        .then(if (sharedScope.isTransitionActive()) Modifier else Modifier.shadowSm(item.shape)),
+                        .then(if (sharedScope.isTransitionActive) Modifier else Modifier.shadowSm(item.shape)),
                 )
             }
         } else if (item.photoName != null) {
@@ -1286,7 +1287,7 @@ private fun AlbumDetail(
                             // J10（2026-10-27）：同上——这 14dp 阴影若留在共享内容里，会跟着
                             // 封面一起被放大 ⇒ 过渡后段"突然出现一圈阴影"。过渡期间不画。
                             .then(
-                                if (sharedScope.isTransitionActive()) Modifier
+                                if (sharedScope.isTransitionActive) Modifier
                                 else Modifier.shadowLg(RoundedCornerShape(16.dp))
                             )
                             .clip(RoundedCornerShape(16.dp))
