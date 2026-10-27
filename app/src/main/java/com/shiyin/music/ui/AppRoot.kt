@@ -191,6 +191,16 @@ fun AppRoot(vm: MainViewModel) {
 
         RootBackHandler(vm)
 
+        LaunchedEffect(vm.playerOpen, vm.albumAfterPlayerExit) {
+            val key = vm.albumAfterPlayerExit
+            if (!vm.playerOpen && key != null) {
+                vm.albumAfterPlayerExit = null
+                vm.pendingLibraryReveal = false
+                vm.albumExternalEnter = true
+                vm.openAlbum(key)
+            }
+        }
+
         // v5.2: 设备图标实时更新——从系统输出切换器/任何二级 Activity 返回(ON_RESUME)
         // 时刷新当前输出设备。refreshActiveDevice 幂等：只在真实路由变了才改图标，所以
         // 即便用户只是打开过设备列表、没真切换，图标也不会误变（满足"没切换不触发"的要求）。

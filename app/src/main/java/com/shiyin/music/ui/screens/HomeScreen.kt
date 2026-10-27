@@ -1,5 +1,8 @@
 package com.shiyin.music.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,12 +28,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +54,36 @@ import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.Caprasimo
 import com.shiyin.music.ui.theme.LocalOrganic
 import java.util.Calendar
+import kotlinx.coroutines.launch
+
+/** 首页专辑入口：卡片淡出完成后再导航，不伪造跨 tab 共享元素。 */
+@Composable
+private fun HomeAlbumEntry(
+    key: String,
+    vm: MainViewModel,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val exitAlpha = remember(key) { Animatable(1f) }
+    Column(
+        modifier
+            .width(106.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .graphicsLayer { alpha = exitAlpha.value }
+            .clickable {
+                if (exitAlpha.value == 1f) {
+                    scope.launch {
+                        exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
+                        vm.pendingLibraryReveal = false
+                        vm.albumExternalEnter = true
+                        vm.openAlbum(key)
+                    }
+                }
+            },
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) { content() }
+}
 
 private fun greetingBase(): String {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -274,13 +309,7 @@ fun HomeScreen(vm: MainViewModel) {
                         // Album cards
                         for ((key, ts) in sortedAlbums) {
                             val first = ts.first()
-                            Column(
-                                Modifier
-                                    .width(106.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { vm.openAlbum(key) },
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
+                            HomeAlbumEntry(key, vm) {
                                 CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                                 Text(
                                     first.album,
@@ -404,13 +433,7 @@ private fun DailyRecommendSection(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             for ((key, t) in picks) {
-                Column(
-                    Modifier
-                        .width(106.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { vm.openAlbum(key) },
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
+                HomeAlbumEntry(key, vm) {
                     CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                     Text(
                         t.album,

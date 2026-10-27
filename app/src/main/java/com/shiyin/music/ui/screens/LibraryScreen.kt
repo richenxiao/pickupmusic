@@ -1099,6 +1099,24 @@ private fun AlbumDetail(
     animScope: androidx.compose.animation.AnimatedVisibilityScope,
 ) {
     val c = LocalOrganic.current
+    // 只在「外部进入」（播放页/首页）时整页长大；库内列表点进去已有共享元素过渡，
+    // 再叠整页缩放会让场景显得更大更不自然。标志取用即清，避免下次库内进入误播。
+    val externalEnter = remember(key) { vm.albumExternalEnter }
+    var appear by remember(key) { mutableStateOf(!externalEnter) }
+    androidx.compose.runtime.LaunchedEffect(key) {
+        vm.albumExternalEnter = false
+        appear = true
+    }
+    val pageScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (appear) 1f else 0.94f,
+        animationSpec = tween(280, easing = Motion.EmphasizedDecelerate),
+        label = "albumPageScale",
+    )
+    val pageAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (appear) 1f else 0f,
+        animationSpec = tween(220),
+        label = "albumPageAlpha",
+    )
     val tracks = vm.albumOrder(key)
     if (tracks.isEmpty()) {
         // Album vanished (deleted/merged away): bounce back.
@@ -1159,7 +1177,11 @@ private fun AlbumDetail(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().clipToBounds(),
+        modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
+            scaleX = pageScale
+            scaleY = pageScale
+            alpha = pageAlpha
+        },
         // v1.3.3b: 专辑页顶部收紧——原共用 screenPadding(top=22)+spacedBy16,返回键和
         // 封面距状态栏过远,上方大片空白。专辑页专用 padding top=10 + spacedBy 12。
         // v1.3.5: 顶部 46→10dp(实测反馈"上方还有一片空白行,显得不协调"——要的是

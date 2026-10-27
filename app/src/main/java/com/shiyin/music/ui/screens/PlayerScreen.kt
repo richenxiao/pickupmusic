@@ -235,7 +235,10 @@ fun PlayerScreen(vm: MainViewModel) {
                                 .fillMaxWidth()
                                 .shadowLg(RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { vm.goAlbumOf(track.id, highlight = false) },
+                                .clickable {
+                                    val key = com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId)
+                                    vm.openAlbumAfterPlayerExit(key)
+                                },
                             contentScale = ContentScale.FillWidth,
                         )
                     }

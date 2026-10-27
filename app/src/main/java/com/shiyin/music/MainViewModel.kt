@@ -1140,6 +1140,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // 注入方为空(播放 sheet 未组合)时兜底直接关,防手势空窗。
     var playerExitRequest by mutableStateOf<(() -> Unit)?>(null)
     fun requestPlayerExit() { playerExitRequest?.invoke() ?: run { playerOpen = false; sleepMenu = false } }
+    /** 播放页封面：先完整收起 sheet，再由 AppRoot 打开专辑（不做跨窗口共享元素）。 */
+    var albumAfterPlayerExit by mutableStateOf<String?>(null)
+    /**
+     * 本次进专辑页是**从播放页/首页（外部）**进来的。只有这种进入才播「整页长大」；
+     * 音乐库列表点进去本来就有 sharedBounds 共享元素过渡，再叠整页缩放会加重
+     * 「场景太大、不自然」（需求 8 的原话）。AlbumDetail 取用后立即清位。
+     */
+    var albumExternalEnter by mutableStateOf(false)
+    fun openAlbumAfterPlayerExit(key: String) {
+        albumAfterPlayerExit = key
+        requestPlayerExit()
+    }
     var lyricsImportDialog by mutableStateOf(false)
     var lyricsSourcePicker by mutableStateOf(false)
     var sleepMenu by mutableStateOf(false)
