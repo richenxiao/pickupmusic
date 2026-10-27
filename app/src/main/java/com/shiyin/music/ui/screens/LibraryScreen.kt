@@ -768,7 +768,11 @@ private fun MixedListRow(
                                 tween(450, easing = Motion.EmphasizedDecelerate)
                             },
                         )
-                        .then(Modifier.shadowSm(item.shape)),
+                        // J10（2026-10-27）：**过渡期间不画阴影**。`sharedBounds` **之后**的
+                        // modifier 属于"被共享的绘制内容"，会被渲染进 overlay 并按**动画中的
+                        // bounds** 缩放 ⇒ 阴影跟着封面一起长大，接近终态（≈0.3-0.4s）时铺满
+                        // 四周，看起来像"突然冒出来一圈阴影"。过渡结束再画，静置观感逐字不变。
+                        .then(if (sharedScope.isTransitionActive()) Modifier else Modifier.shadowSm(item.shape)),
                 )
             }
         } else if (item.photoName != null) {
@@ -1284,7 +1288,12 @@ private fun AlbumDetail(
                                     tween(450, easing = Motion.EmphasizedDecelerate)
                                 },
                             )
-                            .shadowLg(RoundedCornerShape(16.dp))
+                            // J10（2026-10-27）：同上——这 14dp 阴影若留在共享内容里，会跟着
+                            // 封面一起被放大 ⇒ 过渡后段"突然出现一圈阴影"。过渡期间不画。
+                            .then(
+                                if (sharedScope.isTransitionActive()) Modifier
+                                else Modifier.shadowLg(RoundedCornerShape(16.dp))
+                            )
                             .clip(RoundedCornerShape(16.dp))
                             .background(barColor)
                     },
