@@ -414,6 +414,19 @@ fun LibraryScreen(vm: MainViewModel) {
 /** 共享元素过渡的 key：**两端拼出来的字符串必须字面完全相等**（见下方两处调用点）。 */
 private fun coverSharedKey(itemKey: String) = "cover:$itemKey"
 
+/**
+ * 列表项的 key → 共享元素 key。
+ *
+ * ⚠️ 坑：**列表项与详情侧的 key 前缀不一样** —— `LibItem.key` 是 `"album:<k>"`，
+ * 而路由（AnimatedContent 的 targetState）是 `"alb:<k>"`。详情侧用的是 `coverSharedKey("alb:$key")`
+ * ⇒ 这里必须把 `album:` 也规范化成 `alb:`，否则两端 key 对不上、过渡不触发。
+ * （播放列表两侧都是 `pl:<id>`，本来就一致。）
+ */
+private fun coverSharedKeyFromItem(itemKey: String) = when {
+    itemKey.startsWith("album:") -> coverSharedKey("alb:" + itemKey.removePrefix("album:"))
+    else -> coverSharedKey(itemKey)
+}
+
 // ── root: chips + sort + mixed list/grid + songs ───────────────────────────
 private data class LibItem(
     val title: String,
@@ -550,7 +563,7 @@ private fun LibraryRoot(
                     // 定稿「喜欢歌单取消默认固定」⇒ 它也能右滑固定/取消，不再永久固定
                     enabled = item.key.isNotEmpty(),
                     modifier = Modifier.animateItem(placementSpec = androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.LinearOutSlowInEasing)),
-                ) { MixedListRow(vm, item) }
+                ) { MixedListRow(vm, item, sharedScope, animScope) }
             }
         } else {
             items(items.chunked(2)) { row ->
@@ -720,7 +733,13 @@ internal fun AvatarCropImage(bmp: androidx.compose.ui.graphics.ImageBitmap) {
 }
 
 @Composable
-private fun MixedListRow(vm: MainViewModel, item: LibItem) {
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+private fun MixedListRow(
+    vm: MainViewModel,
+    item: LibItem,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+    animScope: androidx.compose.animation.AnimatedVisibilityScope,
+) {
     val c = LocalOrganic.current
     Row(
         Modifier
@@ -735,7 +754,23 @@ private fun MixedListRow(vm: MainViewModel, item: LibItem) {
         if (item.mosaicForPid != null) {
             PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
         } else if (item.cover != null && !item.isHeart) {
-            CoverArt(item.cover, 56.dp, item.shape, fontSize = 22, modifier = Modifier.shadowSm(item.shape))
+            // 2026-10-27 共享元素过渡（专辑链）：这张 56dp 微缩封面与 AlbumDetail 的大封面
+            // **共享同一个 key** ⇒ 点进专辑时它会长成那个大封面。
+            // 用 `sharedBounds` 而非 `sharedElement`：两端不是同一个 Composable，只能共享边界矩形。
+            with(sharedScope) {
+                CoverArt(
+                    item.cover, 56.dp, item.shape, fontSize = 22,
+                    modifier = Modifier
+                        .sharedBounds(
+                            rememberSharedContentState(key = coverSharedKeyFromItem(item.key)),
+                            animatedVisibilityScope = animScope,
+                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                tween(450, easing = Motion.EmphasizedDecelerate)
+                            },
+                        )
+                        .then(Modifier.shadowSm(item.shape)),
+                )
+            }
         } else if (item.photoName != null) {
             Box(
                 Modifier.size(56.dp).shadowSm(item.shape).clip(item.shape).background(item.bg),
@@ -1232,15 +1267,27 @@ private fun AlbumDetail(
             val barColor = if (c.isDark) Color.Black else Color.White
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier
-                        .fillMaxWidth(0.75f)
-                        .then(
-                            if (slotRatio != null && slotRatio != 1f)
-                                Modifier.aspectRatio(slotRatio) else Modifier.aspectRatio(1f)
-                        )
-                        .shadowLg(RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(barColor),
+                    with(sharedScope) {
+                        Modifier
+                            .fillMaxWidth(0.75f)
+                            .then(
+                                if (slotRatio != null && slotRatio != 1f)
+                                    Modifier.aspectRatio(slotRatio) else Modifier.aspectRatio(1f)
+                            )
+                            // 2026-10-27 共享元素（专辑链另一端）：key 必须与列表侧**字面一致**。
+                            // 列表项的 key 是 `album:<k>`、详情侧路由 key 是 `alb:<k>`（前缀不同！）
+                            // ⇒ 靠 [coverSharedKeyFromItem] / 这里的 `"alb:$key"` 规范化成同一个串。
+                            .sharedBounds(
+                                rememberSharedContentState(key = coverSharedKey("alb:$key")),
+                                animatedVisibilityScope = animScope,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(450, easing = Motion.EmphasizedDecelerate)
+                                },
+                            )
+                            .shadowLg(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(barColor)
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (art != null) {
