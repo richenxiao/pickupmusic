@@ -327,6 +327,7 @@ private fun FastScrollRail(
     }
 }
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun LibraryScreen(vm: MainViewModel) {
     val c = LocalOrganic.current
@@ -340,7 +341,15 @@ fun LibraryScreen(vm: MainViewModel) {
         vm.artistKey != null -> "art:${vm.artistKey}"
         else -> "root"
     }
-    AnimatedContent(
+    // 2026-10-27 共享元素过渡（微缩封面 → 详情大封面）。
+    // ⚠️ **必须显式往下传两个 scope**：compose 1.8.2 **没有** `LocalSharedTransitionScope`
+    // （已 javap 全库确认），而 `sharedBounds` 同时需要 SharedTransitionScope 与
+    // AnimatedVisibilityScope。`AnimatedContentScope` 继承自 `AnimatedVisibilityScope`
+    // ⇒ content lambda 的 receiver 可直接当后者用。
+    // 依据：docs/共享元素过渡-scope问题答案.md（含 javap 证据）。
+    androidx.compose.animation.SharedTransitionLayout {
+        val sharedScope = this          // ← 立刻捕获（嵌套 lambda 里 this@... 不好拿）
+        AnimatedContent(
         targetState = subKey,
         transitionSpec = {
             // 交接式淡化 + 位移（与 AppRoot 那条同一套语言）。
@@ -377,21 +386,33 @@ fun LibraryScreen(vm: MainViewModel) {
         },
         label = "libSub",
     ) { key ->
+        // 2026-10-27：`animScope` = 本 lambda 的 receiver（AnimatedContentScope，
+        // 它继承 AnimatedVisibilityScope）⇒ 与上面的 sharedScope 一起交给 sharedBounds。
+        // ⚠️ 必须在 `when` **之前**取值：`when` 的 body 只接受分支，放语句是语法错误。
+        val animScope = this
         when {
             // 2026-10-26：详情页容器补**不透明底**——与 AppRoot 的每页 `background(c.bg)`
             // 同一策略。缺它时转场期间（新旧页都在半透明）下层列表会透出来。
-            key.startsWith("pl:") -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) { PlaylistDetail(vm, key.removePrefix("pl:")) }
-            key.startsWith("alb:") -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) { AlbumDetail(vm, key.removePrefix("alb:")) }
+            key.startsWith("pl:") -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) {
+                PlaylistDetail(vm, key.removePrefix("pl:"), sharedScope, animScope)
+            }
+            key.startsWith("alb:") -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) {
+                AlbumDetail(vm, key.removePrefix("alb:"), sharedScope, animScope)
+            }
             key.startsWith("art:") -> ArtistDetail(vm, key.removePrefix("art:"))  // 写真铺到 y=0,不加 statusBarsPadding
             else -> {
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                    LibraryRoot(vm, rootListState)
+                    LibraryRoot(vm, rootListState, sharedScope, animScope)
                     FastScrollRail(rootListState, Modifier.align(Alignment.CenterEnd))
                 }
             }
         }
     }
+    }   // ← 关闭 SharedTransitionLayout
 }
+
+/** 共享元素过渡的 key：**两端拼出来的字符串必须字面完全相等**（见下方两处调用点）。 */
+private fun coverSharedKey(itemKey: String) = "cover:$itemKey"
 
 // ── root: chips + sort + mixed list/grid + songs ───────────────────────────
 private data class LibItem(
@@ -415,9 +436,13 @@ private data class LibItem(
 )
 
 @Composable
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 private fun LibraryRoot(
     vm: MainViewModel,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    // 2026-10-27 共享元素过渡：由 LibraryScreen 显式传下来的两个 scope（见那里注释）
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+    animScope: androidx.compose.animation.AnimatedVisibilityScope,
 ) {
     val c = LocalOrganic.current
     val chip = vm.libChip
@@ -793,7 +818,13 @@ private fun MixedGridCell(vm: MainViewModel, item: LibItem) {
 
 // ── playlist detail ────────────────────────────────────────────────────────
 @Composable
-private fun PlaylistDetail(vm: MainViewModel, pid: String) {
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+private fun PlaylistDetail(
+    vm: MainViewModel,
+    pid: String,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+    animScope: androidx.compose.animation.AnimatedVisibilityScope,
+) {
     val c = LocalOrganic.current
     val pl = vm.playlists.firstOrNull { it.id == pid } ?: return
     val tracks = vm.playlistTrackList(pid)
@@ -1095,7 +1126,13 @@ private fun MenuAction(label: String, icon: androidx.compose.ui.graphics.vector.
 
 // ── album detail ───────────────────────────────────────────────────────────
 @Composable
-private fun AlbumDetail(vm: MainViewModel, key: String) {
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+private fun AlbumDetail(
+    vm: MainViewModel,
+    key: String,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+    animScope: androidx.compose.animation.AnimatedVisibilityScope,
+) {
     val c = LocalOrganic.current
     val tracks = vm.albumOrder(key)
     if (tracks.isEmpty()) {
