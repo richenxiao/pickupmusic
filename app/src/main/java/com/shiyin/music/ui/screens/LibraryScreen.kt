@@ -1004,9 +1004,7 @@ private fun PlaylistDetail(
     if (vm.plCoverPickerFor == pid) {
         // Collect distinct albums present in the playlist.
         val albumOptions = remember(tracks) {
-            tracks.groupBy { it.albumId }.entries.map { (aid, ts) ->
-                aid to (ts.first().album to ts.size)
-            }.sortedBy { (_, p) -> p.first }
+            tracks.distinctBy { it.albumId }.sortedBy { it.album }
         }
         // Separate the "no cover" (mosaic) option from album choices.
         val currentCover = pl.coverAlbumId
@@ -1015,95 +1013,30 @@ private fun PlaylistDetail(
             containerColor = c.surface,
             title = { Text("更换歌单封面", style = body(15f, FontWeight.ExtraBold, c.text)) },
             text = {
-                // J3（2026-10-27）：**删掉说明小字**。用户："不需要写小字，也不需要
-                // '更换歌名/封面'下面那种小字。按钮就很明白了，这种一看就清楚的东西，
-                // 注解小字都要删掉。"（标题「更换歌单封面」+ 封面候选 + 三个按钮已自解释。）
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // ── 2026-10-26 新增：自定义封面两种来源（file:// / http(s)://）────────
-                    // 2026-10-27（用户："不要给我重新做一版界面…与专辑更换封面逻辑是一样的"）：
-                    // 「从相册选择」从行内挪到**底部按钮排**（专辑弹窗就是"选相册 / 恢复默认 / 取消"
-                    // 那一排）。行内那三行状态判断（isLocalFile/isLink/isDefault）随之作废——选中态
-                    // 现在由**网格上的 accent 描边环**表达（与专辑候选的选中一致）。
-
-                    // ② 图片链接（写法与专辑封面那边一致：FQN + 显式 colors）
-                    var linkUrl by remember { mutableStateOf("") }
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        androidx.compose.material3.OutlinedTextField(
-                            value = linkUrl,
-                            onValueChange = { linkUrl = it },
-                            label = { Text("图片链接", style = body(12f, FontWeight.Normal, c.n500)) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            textStyle = body(13f, FontWeight.Normal, c.text),
-                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
-                                focusedBorderColor = c.accent, unfocusedBorderColor = c.n400,
-                                focusedLabelColor = c.accent, unfocusedLabelColor = c.n500,
+                AlbumCoverPickerContent(
+                    candidates = albumOptions,
+                    selectedAlbumId = currentCover,
+                    onCandidate = {
+                        vm.setPlaylistCover(pid, it.albumId)
+                        vm.plCoverPickerFor = null
+                    },
+                    onPickLocal = {
+                        plCoverPicker.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
                             ),
                         )
-                        androidx.compose.material3.TextButton(onClick = {
-                            if (linkUrl.isNotBlank()) {
-                                vm.setPlaylistCoverFromUrl(pid, linkUrl)
-                                vm.plCoverPickerFor = null
-                            }
-                        }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
-                    }
-
-                    // 2026-10-27（用户："自动拼接按钮不用展示因为这是默认的"）：
-                    // 「自动拼贴」那一行**删除**——拼接本来就是默认封面，不需要摆一个"选它"的项。
-                    // 恢复默认改由底部「恢复默认」按钮承担（与专辑弹窗同一排）。
-
-                    // J3（2026-10-27）：用户："像歌手可以根据专辑封面换写真，它是从左到右滑动的，
-                    // 省空间也美观。你完全可以复用专辑封面、歌手写真的界面。但你还是写了一套。
-                    // 不需要写小字……这种一看就清楚的东西，注解小字都要删掉。"
-                    // ⇒ 候选区**照搬歌手写真弹窗那条横滑**（本文件 ArtistPhotoPickerDialog 的
-                    // `Row(Modifier.fillMaxWidth().horizontalScroll(...))` + 64dp CoverArt），
-                    // 而不是 FlowRow 网格；专辑名标签也一并去掉（横滑那条本来就没有标签，
-                    // 封面本身就是识别物）——那正是"注解小字"。
-                    // 候选数据不变：仍是**歌单内各专辑的封面**（用户明确不走在线搜，那是专辑/写真才有的）。
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        for ((aid, _) in albumOptions) {
-                            val active = aid == currentCover
-                            val rep = tracks.firstOrNull { it.albumId == aid }
-                            Box(
-                                Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .then(
-                                        if (active) {
-                                            Modifier.border(2.dp, c.accent, RoundedCornerShape(8.dp))
-                                        } else Modifier,
-                                    )
-                                    .clickable { vm.setPlaylistCover(pid, aid); vm.plCoverPickerFor = null },
-                            ) {
-                                if (rep != null) {
-                                    CoverArt(rep, 64.dp, RoundedCornerShape(8.dp), fillToParent = true)
-                                }
-                            }
-                        }
-                    }
-                }
+                    },
+                    onSaveUrl = {
+                        vm.setPlaylistCoverFromUrl(pid, it)
+                        vm.plCoverPickerFor = null
+                    },
+                )
             },
             confirmButton = {
                 // 与专辑弹窗**同一排**（少了「下一批」——歌单内专辑是本地的，不需要翻页）
                 DialogActionsRow(
                     listOf(
-                        DialogAction("选相册") {
-                            vm.plCoverPickerFor = null
-                            plCoverPicker.launch(
-                                androidx.activity.result.PickVisualMediaRequest(
-                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                ),
-                            )
-                        },
                         DialogAction("恢复默认") {
                             vm.plCoverPickerFor = null
                             vm.clearPlaylistCover(pid)      // 两个字段一起清（专辑封面 + 自定义图/链接）
@@ -2112,6 +2045,70 @@ private fun ArtistActionBar(vm: MainViewModel, name: String, tracks: List<Track>
     }
 }
 
+/**
+ * 写真选择器共用的「横滑专辑候选 + 本地图片/链接」区域。
+ * 歌手、歌单、专辑只提供候选与保存动作，布局不在各处重写。
+ */
+@Composable
+internal fun AlbumCoverPickerContent(
+    candidates: List<Track>,
+    selectedAlbumId: Long? = null,
+    onCandidate: (Track) -> Unit,
+    onPickLocal: () -> Unit,
+    onSaveUrl: (String) -> Unit,
+) {
+    val c = LocalOrganic.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (candidates.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                candidates.forEach { track ->
+                    CoverArt(
+                        track,
+                        64.dp,
+                        RoundedCornerShape(8.dp),
+                        fontSize = 22,
+                        modifier = Modifier
+                            .shadowSm(RoundedCornerShape(8.dp))
+                            .then(
+                                if (track.albumId == selectedAlbumId)
+                                    Modifier.border(2.dp, c.accent, RoundedCornerShape(8.dp))
+                                else Modifier
+                            )
+                            .clickable { onCandidate(track) },
+                    )
+                }
+            }
+        }
+        var linkUrl by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(c.n200).clickable(onClick = onPickLocal),
+                contentAlignment = Alignment.Center,
+            ) { OIcon(Lucide.Plus, 20.dp, c.text) }
+            androidx.compose.material3.OutlinedTextField(
+                value = linkUrl,
+                onValueChange = { linkUrl = it },
+                label = { Text("图片链接", style = body(12f, FontWeight.Normal, c.n500)) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                textStyle = body(13f, FontWeight.Normal, c.text),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
+                    focusedBorderColor = c.accent, unfocusedBorderColor = c.n400,
+                    focusedLabelColor = c.accent, unfocusedLabelColor = c.n500,
+                ),
+            )
+            androidx.compose.material3.TextButton(onClick = {
+                if (linkUrl.isNotBlank()) onSaveUrl(linkUrl.trim())
+            }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
+        }
+    }
+}
+
 // ── artist photo picker (选择写真) ─────────────────────────────────────────
 // 并行取所有源候选写真(各源 1 张),用户选一张→setArtistImageOverride 写覆盖(永久,
 // 旧覆盖被替换)→artistImages 自动刷新;「恢复自动」=清覆盖回退自动源。
@@ -2136,19 +2133,20 @@ private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
                         classifyAlbum(e.value) != AlbumCategory.Compilation
                     }.map { it.value.first() }.distinctBy { it.albumId }
                 }
-                if (albumCoverTracks.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        albumCoverTracks.forEach { t ->
-                            CoverArt(t, 64.dp, RoundedCornerShape(8.dp), fontSize = 22, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)).clickable {
-                                vm.setArtistImageFromAlbumCover(name, t); vm.artistPhotoPickerFor = null
-                            })
-                        }
-                    }
-                }
+                AlbumCoverPickerContent(
+                    candidates = albumCoverTracks,
+                    onCandidate = {
+                        vm.setArtistImageFromAlbumCover(name, it)
+                        vm.artistPhotoPickerFor = null
+                    },
+                    onPickLocal = {
+                        localPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onSaveUrl = {
+                        vm.setArtistImageOverride(name, it)
+                        vm.artistPhotoPickerFor = null
+                    },
+                )
                 // 候选写真(各源并行增量返回)+ 搜索进度
                 val pending = vm.artistPickerPending
                 val total = vm.artistPickerTotal
@@ -2180,32 +2178,6 @@ private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
                             }
                         }
                     }
-                }
-                // 链接行(底部):➕选本地 + 链接框(短)+ 保存
-                var linkUrl by remember { mutableStateOf("") }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(c.n200).clickable {
-                            localPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("➕", style = body(18f, FontWeight.Normal, c.text)) }
-                    androidx.compose.material3.OutlinedTextField(
-                        value = linkUrl,
-                        onValueChange = { linkUrl = it },
-                        label = { Text("图片链接", style = body(12f, FontWeight.Normal, c.n500)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        textStyle = body(13f, FontWeight.Normal, c.text),
-                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
-                            focusedBorderColor = c.accent, unfocusedBorderColor = c.n400,
-                            focusedLabelColor = c.accent, unfocusedLabelColor = c.n500,
-                        ),
-                    )
-                    androidx.compose.material3.TextButton(onClick = {
-                        if (linkUrl.isNotBlank()) { vm.setArtistImageOverride(name, linkUrl.trim()); vm.artistPhotoPickerFor = null }
-                    }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
                 }
             }
         },

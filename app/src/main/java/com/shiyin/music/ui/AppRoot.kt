@@ -3362,10 +3362,6 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (first != null) {
-                            Text(
-                                "从 iTunes 匹配结果中选择，或从相册挑选一张。所选封面将统一用于整张专辑。",
-                                style = body(12f, FontWeight.Normal, c.n600),
-                            )
                             // Candidate grid — FlowRow keeps self-sizing inside the dialog.
                             Box(
                                 Modifier
@@ -3395,26 +3391,17 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                                     }
                                 }
                             }
-                            // v1.2.0: 粘贴链接获取封面(同写真选择器)
-                            var linkUrl by remember { mutableStateOf("") }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                androidx.compose.material3.OutlinedTextField(
-                                    value = linkUrl,
-                                    onValueChange = { linkUrl = it },
-                                    label = { Text("图片链接", style = body(12f, FontWeight.Normal, c.n500)) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                    textStyle = body(13f, FontWeight.Normal, c.text),
-                                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
-                                        focusedBorderColor = c.accent, unfocusedBorderColor = c.n400,
-                                        focusedLabelColor = c.accent, unfocusedLabelColor = c.n500,
-                                    ),
-                                )
-                                androidx.compose.material3.TextButton(onClick = {
-                                    if (linkUrl.isNotBlank()) { vm.saveAlbumCover(effAlbumId, linkUrl.trim(), vm.albumKey); vm.albumCoverEdit = false }
-                                }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
-                            }
+                            com.shiyin.music.ui.screens.AlbumCoverPickerContent(
+                                candidates = emptyList(),
+                                onCandidate = {},
+                                onPickLocal = {
+                                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                onSaveUrl = {
+                                    vm.saveAlbumCover(effAlbumId, it, vm.albumKey)
+                                    vm.albumCoverEdit = false
+                                },
+                            )
                         }
                     }
                 },
@@ -3423,10 +3410,6 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                     // v1.3.x: 四键统一横排右对齐——原 confirm/dismiss 双槽位会把
                     // "下一批"折到 Row(选相册/恢复默认/取消) 的上一行/下一行。
                     val acts = mutableListOf(
-                        DialogAction("选相册") {
-                            vm.albumCoverEdit = false
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
                         DialogAction("恢复默认") {
                             vm.albumCoverEdit = false
                             vm.clearAlbumCover(effAlbumId, vm.albumKey)
