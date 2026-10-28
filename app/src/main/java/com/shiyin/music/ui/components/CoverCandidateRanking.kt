@@ -1,0 +1,84 @@
+package com.shiyin.music.ui.components
+
+import com.shiyin.music.data.search.FuzzySearch
+
+/**
+ * 封面候选排序 —— **先看名字像不像，再看类型**。
+ *
+ * ### 为什么必须改（2026-10-28 用户实测）
+ *
+ * 用户在「更换专辑封面」弹窗里看到：他要的那张被资源站标成了**单曲**，
+ * 于是被排到很后面，**前面全是完全无关的专辑封面**。用户原话：
+ * 「即使资源方标识错误，但是是否可以调整识别率，就是名字的匹配度优化排列？」
+ *
+ * 两个结构性原因（都在原代码里可查）：
+ *
+ * 1. `loadCandidates` 原本**完全不排序** —— 顺序就是"先把 `entity=album` 的结果
+ *    放进来、再把 `entity=song` 的结果追加在后"。而 iTunes 正是把同名单曲
+ *    归到 `entity=song`，所以**正确封面在结构上必然沉底**，跟它像不像毫无关系。
+ * 2. 选最优的 `pickBestCoverCandidate` 是"先按类型挑专辑/合辑、再谈名字"，
+ *    于是"名字八竿子打不着的正牌专辑"会盖过"名字完全一致的单曲"。
+ *
+ * 现在统一成：**名字匹配度是主判据**（[nameScore]），类型只在名字分**相同**时
+ * 做次级判据（[typeRank]）。这样即使资源站把类型标错，名字对得上就浮上来。
+ *
+ * ### 为什么是泛型 + 取字段的 lambda
+ * 纯粹为了能在 JVM 单测里直接喂假数据 —— 本函数不依赖 Android、不依赖 [ArtCache]，
+ * 加载它不会触发 `ArtCache` 的初始化。
+ */
+internal fun <T> rankCoverCandidates(
+    album: String,
+    title: String,
+    candidates: List<T>,
+    nameOf: (T) -> String,
+    typeOf: (T) -> String,
+): List<T> {
+    if (candidates.size < 2) return candidates
+    val a = FuzzySearch.normalize(album)
+    val t = FuzzySearch.normalize(title)
+    return candidates.withIndex()
+        .sortedWith(
+            compareByDescending<IndexedValue<T>> { nameScore(nameOf(it.value), a, t) }
+                .thenByDescending { typeRank(typeOf(it.value)) }
+                // 同分保持原顺序：排序必须稳定，否则每次进弹窗顺序都在跳。
+                .thenBy { it.index },
+        )
+        .map { it.value }
+}
+
+/**
+ * 名字像不像：0 = 完全不沾边，越大越像。取"与专辑名"和"与曲名"里更像的那一个 ——
+ * 很多单曲候选的 `collectionName` 其实就是**曲名**（`xxx - Single`），
+ * 只比专辑名会把它们全判成 0 分。
+ */
+private fun nameScore(candidateName: String, album: String, title: String): Int {
+    if (candidateName.isBlank()) return 0
+    val c = FuzzySearch.normalize(candidateName)
+    if (c.isEmpty()) return 0
+    return maxOf(oneScore(c, album), oneScore(c, title))
+}
+
+/** 归一化后（小写 / 全角转半角 / 去空格 / 繁转简）的单向比较。 */
+private fun oneScore(c: String, target: String): Int {
+    if (target.isBlank()) return 0
+    return when {
+        c == target -> 100
+        // "xxx - Single" / "xxx (Deluxe Edition)" / "xxx EP" 都会走到这里
+        c.startsWith(target) || target.startsWith(c) -> 80
+        c.contains(target) || target.contains(c) -> 60
+        else -> 0
+    }
+}
+
+/**
+ * 类型**只做次级判据**（名字分相同时才轮到它）。
+ *
+ * 注意这里刻意**没有**把 Single 判成负分或者直接排除：v9 的老规则是
+ * "专辑一律优先于单曲"，那正是用户这次报的 bug。
+ */
+private fun typeRank(type: String): Int = when (type) {
+    "Album" -> 3
+    "Compilation" -> 2
+    "EP" -> 1
+    else -> 0 // "Single" / 空 / 其他
+}

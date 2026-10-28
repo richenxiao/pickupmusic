@@ -504,7 +504,7 @@ object ArtCache {
             candidates = fetchITunesCandidates(track, limit = 8, includeSongs = true, multiRegion = false)
         }
         if (candidates.isEmpty()) return null
-        val best = pickBestCoverCandidate(track.album, candidates)
+        val best = pickBestCoverCandidate(track.album, track.title, candidates)
         val bmp = downloadBitmap(context, best.artUrl, px) ?: return null
         return bmp to best.releaseDate
     }
@@ -587,8 +587,14 @@ object ArtCache {
      *  appear alongside albums in the picker (iTunes' `entity=album` filter
      *  otherwise drops them). */
     suspend fun loadCandidates(track: Track, offset: Int = 0, limit: Int = 8): List<Candidate> {
-        return fetchITunesCandidates(track, limit = limit, includeSongs = true, offset = offset, multiRegion = true)
+        val raw = fetchITunesCandidates(track, limit = limit, includeSongs = true, offset = offset, multiRegion = true)
             .distinctBy { it.artUrl }
+        // 2026-10-28：**必须排序**。这里原来直接返回 raw，顺序就是"先 `entity=album` 的结果、
+        // 后 `entity=song` 的结果"；而 iTunes 恰恰把同名单曲归在 `entity=song` ——
+        // 于是正确封面在**结构上**必然沉底，跟它像不像毫无关系。
+        // 用户实测原话：「正确封面被排到很后面，前面都是完全无关的专辑封面」。
+        // 排序判据见 rankCoverCandidates（名字为主、类型只做同分次级判据）。
+        return rankCoverCandidates(track.album, track.title, raw, { it.albumName }, { it.collectionType })
     }
 
     /** Shared iTunes query — returns parsed candidates. name-matching + type
@@ -687,19 +693,18 @@ object ArtCache {
     }
 
     /** Pick the best cover candidate among those whose name matches [album]:
-     *  prefer Album/Compilation ("real albums"), fall back to Single only when
-     *  no album/compilation matches by name. If nothing matches by name, fall
-     *  back to the first candidate rather than nothing (preserves old behavior
-     *  for obscure releases). */
-    private fun pickBestCoverCandidate(album: String, candidates: List<Candidate>): Candidate {
-        val nameMatches = candidates.filter {
-            it.albumName.equals(album, ignoreCase = true) || it.albumName.contains(album, ignoreCase = true)
-        }
-        val pool = nameMatches.ifEmpty { candidates }
-        // Real albums first, then compilations, then anything else (singles last).
-        val realAlbum = pool.firstOrNull { it.collectionType == "Album" || it.collectionType == "Compilation" }
-        return realAlbum ?: pool.firstOrNull() ?: candidates.first()
-    }
+     *  **名字匹配度是主判据**，类型只在名字分相同的时候当次级判据。
+     *
+     *  2026-10-28 改：原来是"先按类型挑 Album/Compilation、再谈名字"（v9 规则），
+     *  用户实测被这条害了 —— iTunes 把正确的那张标成 `collectionType=Single`，
+     *  于是被一堆**名字完全无关的正牌专辑**压在下面。用户原话：
+     *  「即使资源方标识错误，但是是否可以调整识别率，就是名字的匹配度优化排列？」
+     *
+     *  全部候选都不沾边时行为不变：仍按类型挑，挑不出就取第一个（老逻辑的兜底，
+     *  避免冷门发行直接给 null）。 */
+    private fun pickBestCoverCandidate(album: String, title: String, candidates: List<Candidate>): Candidate =
+        rankCoverCandidates(album, title, candidates, { it.albumName }, { it.collectionType })
+            .firstOrNull() ?: candidates.first()
 
     /** v1.2.0 阶段二：iTunes 下载封面字节的磁盘缓存。冷启动不再每次重下网络。
      *  键 = artUrl 的稳定 hash（不受 px 变化影响，存的是高清 hq 字节）；
