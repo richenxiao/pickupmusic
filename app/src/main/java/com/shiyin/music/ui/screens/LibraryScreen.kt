@@ -1309,8 +1309,17 @@ private fun AlbumDetail(
         // 呼吸位(定调"挨得太紧,往下一点才协调")。
         item {
             Column {
+                // 2026-10-28：**不能再用 `first.artist`** —— 那是「第 1 首曲目的原始作者串」，
+                // 里面带着 feat 客串。用户实测专辑「趣味小常识」：第 1 首是
+                // 「发不了了 (feat. Ijapa)」，作者串就是「九维, Ijapa」，于是**只客串一首**的
+                // Ijapa 被显示成了整张专辑的主要贡献者。用户原话：
+                // 「明明 ijapa 只参与一首歌，也被识别为专辑的主要贡献者了，这是错误的」。
+                // 改用在**每首曲目上都出现**的作者，判据见 ArtistRole.albumArtists。
+                val albumArtists = remember(tracks) {
+                    com.shiyin.music.data.artist.ArtistRole.albumArtists(tracks)
+                }
                 Text(
-                    first.artist,
+                    albumArtists.joinToString(", ").ifBlank { first.artist },
                     style = body(16f, FontWeight.SemiBold, c.a700),
                     modifier = Modifier.clickable { vm.goArtistOf(first.id) },
                     maxLines = 1,

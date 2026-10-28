@@ -64,4 +64,40 @@ object ArtistRole {
         hasOwnWork -= UNKNOWN_ARTIST
         return credited - hasOwnWork
     }
+
+    /**
+     * 专辑页头部该显示哪个（哪些）歌手。
+     *
+     * **2026-10-28 用户实测（专辑「趣味小常识」）**：专辑页头部原来直接显示
+     * `first.artist` —— 也就是**第 1 首曲目的原始作者串**。那张专辑第 1 首是
+     * 「发不了了 (feat. Ijapa)」，串就是「九维, Ijapa」，于是**只客串一首**的
+     * Ijapa 被显示成了整张专辑的主要贡献者。用户原话：
+     * 「明明 ijapa 只参与一首歌，也被识别为专辑的主要贡献者了，这是错误的」。
+     *
+     * 判据（与 [featureOnlyArtists] 同一套思路）：**在专辑的每一首曲目上都出现的
+     * 作者，才是专辑作者**。只在部分曲目上出现的 = 客串，不进头部。
+     *
+     * 各曲目作者没有交集时（合辑：每首歌都是不同的人）退回「第一首的**主**作者」
+     * —— 至少不会把客串名字带上。完全算不出来时返回空，调用方自行兜底。
+     */
+    fun albumArtists(credits: Sequence<String>): List<String> {
+        val perTrack = credits
+            .map { raw ->
+                MediaScanner.splitArtists(raw)
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it != UNKNOWN_ARTIST }
+            }
+            .toList()
+        val head = perTrack.firstOrNull() ?: return emptyList()
+        if (head.isEmpty()) return emptyList()
+        // 取交集，并保持"第一首里的出现顺序"——名单顺序稳定，不会因曲序变化而跳。
+        val common = LinkedHashSet(head)
+        for (names in perTrack.drop(1)) common.retainAll(names.toSet())
+        if (common.isNotEmpty()) return common.toList()
+        return listOf(head.first())
+    }
+
+    /** [albumArtists] 的 Track 版。 */
+    fun albumArtists(tracks: List<Track>): List<String> =
+        albumArtists(tracks.asSequence().map { it.artist })
 }

@@ -77,4 +77,56 @@ class ArtistRoleTest {
     fun unrelatedArtistsAreNotMarked() {
         assertEquals(setOf("丙"), roles("甲" to "甲", "乙/丙" to "乙"))
     }
+
+    // ── 2026-10-28：专辑页头部该显示谁（用户实测「趣味小常识」的 bug） ──────────
+
+    private fun albumArtists(vararg credits: String) =
+        ArtistRole.albumArtists(credits.toList().asSequence())
+
+    /**
+     * **用户报的原例**：专辑「趣味小常识」第 1 首是「发不了了 (feat. Ijapa)」、
+     * 第 2 首是「嗨 (feat. Krazyman)」。头部原本直接显示第 1 首的作者串
+     * 「九维, Ijapa」⇒ 只客串一首的 Ijapa 成了"专辑主要贡献者"。
+     * 正确结果只有 九维（他才是每首都有的那个）。
+     */
+    @Test
+    fun guestOnOneTrackIsNotAnAlbumArtist() {
+        assertEquals(listOf("九维"), albumArtists("九维, Ijapa", "九维, Krazyman"))
+    }
+
+    /** 整张专辑都是双人合作：两人每首都出现 ⇒ 两人都是专辑作者，都要显示。 */
+    @Test
+    fun collaboratorOnEveryTrackIsAnAlbumArtist() {
+        assertEquals(listOf("A", "B"), albumArtists("A & B", "A & B", "A & B"))
+    }
+
+    /** 合辑：每首歌的作者完全不重叠 ⇒ 交集为空，退回第一首的**主**作者（不带客串）。 */
+    @Test
+    fun compilationFallsBackToFirstTracksPrimary() {
+        assertEquals(listOf("A"), albumArtists("A, X", "C, D"))
+    }
+
+    /** 单曲（只有一首）：没有"多少首"可比，显示该曲目的全部作者。 */
+    @Test
+    fun singleTrackKeepsAllItsArtists() {
+        assertEquals(listOf("九维", "Ijapa"), albumArtists("九维, Ijapa"))
+    }
+
+    /** 名单顺序按第一首里的出现顺序，不随曲序抖动。 */
+    @Test
+    fun orderFollowsFirstTrack() {
+        assertEquals(listOf("乙", "甲"), albumArtists("乙 & 甲", "甲 & 乙"))
+    }
+
+    /** 全是未知艺术家 ⇒ 算不出来就返回空，交给调用方兜底显示原文。 */
+    @Test
+    fun unknownArtistYieldsEmpty() {
+        assertTrue(albumArtists(UNKNOWN_ARTIST, UNKNOWN_ARTIST).isEmpty())
+    }
+
+    /** 空输入不该崩。 */
+    @Test
+    fun emptyInputIsSafe() {
+        assertTrue(ArtistRole.albumArtists(emptyList<String>().asSequence()).isEmpty())
+    }
 }
