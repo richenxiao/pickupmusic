@@ -92,9 +92,35 @@ object LyricsFetcher {
             }
         } catch (e: CancellationException) {
             throw e          // 取消必须往上抛——不能被下面的"吞异常"吃掉
-        } catch (_: Exception) {
+        } catch (e: InterruptedException) {
+            // 同上：runInterruptible 的 interrupt 会让 Thread.sleep 抛这个，
+            // 吞掉等于取消失效（并发级联要等它把退避重试跑完）。
+            throw CancellationException("interrupted")
+        } catch (e: Exception) {
+            // 2026-10-28：**被中断的 HTTP 请求也必须往上抛**。
+            // 症状（用户实测）：并发自动匹配要 11s，而单点网易云只要 1s。
+            // 根因：拿到结果后 `jobs.forEach { it.cancel() }` 会 interrupt 线程，
+            // socket 抛 InterruptedIOException —— 但**中断信号在 [httpEx] 的
+            // `catch (_: Exception)` 里就被吞成了 `0 to null`**（真正的堵点在那里，
+            // 见下方 [isInterruptedIo] 的注释），于是 fetchLrclib 的 4 个**串行**
+            // 请求（精确 / 去 feat / 搜索 / 去 artist 过滤）继续一个接一个发完，
+            // 而 coroutineScope 必须等所有子任务结束才返回 ⇒ 总耗时 = 最慢那个源
+            // 的完整链路，而不是最快那个源的响应时间。这里做同一判断兜底。
+            if (isInterruptedIo(e)) throw CancellationException("interrupted by lyrics cascade")
             null
         }
+
+    /**
+     * 线程被中断（[runInterruptible] 的取消）在阻塞 IO 上的表现。
+     *
+     * ⚠️ `SocketTimeoutException` **也**是 `InterruptedIOException` 的子类，
+     * 但它表示"这次请求正常超时"，属于既有的"没拿到正文"路径，**绝不能当成取消** ——
+     * 否则一次慢响应就会把整条兜底链（LRCLIB 那 4 步）掐断，退化成"没有歌词"。
+     */
+    private fun isInterruptedIo(e: Throwable): Boolean =
+        e is java.nio.channels.ClosedByInterruptException ||
+            Thread.currentThread().isInterrupted ||
+            (e is java.io.InterruptedIOException && e !is java.net.SocketTimeoutException)
 
     private fun http(
         url: String,
@@ -114,6 +140,14 @@ object LyricsFetcher {
         headers: List<Pair<String, String>> = emptyList(),
         referer: String? = null,
     ): Pair<Int, String?> {
+        // 2026-10-28 取消检查点：**必须在发请求之前查**。
+        // socket 读并不保证响应 interrupt —— 被 cancel 时它可能"正常"跑完，
+        // 异常一次都不抛，但**中断标志位会留着**。只看 catch 的话，
+        // 串行链（LRCLIB 有 4 步）会若无其事地继续发下一个请求，
+        // 整批又要等它跑完。这里每个请求入口都验一次标志位，链才会真的断。
+        if (Thread.currentThread().isInterrupted) {
+            throw CancellationException("interrupted before lyrics HTTP")
+        }
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
             // 2026-10-27：**这两个值就是"歌词识别要等多久"的真正上限**。
@@ -123,8 +157,15 @@ object LyricsFetcher {
             // 等到它自己结束 —— 用户实测"网易云明明有也要 8-10s"正是这么来的。
             // 压到 3000/4000：让**阻塞调用本身**有界，与"每个源最多 4s"的设计意图对齐
             // （读 4000 略等于 perSourceMs；歌词响应就是几十 KB，4s 足够）。
-            conn.connectTimeout = 3000
-            conn.readTimeout = 4000
+            // 2026-10-28 再压到 1500/2500：真机实测证明 `withTimeoutOrNull(4000)` 与
+            // `runInterruptible` 的取消**对阻塞 socket 读都不生效**（Android 的
+            // HttpURLConnection 读不响应 Thread.interrupt，见下方 catch 的注释）——
+            // 也就是说**这里才是唯一真实的延迟上限**，得由它兜住。
+            // 1500 + 2500 = 4000，正好对齐 perSourceMs。
+            // ⚠️ 副作用：网络很慢时可能把本来能成功的匹配判成超时。若真机出现
+            // "以前能匹配到、现在匹配不到"，把这两个值退回 3000/4000 即可。
+            conn.connectTimeout = 1500
+            conn.readTimeout = 2500
             conn.setRequestProperty("User-Agent", UA)
             if (referer != null) conn.setRequestProperty("Referer", referer)
             // v1.3.10 需求 A29:自定义源的附加请求头(如鉴权)——用户填的,原样带上
@@ -132,7 +173,14 @@ object LyricsFetcher {
             val code = conn.responseCode
             val body = if (code in 200..299) conn.inputStream.bufferedReader().readText() else null
             code to body
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // 2026-10-28：**这里才是中断信号被吞掉的地方，也就是"并发比单源还慢"的真正堵点。**
+            // 原本是 `catch (_: Exception) { 0 to null }`：被 cancel 的源只是拿到一次
+            // "请求失败"，然后**继续**发下一个串行请求（LRCLIB 一共有 4 个：
+            // 精确 / 去 feat / 搜索 / 去 artist 过滤），而 `coroutineScope` 要等所有
+            // 子任务结束才返回 —— 网易云 618ms 就命中了，整批却要等 LRCLIB 跑完 4 步
+            // （用户实测 11s）。取消必须原样往上抛，`async` 才会真的结束。
+            if (isInterruptedIo(e)) throw CancellationException("interrupted during lyrics HTTP")
             0 to null
         } finally {
             conn.disconnect()
@@ -190,6 +238,26 @@ object LyricsFetcher {
         return synced ?: plain
     }
 
+    /**
+     * LRCLIB 那几跳并行的线程池。守护线程 + 复用，避免每首歌都新建线程；
+     * **不 shutdown**（object 与进程同生命周期）—— 被丢下的跳会一直跑到自己的
+     * socket 超时为止，之后线程回池复用。线程上限由 cached pool 按需伸缩。
+     */
+    private val LRCLIB_POOL = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "lyrics-lrclib").apply { isDaemon = true }
+    }
+
+    /**
+     * 包一层 [Callable]，顺手清掉可能从池里**上一轮任务**继承下来的中断位。
+     * （`cancel(true)` 打的中断位如果残留到下一个任务，[httpEx] 入口的取消检查点
+     * 会把一个正常的请求误判成"已取消" ⇒ 本来能匹配到的歌变成没有歌词。）
+     */
+    private fun <T> lrclibBranch(body: () -> T): java.util.concurrent.Callable<T> =
+        java.util.concurrent.Callable {
+            Thread.interrupted()
+            body()
+        }
+
     private fun fetchLrclib(title: String, artist: String, album: String, durationSec: Long): String? {
         // Exact match endpoint first.
         val albumParam = if (album.isNotBlank() && album != "—") "&album_name=${enc(album)}" else ""
@@ -197,26 +265,57 @@ object LyricsFetcher {
             "https://lrclib.net/api/get?track_name=${enc(t)}&artist_name=${enc(artist)}" +
                 albumParam + "&duration=$durationSec"
         }
-        http(exactUrl(title))?.let { body ->
-            pickLyric(JSONObject(body))?.let { return it }
-        }
         // 2026-10-26：精确接口按**原始串**匹配，本地曲名带 `AAA（feat. XXX）` / `AAA feat. XXX`
         // 而库里只记 `AAA` 时直接 0 条。剥掉出场歌手尾巴**再试一次同样的精确接口**——
         // 只试一次，且不改变后面搜索兜底的顺序与判据。
         val stripped = FeatNotation.strip(title)
-        if (stripped != title) {
-            http(exactUrl(stripped))?.let { body ->
-                pickLyric(JSONObject(body))?.let { return it }
+
+        // ⚠️ 2026-10-28：这 4 跳**彼此独立**，原本却是一个等一个串行发 —— 只要某一跳挂住，
+        // 整条链耗时就是 4 跳之和。真机实测（模拟器 emulator-5554）：
+        //   matchOnline 10:13:09.924 → 网易云音乐 1487ms 命中(带轴) → LRCLIB 5954ms 才结束
+        // 而 LRCLIB 这几跳本可以同时发。改并行后最坏耗时从"4 跳之和"降到"最慢那一跳"：
+        //   改前 LRCLIB = 5954ms；改后连测 4 首 = 680 / 611 / 415 / 402ms
+        //   （同一份日志里网易云是 657 / 592 / 405 / 392ms —— 现在两个源基本同时结束）
+        //
+        // ⚠️ 对 LRCLIB 的请求数**不再是"命中即停"**：串行版第一跳命中就只发 1 个请求，
+        // 并行版 4 个都会发出去（拿到结果后 `cancel(true)` 只能尽力而为，且中断对阻塞
+        // socket 读无效）。失败路径的请求数不变；命中路径会从 1 个变成 4 个。
+        // 如果哪天要省这点请求量，可改成"先并行前两跳、都没命中再并行后两跳"的两段式
+        // （最坏从 1 跳变 2 跳，仍在 1s 量级）。
+        //
+        // 取结果的**优先级仍按原顺序**（精确原串 → 精确去 feat → 搜索带 artist → 搜索不带），
+        // 所以匹配语义与串行版完全一致，只是不再互相等待。
+        val branches: List<java.util.concurrent.Callable<String?>> = listOf(
+            lrclibBranch { http(exactUrl(title))?.let { pickLyric(JSONObject(it)) } },
+            lrclibBranch {
+                if (stripped == title) null
+                else http(exactUrl(stripped))?.let { pickLyric(JSONObject(it)) }
+            },
+            lrclibBranch { searchLrclib(title, artist, durationSec, requireArtistMatch = false) },
+            lrclibBranch { searchLrclib(title, artist, durationSec, requireArtistMatch = true, dropArtistFilter = true) },
+        )
+        val futures = branches.map { LRCLIB_POOL.submit(it) }
+        return try {
+            for (f in futures) {
+                val hit = try {
+                    f.get()
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    // 真正被取消的那一跳要把取消原样往上抛（fetchBlocking 靠它结束本级联）；
+                    // 其余异常按"这一跳没结果"处理，与串行版的 catch 语义一致。
+                    (e.cause as? CancellationException)?.let { throw it }
+                    null
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw CancellationException("interrupted while awaiting lrclib branch")
+                }
+                if (hit != null) return hit
             }
+            null
+        } finally {
+            // 要么已按优先级拿到结果，要么全部跳都没结果 —— 两种情况都不必再等剩下的。
+            // 清不干净也没关系：那些跳受 socket 超时约束，最多多跑一跳的时间。
+            futures.forEach { if (!it.isDone) it.cancel(true) }
         }
-        // Search fallback with duration tolerance.
-        searchLrclib(title, artist, durationSec, requireArtistMatch = false)?.let { return it }
-        // 2026-10-22（真机报障「new note 识别不到歌词」）：LRCLIB **带 artist 过滤**时
-        // 简繁对不上就 0 条（库里歌手是繁体写法、本地 tag 是简体写法——
-        // 实测同一首歌带过滤 0 条、去掉过滤 7 条且首条 duration 与本地完全一致）。
-        // 兜底：去掉 artist 过滤再搜一次，本地用 FuzzySearch.normalize（繁→简）
-        // 归一后比对歌手，时长仍按 ±DURATION_TOLERANCE_SEC 把关。
-        return searchLrclib(title, artist, durationSec, requireArtistMatch = true, dropArtistFilter = true)
     }
 
     /**
