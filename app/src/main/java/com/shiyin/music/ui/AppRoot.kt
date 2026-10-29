@@ -2712,7 +2712,7 @@ private fun BoxScope.AlbumPickerSheet(vm: MainViewModel) {
                             com.shiyin.music.ui.components.CoverArt(first, 40.dp, RoundedCornerShape(8.dp), fontSize = 16)
                             Column(Modifier.weight(1f)) {
                                 Text(first.album, style = body(14f, FontWeight.SemiBold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${first.artist} · ${ts.size} 首", style = body(12f, FontWeight.Normal, c.n600))
+                                Text("${vm.albumArtistLabel(ts)} · ${ts.size} 首", style = body(12f, FontWeight.Normal, c.n600))
                             }
                         }
                     }
@@ -2767,7 +2767,7 @@ private fun BoxScope.BatchMoveSheet(vm: MainViewModel) {
                             com.shiyin.music.ui.components.CoverArt(first, 40.dp, RoundedCornerShape(8.dp), fontSize = 16)
                             Column(Modifier.weight(1f)) {
                                 Text(first.album, style = body(14f, FontWeight.SemiBold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${first.artist} · ${ts.size} 首", style = body(12f, FontWeight.Normal, c.n600))
+                                Text("${vm.albumArtistLabel(ts)} · ${ts.size} 首", style = body(12f, FontWeight.Normal, c.n600))
                             }
                         }
                     }
@@ -2867,7 +2867,7 @@ private fun BoxScope.AlbumMoveSheet(vm: MainViewModel) {
                             com.shiyin.music.ui.components.CoverArt(first, 40.dp, RoundedCornerShape(8.dp), fontSize = 16)
                             Column(Modifier.weight(1f)) {
                                 Text(first.album, style = body(14f, FontWeight.SemiBold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${first.artist} · ${ts.size} 首", style = body(12f, FontWeight.Normal, c.n600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${vm.albumArtistLabel(ts)} · ${ts.size} 首", style = body(12f, FontWeight.Normal, c.n600), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -3214,10 +3214,16 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
     if (vm.albumKey != null) {
         // v4.3: 修改专辑信息 (album name / artist → album_info_override)
         if (vm.albumEditInfo) {
-            val first = vm.albumOrder(vm.albumKey!!).firstOrNull()
+            val editTracks = vm.albumOrder(vm.albumKey!!)
+            val first = editTracks.firstOrNull()
             if (first != null) {
                 var name by rememberSaveable(vm.albumKey) { mutableStateOf(first.album) }
-                var artist by rememberSaveable(vm.albumKey) { mutableStateOf(first.artist) }
+                // 2026-10-28：预填**专辑歌手**（走唯一入口 albumArtistLabel），不再是
+                // `first.artist`。用户实测「专辑信息里都还有客串的名字」就是这一行造成的：
+                // 第 1 首是「发不了了 (feat. Ijapa)」，预填出来就带着 Ijapa。
+                var artist by rememberSaveable(vm.albumKey) {
+                    mutableStateOf(vm.albumArtistLabel(editTracks))
+                }
                 // v9: pre-select the album's CURRENT effective category (manual
                 // override if set, else the track-count heuristic) so the chips
                 // reflect reality, not a blank default. "" = 自动 (no override).

@@ -257,7 +257,12 @@ fun SearchScreen(vm: MainViewModel) {
                     // v1.2.0 #5: 专辑卡——专辑名 + 分类·歌手，点击进专辑（不播单曲、不列曲目）
                     val typeStr = vm.albumTypeFor(t.albumId)
                     val typeCn = when (typeStr) { "EP" -> "EP"; "Compilation" -> "合集"; else -> "专辑" }
-                    val artistDisplay = if (typeStr == "Compilation") "多位歌手" else t.artist
+                    // 2026-10-28：非合辑时走**唯一归属入口**（每首都出现的作者），
+                    // 不再用代表曲目的 artist —— 与音乐库/专辑详情同一判据。
+                    val artistDisplay = if (typeStr == "Compilation") "多位歌手"
+                        else vm.albumArtistLabel(
+                            vm.albumOrder(com.shiyin.music.data.albumKeyOf(t.album, t.artist, t.albumId)),
+                        )
                     // v1.2.0: 专辑名命中区间高亮（如「伤心早餐店」里的「伤心」）
                     val albumAnnotated = remember(t.album, hit.albumRanges, c) {
                         buildAnnotatedString {

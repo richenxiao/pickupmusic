@@ -4080,7 +4080,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
          */
         override suspend fun sortArtistAlbumsByDate(artistName: String): com.shiyin.music.data.ai.AgentEngine.AlbumDateOutcome {
             val entries = albumsMap().entries.filter { e ->
-                artistName in com.shiyin.music.data.MediaScanner.splitArtists(e.value.first().artist) &&
+                artistName in albumArtistSet(e.value) &&
                     com.shiyin.music.ui.screens.classifyAlbum(e.value) != com.shiyin.music.ui.screens.AlbumCategory.Compilation
             }
             if (entries.isEmpty()) {
@@ -5541,7 +5541,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val q = ArrayList<Track>()
         artistsMap()[name]?.forEach { t -> if (seen.add(t.id)) q.add(t) }
         for ((k, ts) in albumsMap()) {
-            val attributed = name in com.shiyin.music.data.MediaScanner.splitArtists(ts.first().artist) &&
+            val attributed = name in albumArtistSet(ts) &&
                 com.shiyin.music.ui.screens.classifyAlbum(ts) != com.shiyin.music.ui.screens.AlbumCategory.Compilation
             if (!attributed) continue
             for (t in albumOrder(k)) if (seen.add(t.id)) q.add(t)
@@ -5776,6 +5776,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             com.shiyin.music.ui.screens.AlbumCategory.Compilation -> "Compilation"
         }
     }
+
+    /**
+     * 专辑的**歌手归属** —— 全局唯一判据。
+     *
+     * ### 2026-10-28 用户实测的原话
+     * 「专辑信息你他妈就改了显示，没改识别，有个毛用啊，现在专辑信息里都还有客串的
+     * 名字，而音乐库展示的还是另一个客串的名字」
+     *
+     * 原因：**"这张专辑算谁的"在至少 5 处各算各的**（专辑详情头部 / 音乐库 /
+     * 歌手页归属 ×2 / 首页卡片 / 「修改专辑信息」预填），而且判据全都是
+     * `splitArtists(tracks.first().artist)` —— **第 1 首曲目的原始作者串**。
+     * 于是：① 只客串一首的 feat 歌手被当成了专辑的主要贡献者；
+     * ② 各处"第一首"取的不是同一首，显示出来的客串名字还互相打架。
+     *
+     * 统一规则：**手动覆盖优先；否则只认「每首曲目都出现」的作者**
+     * （判据与单测在 [com.shiyin.music.data.artist.ArtistRole.albumArtists]）。
+     * 覆盖写死时按用户填的原样归属，不再二次拆分判重。
+     */
+    fun albumArtistSet(tracks: List<Track>): Set<String> {
+        if (tracks.isEmpty()) return emptySet()
+        val id = tracks.first().albumId
+        if (id > 0) {
+            albumInfoOverrides[id]?.artistName?.takeIf { it.isNotBlank() }?.let {
+                return com.shiyin.music.data.MediaScanner.splitArtists(it)
+                    .map { n -> n.trim() }.filter { n -> n.isNotBlank() }.toSet()
+            }
+        }
+        return com.shiyin.music.data.artist.ArtistRole.albumArtists(tracks).toSet()
+    }
+
+    /** 专辑的**显示用**歌手名（[albumArtistSet] 的展示形式）。空时退回第 1 首原文。 */
+    fun albumArtistLabel(tracks: List<Track>): String =
+        albumArtistSet(tracks).joinToString(", ").ifBlank { tracks.firstOrNull()?.artist ?: "" }
 
     /**
      * v22: 从相册选图设专辑封面 —— **先把图片落盘，再存 file:// 路径**。

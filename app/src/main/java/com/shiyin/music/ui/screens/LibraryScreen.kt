@@ -640,7 +640,11 @@ private fun buildLibItems(vm: MainViewModel): List<LibItem> {
                 val typeLabel = typeLabelFor(vm, first.albumId, ts)
                 add(
                     LibItem(
-                        first.album, prefix(typeLabel) + first.artist, bg, fg,
+                        // 2026-10-28：歌手走**唯一归属入口**（每首都出现的作者），不再是
+                        // `first.artist`。用户实测音乐库这条显示的是「合集 · 九维, 张三七」，
+                        // 跟专辑详情页显示的客串名字（Ijapa）根本不是同一个 —— 两边各取
+                        // 各的"第一首"，所以互相打架。
+                        first.album, prefix(typeLabel) + vm.albumArtistLabel(ts), bg, fg,
                         first.album.first().uppercase(), RoundedCornerShape(8.dp), cover = first,
                         pinned = vm.isLibItemPinned("album:$key"), key = "album:$key",
                     ) { vm.openAlbum(key) }
@@ -1315,11 +1319,13 @@ private fun AlbumDetail(
                 // Ijapa 被显示成了整张专辑的主要贡献者。用户原话：
                 // 「明明 ijapa 只参与一首歌，也被识别为专辑的主要贡献者了，这是错误的」。
                 // 改用在**每首曲目上都出现**的作者，判据见 ArtistRole.albumArtists。
-                val albumArtists = remember(tracks) {
-                    com.shiyin.music.data.artist.ArtistRole.albumArtists(tracks)
+                // 2026-10-28：走**唯一的归属入口** vm.albumArtistLabel（手动覆盖优先，
+                // 否则只认每首都出现的作者）。与音乐库/歌手页/首页同一判据，不再各算各的。
+                val albumArtistLabel = remember(tracks, vm.albumInfoOverrides) {
+                    vm.albumArtistLabel(tracks)
                 }
                 Text(
-                    albumArtists.joinToString(", ").ifBlank { first.artist },
+                    albumArtistLabel.ifBlank { first.artist },
                     style = body(16f, FontWeight.SemiBold, c.a700),
                     modifier = Modifier.clickable { vm.goArtistOf(first.id) },
                     maxLines = 1,
@@ -1721,7 +1727,9 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
         // v1.2.0 #6: Spotify 式归属——专辑只算「专辑位歌手」(首曲 artist split)含该歌手的；
         // 仅在某首 feat 曲出现、但专辑歌手位没他名字的,不算他的专辑(只是参与,不算作品)。
         // 合作专辑首曲 "A, B" split 后两者都算;周杰伦专辑首曲=周杰伦,feat 曲不影响归属。
-        name in com.shiyin.music.data.MediaScanner.splitArtists(entry.value.first().artist) &&
+        // 2026-10-28：归属判据改为 vm.albumArtistSet —— 原先拿**第 1 首**的原始作者串
+        // 拆分去判，只客串一首的 feat 歌手会被算成这张专辑的"作品"（用户实测）。
+        vm.albumArtistSet(entry.value).contains(name) &&
             // v1.2.0 #3: 合集（多歌手杂烩单曲文件夹误判为专辑）不在歌手页展示——
             // 它不属于任一歌手，留在音乐库「合集」分类即可。
             classifyAlbum(entry.value) != AlbumCategory.Compilation
@@ -2160,7 +2168,7 @@ private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
                 // v1.2.0 #6: 该歌手旗下专辑封面(横向滚动,可选用作写真)
                 val albumCoverTracks = remember(name) {
                     vm.albumsMap().entries.filter { e ->
-                        name in com.shiyin.music.data.MediaScanner.splitArtists(e.value.first().artist) &&
+                        vm.albumArtistSet(e.value).contains(name) &&
                         classifyAlbum(e.value) != AlbumCategory.Compilation
                     }.map { it.value.first() }.distinctBy { it.albumId }
                 }
