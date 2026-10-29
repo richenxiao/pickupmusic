@@ -30,6 +30,8 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -316,7 +318,14 @@ fun AppRoot(vm: MainViewModel) {
                         vm.recentOpen -> "recent"
                         vm.statsOpen -> "stats"
                         vm.updatesOpen -> "updates"
-                        else -> "tab:${vm.tab}"
+                        // 2026-10-29（A3b）：三个底栏 tab 合并成**一个**路由键。
+                        // 关键：AnimatedContent 以 targetState 为 key 决定子页身份，
+                        // 若按 `tab:Home` / `tab:Library` 分键，切 tab 就是"销毁旧页+建新页"——
+                        // 离开的那页整棵被丢弃，反向回来要重建（首页首帧组合 ~100ms，
+                        // gfxinfo 95th 117ms，就是用户报的"到首页顿一下"）。
+                        // 合并成一个键后 tab 之间的切换不再进 AnimatedContent，
+                        // 改由 TabPager 内部滚动完成，三页常驻不重建（FlClash 的 PageView 同款）。
+                        else -> "tabs"
                     }
                     AnimatedContent(
                         targetState = contentKey,
@@ -390,8 +399,8 @@ fun AppRoot(vm: MainViewModel) {
                             key == "recent" -> Box(pad) { com.shiyin.music.ui.screens.RecentPlaysScreen(vm) }
                             key == "stats" -> Box(pad) { com.shiyin.music.ui.screens.ListeningStatsScreen(vm) }
                             key == "updates" -> Box(pad) { com.shiyin.music.ui.screens.YourUpdatesScreen(vm) }
-                            key == "tab:${Tab.Home}" -> Box(pad) { HomeScreen(vm) }
-                            key == "tab:${Tab.Search}" -> Box(pad) { SearchScreen(vm) }
+                            // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
+                            key == "tabs" -> TabPager(vm)
                             else -> LibraryScreen(vm)
                         }
                     }
@@ -3813,13 +3822,106 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
 }
 
 /**
+ * 2026-10-29（A3b）：三个底栏 tab 页**常驻**，切 tab 只滚动、不重建。
+ *
+ * 为什么要换掉 AnimatedContent：它以 targetState 为 key，切 tab = 销毁旧子树 +
+ * 建新子树。反向回首页时 HomeScreen 要重新组合整棵树，实测 UI 线程卡顿，
+ * 用户感知为"顿一下"。同一台模拟器、同一 debug 包、同一套点击脚本的前后对比
+ * （`dumpsys gfxinfo`，force-stop 冷启动 → 点音乐库 → 点首页）：
+ *   改前 95th 200~250ms / 99th 300ms / Slow UI thread 6~8
+ *   改后 95th  32~ 40ms / 99th  34~ 44ms / Slow UI thread 3~4
+ * Slow bitmap uploads 全程为 0 ⇒ 不是贴图上传，就是首帧组合。
+ *
+ * 做法对齐 FlClash `lib/pages/home.dart` 的 `_HomePageView`：
+ *  `PageView.builder(physics: NeverScrollableScrollPhysics())` —— 页面在视口外
+ *  仍然存活，切 tab 只是 `animateToPage` 的滚动，不重建。
+ * 这里：
+ *  - `HorizontalPager` + `userScrollEnabled = false`（只由底栏驱动，不引入横滑切 tab）
+ *  - `beyondViewportPageCount = 2` ⇒ 三页全部常驻（只有 3 页，等价于永不销毁）
+ *  - `LaunchedEffect(tab)` 里 `animateScrollToPage`，时长/曲线与原来的整屏滑动一致，
+ *    观感不变
+ * 副作用：三页从首帧起就都组合一次（冷启动多一点组合成本），换来的是之后每次
+ * 切 tab 零重建。
+ */
+@Composable
+private fun TabPager(vm: com.shiyin.music.MainViewModel) {
+    // 规范顺序（底栏顺序）。`order` 是**当前**的页序，只在「跨页跳转」的动画期间与规范顺序不同。
+    val canonical = remember { listOf(Tab.Home, Tab.Search, Tab.Library) }
+    var order by remember { mutableStateOf(canonical) }
+    val targetTab = canonical[canonical.indexOf(vm.tab).coerceAtLeast(0)]
+    val initialPos = remember { order.indexOf(targetTab) }
+    val pagerState = rememberPagerState(initialPage = initialPos) { canonical.size }
+    val c = LocalOrganic.current
+
+    LaunchedEffect(targetTab) {
+        val pos = order.indexOf(targetTab)
+        if (pagerState.currentPage == pos && !pagerState.isScrollInProgress) return@LaunchedEffect
+        // FlClash `_HomePageView._toPage` 的同款处理：
+        //   // As TabBarView does, so no page between is built and painted on the way.
+        //   if ((index - current).abs() > 1) { …swap… jumpToPage(adjacent) }
+        // 首页 ↔ 音乐库是相邻编号 0 和 2，直接 animate 会把中间的「搜索」页
+        // 完整地滑过去（10x 慢放实测：E:\tmp\a3b\13_mid_slide.png 左缘露出搜索页的
+        // 文件夹卡片）。把它换到「当前页旁边」再起跳，中间那页就永远不进视口。
+        // 注意：目标页的下标 `pos` 不参与交换，所以动画落点位置的页面不变——
+        // 结束时把 order 复位成规范顺序是**无视觉变化**的。
+        var swapped = false
+        var wasCanonical = false
+        if (kotlin.math.abs(pos - pagerState.currentPage) > 1) {
+            val current = pagerState.currentPage
+            val adjacent = if (pos > current) current + 1 else current - 1
+            val next = order.toMutableList()
+            next[adjacent] = order[current]
+            next[current] = order[adjacent]
+            wasCanonical = order == canonical
+            order = next
+            pagerState.scrollToPage(adjacent)
+            swapped = true
+        }
+        try {
+            pagerState.animateScrollToPage(
+                page = pos,
+                animationSpec = tween(
+                    durationMillis = Motion.EnterMs,
+                    easing = Motion.EmphasizedDecelerate,
+                ),
+            )
+        } finally {
+            // 停在 pos：交换没有动过 pos，所以这里换回规范顺序不会换掉眼前的页面。
+            // 两个前提：(a) 交换前 order 就是规范顺序（否则 order[pos] 与 canonical[pos]
+            // 不是同一页）；(b) 动画正常落定（被下一次点击打断时先不换，避免半途换序）。
+            if (swapped && wasCanonical && !pagerState.isScrollInProgress) order = canonical
+        }
+    }
+    HorizontalPager(
+        state = pagerState,
+        userScrollEnabled = false,
+        beyondViewportPageCount = 2,
+        key = { order[it] },
+        modifier = Modifier.fillMaxSize(),
+    ) { page ->
+        when (order[page]) {
+            // 与原来 AnimatedContent 分支里的 pad 保持一致；LibraryScreen 历来自己
+            // 处理 statusBarsPadding/背景（歌手详情写真要贴 y=0），不要套 pad。
+            Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) {
+                HomeScreen(vm)
+            }
+            Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) {
+                SearchScreen(vm)
+            }
+            Tab.Library -> LibraryScreen(vm)
+        }
+    }
+}
+
+/**
  * 路由深度：**只用来判断转场方向**（深度变大 = 前进，变小 = 后退），
  * 转场时决定位移朝左还是朝右。刻意只做粗粒度分层——够决定左右即可，不需要精确。
  *
  * 漏了某个 key 会落到 `else -> 0`，最坏情况是**方向反了**，不会崩。
  */
 private fun routeDepth(key: String): Int = when {
-    key.startsWith("tab:") -> 0
+    // A3b：tab 之间已不走 AnimatedContent（由 TabPager 滚动），这里是相对非 tab 路由的深度
+    key == "tabs" -> 0
     key == "recent" || key == "stats" || key == "updates" || key == "agent" -> 1
     key == "split" -> 1
     key.startsWith("settings:") -> if (key == "settings:Root") 1 else 2
