@@ -321,40 +321,41 @@ fun AppRoot(vm: MainViewModel) {
                     AnimatedContent(
                         targetState = contentKey,
                         transitionSpec = {
-                            // 交接式淡化 + 位移（动画指南 P0 + P1，幅度已按实测反馈放宽）。
-                            // P0：旧页先快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加的窗口
-                            //     从 150ms 砍到 60ms（重叠期内两页仍都可见，只是窗口很短）。
-                            // P1：位移方向由 routeDepth 判断（深度变大=前进→新页从右进）。
-                            //     幅度见 Motion.EnterSlideDiv / ExitSlideDiv（**越小位移越大**）。
-                            //     初版取 1/12 实测"一点都感觉不出来"，确认旧显示问题未复现后放宽到 1/6。
-                            // ⚠️ 此处历史上曾用过 slide 并被否决（"切换途中错误渲染前一页元素"），
-                            //     若该症状重现，直接删掉这两处 slide* 调用即可退回纯淡化。
+                            // 2026-10-29（A3）：对着 FlClash 的**源码**改。
+                            //
+                            // FlClash `lib/pages/home.dart` 的 `_FadeTabPage`：
+                            //   FractionalTranslation(-delta) + Opacity(1 - |delta|)
+                            //   delta = enabled ? offset : 0
+                            // ⇒ **要么纯滑动（opacity 恒 1），要么纯淡化（位移被抵消成 0）**，
+                            //   永远不同时做两件事。
+                            //
+                            // 拾音这里原本 `fadeIn/fadeOut` **和** `slideIn/slideOut` 同时跑：
+                            // 两页一边各以半透明滑过对方、一边互相淡化 ⇒ 机械上必然出残影
+                            // （改前实测帧：E:\tmp\pm_tab\s_010.png，标题被压成「音乐库好」）。
+                            //
+                            // 按 FlClash 的 scroll 模式：**只留位移，去掉全部 alpha**。
+                            //
+                            // ⚠️ 2026-10-29 追加修正：原来两页位移比例是**错的** ——
+                            //   进场 屏宽/6（16%），退场 屏宽/24（**只有 2.5%**），两个方向、
+                            //   两个速度。结果退场页几乎没走开，就整块压在新页下面 ⇒
+                            //   用户看到的"切换途中残留很多元素"（切完则干净，实测 bbox=None）。
+                            //   FlClash 用的是 PageView：两页各移动**一整屏宽**、并排交接、
+                            //   同速同曲线，全程零重叠。这里照做：都用满宽 + 同一套时长/曲线。
                             val forward = routeDepth(targetState) >= routeDepth(initialState)
                             val dir = if (forward) 1 else -1
-                            (fadeIn(
-                                animationSpec = tween(
-                                    durationMillis = Motion.EnterMs,
-                                    delayMillis = Motion.EnterDelayMs,
-                                    easing = Motion.EmphasizedDecelerate,
-                                ),
-                            ) + slideInHorizontally(
+                            slideInHorizontally(
                                 animationSpec = tween(
                                     durationMillis = Motion.EnterMs,
                                     easing = Motion.EmphasizedDecelerate,
                                 ),
-                                initialOffsetX = { dir * it / Motion.EnterSlideDiv },
-                            )) togetherWith (fadeOut(
+                                initialOffsetX = { dir * it },
+                            ) togetherWith slideOutHorizontally(
                                 animationSpec = tween(
-                                    durationMillis = Motion.ExitMs,
-                                    easing = Motion.EmphasizedAccelerate,
+                                    durationMillis = Motion.EnterMs,
+                                    easing = Motion.EmphasizedDecelerate,
                                 ),
-                            ) + slideOutHorizontally(
-                                animationSpec = tween(
-                                    durationMillis = Motion.ExitMs,
-                                    easing = Motion.EmphasizedAccelerate,
-                                ),
-                                targetOffsetX = { -dir * it / Motion.ExitSlideDiv },
-                            ))
+                                targetOffsetX = { -dir * it },
+                            )
                         },
                         label = "screen",
                     ) { key ->
