@@ -142,6 +142,25 @@ object ArtCache {
         return synchronized(this) { cache.get(key) }
     }
 
+    /**
+     * 2026-10-29（A5b）：同一专辑**任意尺寸**的已缓存位图（1024 → 384 → 160 优先，
+     * 即优先清晰的那张）。同步、不碰磁盘、不发网络。
+     *
+     * 用途：同一张封面在不同界面用的尺寸桶不同（列表 56dp ⇒ 160，专辑详情 320dp ⇒ 1024），
+     * 大图桶首次打开必然要解一次。有了这个回退，详情页可以**先把已有小图垫上**、
+     * 大图就绪后再替换——用户要求「有就是有，不能够外面有封面里面没有，
+     * 用户看到的都是一个东西」。同理，列表在大图已缓存而小图被淘汰时也能立刻有图。
+     */
+    fun getCachedAnySize(track: Track): Bitmap? {
+        val artId = if (track.albumId > 0) track.albumId else -track.id
+        synchronized(this) {
+            for (b in intArrayOf(1024, 384, 160)) {
+                cache.get("$artId@$b")?.let { return it }
+            }
+        }
+        return null
+    }
+
     suspend fun load(context: Context, track: Track, px: Int, coverScope: CoverScope = CoverScope.AUTO): Bitmap? {
         val artId = if (track.albumId > 0) track.albumId else -track.id
         val b = bucket(px)
@@ -163,6 +182,15 @@ object ArtCache {
         if (owner) {
             try {
                 val bmp = fetchBmp(context, track, key, missKey, b, coverScope)
+                // 2026-10-29（A5b）：**磁盘命中路径补写内存缓存**。
+                // fetchBmp 开头「盘上有 → decode 直接 return」那条路原本**不写 cache**，
+                // 于是"曾经取过、只在盘上"的封面永远进不了 LRU：getCached()（各 Composable
+                // 的同步初值）永远 miss ⇒ 每次重组/每次重新进入都要再读一次盘才有图。
+                // 用户看到的就是「外面有封面，点进去还要加载」「退出来小封面也没了」。
+                // 实测日志（改前）：进专辑必现 `ArtCache: disk(scope) hit album … bucket=1024`，
+                // 返回列表又连打 4 条 `bucket=160` —— 说明 LRU 里根本没有这些图。
+                // 其余路径（内嵌/联网/自定义）本来就会 put，这里再 put 一次是幂等的。
+                if (bmp != null) synchronized(this@ArtCache) { cache.put(key, bmp) }
                 // v1.2.1: 先 complete(bmp) 再 ensureColors——若 ensureColors 抛异常(Cancellation/OOM),
                 // 已完成的 Deferred 不会被 catch 的 complete(null) 覆盖(CompletableDeferred 不可重置),
                 // awaiters 仍能拿到 bitmap,不因取色失败而丢封面。
@@ -843,7 +871,14 @@ internal fun rememberAlbumArtState(
     val px = with(LocalDensity.current) { sizeDp.roundToPx() }.coerceAtLeast(32)
     // v1.2.0：初始值同步查内存缓存命中即显示，避免列表滚动 item 回收重组时
     // null→bitmap 一帧闪烁 + 反复加载。未命中 produceState 异步 load 补。
-    val initial = track?.let { ArtCache.getCached(it, px)?.asImageBitmap() }
+    // 2026-10-29（A5b）：精确尺寸桶 miss 时退到**本专辑任意尺寸**的缓存图。
+    // 列表(160 桶)和专辑详情(1024 桶)是两份缓存，打开详情时大桶必然还没解出来；
+    // 没有这个回退，详情页会先空一帧（严重时读盘/联网后才出图）——
+    // 用户原话「外面有封面，点进去还要加载」。垫小图、大图到了再换，视觉上是同一张。
+    val initial = (
+        track?.let { ArtCache.getCached(it, px) }
+            ?: track?.let { ArtCache.getCachedAnySize(it) }
+        )?.asImageBitmap()
     // v1.3.x 第10项:produceState 的键用**专辑维度**的 artId，不是 track.id。
     // 封面缓存本来就按 albumId 归档(getCached/load 都是 artId)，用 track.id 做键会
     // 让"同一张专辑内切歌"也重启 producer → value 回到初值那一瞬就是用户看到的
@@ -859,10 +894,13 @@ internal fun rememberAlbumArtState(
         coverScope,
         coverRev,
     ) {
-        value = AlbumArtState(
-            track?.let { ArtCache.load(context, it, px, coverScope)?.asImageBitmap() },
-            resolved = true,
-        )
+        val loaded = track?.let { ArtCache.load(context, it, px, coverScope)?.asImageBitmap() }
+        // A5b：目标尺寸没取到（盘上还没落这个桶 / 解码失败）时，退回本专辑任意尺寸的
+        // 已缓存图，而不是退回空白——同一张专辑同一张图，只是分辨率低一点。
+        val fallback = if (loaded == null) {
+            track?.let { ArtCache.getCachedAnySize(it)?.asImageBitmap() }
+        } else null
+        value = AlbumArtState(loaded ?: fallback, resolved = true)
     }
     return state.value
 }
