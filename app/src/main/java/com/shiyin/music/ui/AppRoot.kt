@@ -30,8 +30,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -3822,7 +3820,7 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
 }
 
 /**
- * 2026-10-29（A3b）：三个底栏 tab 页**常驻**，切 tab 只滚动、不重建。
+ * 2026-10-29（A3b）：三个底栏 tab 页**常驻**，切 tab 只平移、不重建。
  *
  * 为什么要换掉 AnimatedContent：它以 targetState 为 key，切 tab = 销毁旧子树 +
  * 建新子树。反向回首页时 HomeScreen 要重新组合整棵树，实测 UI 线程卡顿，
@@ -3832,83 +3830,84 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
  *   改后 95th  32~ 40ms / 99th  34~ 44ms / Slow UI thread 3~4
  * Slow bitmap uploads 全程为 0 ⇒ 不是贴图上传，就是首帧组合。
  *
- * 做法对齐 FlClash `lib/pages/home.dart` 的 `_HomePageView`：
- *  `PageView.builder(physics: NeverScrollableScrollPhysics())` —— 页面在视口外
- *  仍然存活，切 tab 只是 `animateToPage` 的滚动，不重建。
- * 这里：
- *  - `HorizontalPager` + `userScrollEnabled = false`（只由底栏驱动，不引入横滑切 tab）
- *  - `beyondViewportPageCount = 2` ⇒ 三页全部常驻（只有 3 页，等价于永不销毁）
- *  - `LaunchedEffect(tab)` 里 `animateScrollToPage`，时长/曲线与原来的整屏滑动一致，
- *    观感不变
- * 副作用：三页从首帧起就都组合一次（冷启动多一点组合成本），换来的是之后每次
- * 切 tab 零重建。
+ * ⚠️ 2026-10-30 重写：**放弃 HorizontalPager**（第一版用了它，踩雷）。
+ * pager 用 `key` 识别页面，跨页跳转（首页↔音乐库）要么让中间那页整块滑过去，
+ * 要么像 FlClash 那样临时交换页序；而交换 = key 换位 = 这两页被销毁重建。
+ * 实测（E:\tmp\a3b\75_after_back.png、76_tab_roundtrip.png）：首页 ↔ 音乐库
+ * 来回一趟后，**首页的懒加载行内容丢失**——「最近播放」整块空、每日推荐少一张。
+ * 用户报的正是这个：「首页点击专辑之后他就消失了」。
+ *
+ * 现在的做法是「手写舞台」：
+ *  - 三页是 Box 的**三个固定子节点**，composition 顺序永不变 ⇒ 永不重建；
+ *  - 切 tab 只改 `graphicsLayer.translationX`（只影响绘制，不触发重新测量）；
+ *  - 一次动画只让 from / to 两页参与，其余页停在 ±3 屏宽之外 ⇒
+ *    既不会重建，也不会把中间那页滑过去（FlClash 那句
+ *    "no page between is built and painted on the way" 的效果）。
+ * 观感与用户已确认的 A3 完全一致：整屏滑动、零 alpha、同速同曲线。
  */
 @Composable
 private fun TabPager(vm: com.shiyin.music.MainViewModel) {
-    // 规范顺序（底栏顺序）。`order` 是**当前**的页序，只在「跨页跳转」的动画期间与规范顺序不同。
-    val canonical = remember { listOf(Tab.Home, Tab.Search, Tab.Library) }
-    var order by remember { mutableStateOf(canonical) }
-    val targetTab = canonical[canonical.indexOf(vm.tab).coerceAtLeast(0)]
-    val initialPos = remember { order.indexOf(targetTab) }
-    val pagerState = rememberPagerState(initialPage = initialPos) { canonical.size }
+    val pages = remember { listOf(Tab.Home, Tab.Search, Tab.Library) }
+    val target = pages.indexOf(vm.tab).coerceAtLeast(0)
     val c = LocalOrganic.current
 
-    LaunchedEffect(targetTab) {
-        val pos = order.indexOf(targetTab)
-        if (pagerState.currentPage == pos && !pagerState.isScrollInProgress) return@LaunchedEffect
-        // FlClash `_HomePageView._toPage` 的同款处理：
-        //   // As TabBarView does, so no page between is built and painted on the way.
-        //   if ((index - current).abs() > 1) { …swap… jumpToPage(adjacent) }
-        // 首页 ↔ 音乐库是相邻编号 0 和 2，直接 animate 会把中间的「搜索」页
-        // 完整地滑过去（10x 慢放实测：E:\tmp\a3b\13_mid_slide.png 左缘露出搜索页的
-        // 文件夹卡片）。把它换到「当前页旁边」再起跳，中间那页就永远不进视口。
-        // 注意：目标页的下标 `pos` 不参与交换，所以动画落点位置的页面不变——
-        // 结束时把 order 复位成规范顺序是**无视觉变化**的。
-        var swapped = false
-        var wasCanonical = false
-        if (kotlin.math.abs(pos - pagerState.currentPage) > 1) {
-            val current = pagerState.currentPage
-            val adjacent = if (pos > current) current + 1 else current - 1
-            val next = order.toMutableList()
-            next[adjacent] = order[current]
-            next[current] = order[adjacent]
-            wasCanonical = order == canonical
-            order = next
-            pagerState.scrollToPage(adjacent)
-            swapped = true
+    var from by remember { mutableIntStateOf(target) }
+    var to by remember { mutableIntStateOf(target) }
+    val t = remember { Animatable(1f) }
+
+    LaunchedEffect(target) {
+        if (target == to && t.value >= 1f) return@LaunchedEffect
+        // 动画中途又点了别的 tab：以"当前更接近的那一页"为起点重新起跳
+        val visible = if (t.value >= 0.5f) to else from
+        if (visible == target) {
+            from = target; to = target; t.snapTo(1f)
+            return@LaunchedEffect
         }
-        try {
-            pagerState.animateScrollToPage(
-                page = pos,
-                animationSpec = tween(
-                    durationMillis = Motion.EnterMs,
-                    easing = Motion.EmphasizedDecelerate,
-                ),
-            )
-        } finally {
-            // 停在 pos：交换没有动过 pos，所以这里换回规范顺序不会换掉眼前的页面。
-            // 两个前提：(a) 交换前 order 就是规范顺序（否则 order[pos] 与 canonical[pos]
-            // 不是同一页）；(b) 动画正常落定（被下一次点击打断时先不换，避免半途换序）。
-            if (swapped && wasCanonical && !pagerState.isScrollInProgress) order = canonical
-        }
+        from = visible
+        to = target
+        t.snapTo(0f)
+        t.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = Motion.EnterMs,
+                easing = Motion.EmphasizedDecelerate,
+            ),
+        )
     }
-    HorizontalPager(
-        state = pagerState,
-        userScrollEnabled = false,
-        beyondViewportPageCount = 2,
-        key = { order[it] },
-        modifier = Modifier.fillMaxSize(),
-    ) { page ->
-        when (order[page]) {
-            // 与原来 AnimatedContent 分支里的 pad 保持一致；LibraryScreen 历来自己
-            // 处理 statusBarsPadding/背景（歌手详情写真要贴 y=0），不要套 pad。
-            Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) {
-                HomeScreen(vm)
+
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        val w = constraints.maxWidth.toFloat()
+        pages.forEachIndexed { i, tab ->
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // ⚠️ 必须在 layer lambda **内部**读 t.value：这样只是重绘，
+                    // 不会每帧重组整个页面树。
+                    .graphicsLayer {
+                        val f = from
+                        val tt = to
+                        val d = if (tt >= f) 1f else -1f
+                        translationX = when {
+                            i == tt && i == f -> 0f
+                            i == tt -> d * w * (1f - t.value)
+                            i == f -> -d * w * t.value
+                            else -> d * w * 3f
+                        }
+                    }
+                    .zIndex(if (i == to) 2f else if (i == from) 1f else 0f)
+            ) {
+                // 每页自带不透明底：两页并排滑动时，底下那页不能透出来。
+                Box(Modifier.fillMaxSize().background(c.bg)) {
+                    when (tab) {
+                        // Home / Search 与原来 AnimatedContent 分支里的 pad 一致；
+                        // LibraryScreen 历来自己处理 statusBarsPadding（歌手详情写真要贴 y=0），
+                        // 这里只补背景，不加 padding。
+                        Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding()) { HomeScreen(vm) }
+                        Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding()) { SearchScreen(vm) }
+                        Tab.Library -> LibraryScreen(vm)
+                    }
+                }
             }
-            Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding().background(c.bg)) {
-                SearchScreen(vm)
-            }
-            Tab.Library -> LibraryScreen(vm)
         }
     }
 }

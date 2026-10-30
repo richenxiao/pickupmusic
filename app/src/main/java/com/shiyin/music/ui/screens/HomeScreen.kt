@@ -66,6 +66,16 @@ private fun HomeAlbumEntry(
 ) {
     val scope = rememberCoroutineScope()
     val exitAlpha = remember(key) { Animatable(1f) }
+    // 2026-10-30：点卡片会先把这张卡淡到 0（当作它"飞向专辑页"的退场），然后才 openAlbum。
+    // 以前首页整页会被销毁重建，回来时拿到的是新的 Animatable(1f)，这个"停在 0"的
+    // 状态从来不会暴露；A3b 把 tab 页改成常驻后，同一张卡就**永久停在全透明**——
+    // 用户看到的就是「首页点专辑之后他就消失了」。
+    // 回到首页且没有下钻时，把透明度复位。
+    LaunchedEffect(vm.tab, vm.albumKey) {
+        if (vm.tab == com.shiyin.music.Tab.Home && vm.albumKey == null && exitAlpha.value < 1f) {
+            exitAlpha.snapTo(1f)
+        }
+    }
     Column(
         modifier
             .width(106.dp)
