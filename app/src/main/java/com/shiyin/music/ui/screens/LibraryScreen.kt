@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1120,17 +1121,15 @@ private fun AlbumDetail(
         vm.albumExternalEnter = false
         appear = true
     }
-    // 2026-10-30：若这次进入带着「封面飞行」（首页卡片 → 这里），**不要**再整页缩放：
-    // 缩放是绘制期的变换，而飞行终点是用 boundsInRoot（布局坐标）量的，两者会差零点几，
-    // 落点交接时会看到一次微跳。飞行已经承担了"打开"的观感，这里只保留淡入。
-    val flyingIn = remember(key) { vm.coverFlight?.albumKey == key }
+    // 2026-10-30：首页卡片的封面飞行期间，整页缩放**保留**（封面在遮罩层上飞，
+    // 页面同时"长大"到位）；两者时长对齐（飞行 300ms / 缩放 280ms），落点不打架。
     val pageScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (appear || flyingIn) 1f else 0.94f,
+        targetValue = if (appear) 1f else 0.94f,
         animationSpec = tween(280, easing = Motion.EmphasizedDecelerate),
         label = "albumPageScale",
     )
     val pageAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (appear || flyingIn) 1f else 0f,
+        targetValue = if (appear) 1f else 0f,
         animationSpec = tween(220),
         label = "albumPageAlpha",
     )
@@ -1141,6 +1140,13 @@ private fun AlbumDetail(
         return
     }
     val first = tracks.first()
+    // 2026-10-30：详情封面在根坐标系里的矩形——退出飞行（飞回首页卡片）的起点。
+    var coverBounds by androidx.compose.runtime.remember(key) {
+        androidx.compose.runtime.mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+    }
+    val density0 = androidx.compose.ui.platform.LocalDensity.current
+    val coverCorner16 = with(density0) { 16.dp.toPx() }
+    val coverCorner8 = with(density0) { 8.dp.toPx() }
     val (bg, fg) = coverPalette(first.paletteIndex)
     val totalMin = (tracks.sumOf { it.durationSec } / 60).toInt()
     // v1.2.2: 合集(Compilation)的曲目各自独立封面——落盘 key 走曲目级(track:mediaId),
@@ -1218,6 +1224,28 @@ private fun AlbumDetail(
             ) {
                 BackButton {
                     if (vm.albumEdit) vm.restoreAlbumOrderIfUncommitted(key)
+                    // 2026-10-30：退出飞行——封面从详情页飞回首页那张卡（进来的原路）。
+                    // 只有「从首页卡片进来」的那一次才有 flightHomeRect；其它入口保持原样。
+                    val dest = vm.flightHomeRect
+                    val src = coverBounds
+                    if (vm.flightHomeKey == key && dest != null && src != null) {
+                        val bmp = com.shiyin.music.ui.components.ArtCache.getCachedAnySize(first)
+                        if (bmp != null) {
+                            val f = com.shiyin.music.CoverFlight(
+                                albumKey = key,
+                                bitmap = bmp.asImageBitmap(),
+                                from = src,
+                                cornerPx = coverCorner16,
+                            )
+                            f.to = dest
+                            f.cornerEndPx = coverCorner8
+                            vm.coverFlight = f
+                            vm.instantTabSwitch = true
+                            // 用掉即清：下次从别的入口进这张专辑时不会飞回一个旧位置
+                            vm.flightHomeKey = null
+                            vm.flightHomeRect = null
+                        }
+                    }
                     vm.albumKey = null; vm.albumEdit = false
                     // v1.3.3 返回恢复:下钻层全清则回原 tab;完整退出歌手层则清歌手快照
                     if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
@@ -1262,11 +1290,14 @@ private fun AlbumDetail(
                             // 量到自己的矩形回填给 VM；飞行期间把自己的封面藏起来，
                             // 落定后（coverFlight 置空）再显示 —— 用户全程只看到一张在动的封面。
                             .onGloballyPositioned { coords ->
-                                val f = vm.coverFlight
-                                if (f != null && f.albumKey == key && f.to == null) {
-                                    val r = coords.boundsInRoot()
+                                val r = coords.boundsInRoot()
+                                if (r.width > 1f && r.height > 1f) {
+                                    coverBounds = r          // 退出飞行的起点
+                                    val f = vm.coverFlight
                                     // 首帧可能量到 0×0（还没被放置）——那种不算数，继续等
-                                    if (r.width > 1f && r.height > 1f) f.to = r
+                                    if (f != null && f.albumKey == key && f.to == null) {
+                                        f.to = r             // 进入飞行的终点
+                                    }
                                 }
                             }
                             .graphicsLayer {

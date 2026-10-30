@@ -67,10 +67,13 @@ class CoverFlight(
     val albumKey: String,
     val bitmap: ImageBitmap,
     val from: Rect,
-    /** 起点圆角（首页卡片是 8dp），终点圆角由 AlbumDetail 侧固定 16dp 插值 */
+    /** 起点圆角（首页卡片 8dp / 详情封面 16dp） */
     val cornerPx: Float,
 ) {
     var to by mutableStateOf<Rect?>(null)
+
+    /** 终点圆角；<0 表示用默认 16dp（详情页）。退出飞行时设成卡片圆角。 */
+    var cornerEndPx: Float = -1f
 }
 
 // v1.3.x 跟行滚动卡顿排查:@Immutable 同 LrcParser.kt 批注(parsed 为唯一
@@ -1181,6 +1184,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var coverFlight by mutableStateOf<CoverFlight?>(null)
     /** 本次切 tab 跳过滑动（首页点专辑时观感交给封面飞行，页面直接切过去）。 */
     var instantTabSwitch = false
+    /** 首页卡片的飞行起点（退出时飞回去用）。 */
+    var flightHomeKey: String? = null
+    var flightHomeRect: Rect? = null
     fun openAlbumAfterPlayerExit(key: String) {
         albumAfterPlayerExit = key
         requestPlayerExit()
@@ -8698,6 +8704,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAlbum(key: String) {
+        // 不是首页卡片那一路进来的 → 首页卡片坐标过期，清掉（否则退出时会飞到一个旧位置）
+        if (coverFlight == null) {
+            flightHomeKey = null
+            flightHomeRect = null
+        }
         if (tab != Tab.Library && prevTab == null) prevTab = tab
         if (tab != Tab.Library) pendingLibraryReveal = true
         albumKey = key; albumEdit = false; tab = Tab.Library; settingsOpen = false

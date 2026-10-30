@@ -1576,38 +1576,14 @@ private fun BottomNav(vm: MainViewModel) {
         val gapPx = with(LocalDensity.current) { gap.toPx() }
         val itemW = (maxWidth - gap * (items.size - 1)) / items.size
         val itemWpx = with(LocalDensity.current) { itemW.toPx() } + gapPx
-        val slide = remember { androidx.compose.animation.core.Animatable(0f) }
-        androidx.compose.runtime.LaunchedEffect(activeIndex, itemWpx) {
-            if (activeIndex >= 0) {
-                slide.animateTo(
-                    activeIndex * itemWpx,
-                    androidx.compose.animation.core.tween(
-                        260,
-                        easing = androidx.compose.animation.core.FastOutSlowInEasing,
-                    ),
-                )
-            }
-        }
-        if (activeIndex >= 0) {
-            Box(
-                Modifier
-                    .graphicsLayer { translationX = slide.value }
-                    .width(itemW)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(c.a700.copy(alpha = 0.13f)),
-            )
-        }
+        // 2026-10-30 用户：「把下方导航栏的矩阵滑块效果去掉」。
+        // 原来这里有一块跟着当前 tab 滑动的胶囊高亮（Animatable + translationX）+ 选中项
+        // 轻微放大。现在整块移除：选中态只靠图标/文字的取色区分，没有任何滑动/缩放。
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             for ((i, item) in items.withIndex()) {
                 val (tab, icon, label) = item
                 val active = i == activeIndex
                 val tint = if (active) c.a700 else c.n500
-                val scale by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (active) 1.08f else 1f,
-                    animationSpec = androidx.compose.animation.core.tween(220),
-                    label = "navScale",
-                )
                 Column(
                     Modifier
                         .weight(1f)
@@ -1632,10 +1608,6 @@ private fun BottomNav(vm: MainViewModel) {
                             vm.artistKey = null
                             vm.albumKey = null
                             vm.plId = null
-                        }
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
                         },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -3959,7 +3931,9 @@ private fun CoverFlightOverlay(vm: com.shiyin.music.MainViewModel) {
         kotlinx.coroutines.delay(1500)
         if (vm.coverFlight === flight) vm.coverFlight = null
     }
-    val cornerEnd = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toPx() }
+    val cornerEnd = with(androidx.compose.ui.platform.LocalDensity.current) {
+        if (flight.cornerEndPx >= 0f) flight.cornerEndPx else 16.dp.toPx()
+    }
     Canvas(Modifier.fillMaxSize()) {
         // 目标未到时按起点画（progress 恒为 0，等价于原地不动）
         val dst = to ?: flight.from

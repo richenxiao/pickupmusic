@@ -93,7 +93,8 @@ private fun HomeAlbumEntry(
             .width(106.dp)
             .clip(RoundedCornerShape(10.dp))
             .onGloballyPositioned { cardBounds = it.boundsInRoot() }
-            .graphicsLayer { alpha = exitAlpha.value }
+            // 飞行期间（进/出都算）这张卡自己先不画：画面里只留遮罩层那**一张**在动的封面。
+            .graphicsLayer { alpha = if (vm.coverFlight?.albumKey == key) 0f else exitAlpha.value }
             .clickable {
                 if (exitAlpha.value == 1f) {
                     val b = cardBounds
@@ -109,6 +110,8 @@ private fun HomeAlbumEntry(
                             cornerPx = cornerPx,
                         )
                         vm.instantTabSwitch = true   // 页面直接切过去，观感交给飞行
+                        vm.flightHomeKey = key
+                        vm.flightHomeRect = Rect(b.left, b.top, b.left + coverPx, b.top + coverPx)
                         scope.launch { exitAlpha.snapTo(0f) }
                         vm.pendingLibraryReveal = false
                         vm.albumExternalEnter = true
