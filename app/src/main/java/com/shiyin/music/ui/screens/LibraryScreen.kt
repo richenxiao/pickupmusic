@@ -1121,15 +1121,19 @@ private fun AlbumDetail(
         vm.albumExternalEnter = false
         appear = true
     }
-    // 2026-10-30：首页卡片的封面飞行期间，整页缩放**保留**（封面在遮罩层上飞，
-    // 页面同时"长大"到位）；两者时长对齐（飞行 300ms / 缩放 280ms），落点不打架。
+    // 2026-10-30：首页卡片的封面飞行期间，**整页不再淡入/缩放**。
+    // 之前留着淡入，结果飞行快落地时 coverFlight 被清空、详情页自己的封面接上，
+    // 而整页 alpha 还停在 0.4 左右 ⇒ 用户看到「即将到位时虚一下，然后才变成封面」。
+    // 缩放同理：它是绘制期变换，飞行终点是按布局坐标量的，两者不一致会微跳。
+    // 有飞行时页面直接满不透明、scale=1，运动全部交给遮罩层那一次飞行。
+    val flyingIn = remember(key) { vm.coverFlight?.albumKey == key }
     val pageScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (appear) 1f else 0.94f,
+        targetValue = if (appear || flyingIn) 1f else 0.94f,
         animationSpec = tween(280, easing = Motion.EmphasizedDecelerate),
         label = "albumPageScale",
     )
     val pageAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (appear) 1f else 0f,
+        targetValue = if (appear || flyingIn) 1f else 0f,
         animationSpec = tween(220),
         label = "albumPageAlpha",
     )
