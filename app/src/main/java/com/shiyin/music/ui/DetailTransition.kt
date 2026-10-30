@@ -1,0 +1,90 @@
+package com.shiyin.music.ui
+
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+
+/**
+ * 2026-10-30 统一详情覆盖层的共享 key 与转场工具。
+ *
+ * key 必须带来源前缀，且两端字面一致；专辑/歌单/歌手各自一段，避免任何两处同时匹配。
+ */
+internal fun homeCoverKey(id: String) = "cover-home-$id"
+internal fun homeTitleKey(id: String) = "title-home-$id"
+internal fun homeArtistKey(id: String) = "artist-home-$id"
+
+/**
+ * 首页同一专辑可能同时出现在「最近播放」和「每日推荐」两个槽位。
+ * 共享 key 必须带**卡片实例**前缀，否则详情会匹配到未点击的那张卡
+ * （实测：点最近播放的 Interact，封面却从每日推荐的 Interact 起飞）。
+ */
+internal fun homeFlightKey(slot: String, albumKey: String) = "home-$slot-$albumKey"
+
+/** 覆盖层进入/静止/退出三阶段；用于其余元素的错开动画与退出编排。 */
+internal enum class OverlayPhase { Entering, Idle, Exiting }
+
+enum class DetailType { Album, Playlist, Artist }
+
+/** 统一详情覆盖层的目标；sourceTab 决定详情打开期间是否要抑制音乐库内部的详情。 */
+data class DetailRef(
+    val type: DetailType,
+    val id: String,
+    /** 本次飞行的卡片实例 key（区分同一专辑的多个入口卡片）。 */
+    val flightKey: String,
+    val sourceTab: com.shiyin.music.Tab,
+)
+
+/** 文字飞行锚点：root 坐标系下的布局矩形 + 字号（sp）。文本内容由 VM 的专辑数据统一给出。 */
+data class TextAnchor(
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val fontSizeSp: Float,
+)
+
+/** 专辑详情在覆盖层模式下的共享/编排参数；音乐库内部路由传 null。 */
+internal data class AlbumOverlaySpec(
+    val coverKey: String,
+    /** 详情端共享封面是否可见（openedDetail == 本专辑）。退出时为 false。 */
+    val visible: Boolean,
+    val phase: OverlayPhase,
+    /** 文字飞行期间详情端标题/歌手名隐藏（但仍参与测量）。 */
+    val textHidden: Boolean,
+    val onTitleAnchor: (TextAnchor) -> Unit,
+    val onArtistAnchor: (TextAnchor) -> Unit,
+    val onBack: () -> Unit,
+)
+
+/**
+ * 封面圆角随 bounds 线性插值：起点 8dp（首页卡片）→ 终点 16dp（详情封面）。
+ * 用当前 rect 宽度反推进度，因此进入/退出共用同一套规则。
+ *
+ * 注意：Path 必须落在 lookahead 坐标系；[bounds] 已是该坐标系下的绝对矩形。
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+internal fun coverOverlayClip(
+    startWidthPx: Float,
+    endWidthPx: Float,
+    startRadiusDp: Float,
+    endRadiusDp: Float,
+): SharedTransitionScope.OverlayClip = object : SharedTransitionScope.OverlayClip {
+    override fun getClipPath(
+        sharedContentState: SharedTransitionScope.SharedContentState,
+        bounds: Rect,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Path {
+        val span = (endWidthPx - startWidthPx).takeIf { it > 0.01f } ?: 1f
+        val t = ((bounds.width - startWidthPx) / span).coerceIn(0f, 1f)
+        val radiusPx = (startRadiusDp + (endRadiusDp - startRadiusDp) * t) * density.density
+        return Path().apply {
+            addRoundRect(RoundRect(bounds, CornerRadius(radiusPx, radiusPx)))
+        }
+    }
+}

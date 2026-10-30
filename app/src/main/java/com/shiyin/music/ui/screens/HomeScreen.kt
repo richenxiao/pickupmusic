@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,43 +58,78 @@ import com.shiyin.music.ui.theme.LocalOrganic
 import java.util.Calendar
 import kotlinx.coroutines.launch
 
-/** 首页专辑入口：卡片淡出完成后再导航，不伪造跨 tab 共享元素。 */
+/**
+ * 首页专辑入口：封面/标题/歌手名都是共享元素，飞向 AppRoot 的统一详情覆盖层。
+ * 显隐由 vm.openedDetail 单点驱动；不再手写遮罩或 alpha 淡出。
+ */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 private fun HomeAlbumEntry(
     key: String,
+    slot: String,
     vm: MainViewModel,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable (coverMod: Modifier, titleMod: Modifier, artistMod: Modifier, artistColor: Color) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val exitAlpha = remember(key) { Animatable(1f) }
-    // 2026-10-30：点卡片会先把这张卡淡到 0（当作它"飞向专辑页"的退场），然后才 openAlbum。
-    // 以前首页整页会被销毁重建，回来时拿到的是新的 Animatable(1f)，这个"停在 0"的
-    // 状态从来不会暴露；A3b 把 tab 页改成常驻后，同一张卡就**永久停在全透明**——
-    // 用户看到的就是「首页点专辑之后他就消失了」。
-    // 回到首页且没有下钻时，把透明度复位。
-    LaunchedEffect(vm.tab, vm.albumKey) {
-        if (vm.tab == com.shiyin.music.Tab.Home && vm.albumKey == null && exitAlpha.value < 1f) {
-            exitAlpha.snapTo(1f)
-        }
+    val c = LocalOrganic.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenWDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val flightKey = com.shiyin.music.ui.homeFlightKey(slot, key)
+    val clip = remember(key, screenWDp, density) {
+        com.shiyin.music.ui.coverOverlayClip(
+            startWidthPx = with(density) { 106.dp.toPx() },
+            endWidthPx = with(density) { (screenWDp * 0.75f).dp.toPx() },
+            startRadiusDp = 8f,
+            endRadiusDp = 16f,
+        )
     }
+    val visible = vm.openedDetail?.flightKey != flightKey
+    // 只有本次参与转场的卡片才挂共享 modifier。否则同一 scope 里的每一张卡
+    // （包括没打开的）都会产生共享节点，未匹配的节点会在 overlay 层里被画到
+    // 覆盖层之上（实测：F.T.W 的「龍胆紫」浮在详情日期行上）。
+    val participates = vm.detailFlightKey == flightKey
+    val bounds = androidx.compose.animation.BoundsTransform { _, _ ->
+        tween(
+            com.shiyin.music.ui.theme.Motion.FlightMs,
+            easing = com.shiyin.music.ui.theme.Motion.Standard,
+        )
+    }
+    val coverMod = if (!participates) Modifier else with(sharedScope) {
+        Modifier.sharedElementWithCallerManagedVisibility(
+            rememberSharedContentState(key = com.shiyin.music.ui.homeCoverKey(flightKey)),
+            visible = visible,
+            boundsTransform = bounds,
+            clipInOverlayDuringTransition = clip,
+        )
+    }
+    val titleMod = if (!participates) Modifier else Modifier
+        .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+        .onGloballyPositioned { coords ->
+            val b = coords.boundsInRoot()
+            vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                b.left, b.top, b.width, b.height, 12.5f,
+            )
+        }
+    val artistMod = if (!participates) Modifier else Modifier
+        .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+        .onGloballyPositioned { coords ->
+            val b = coords.boundsInRoot()
+            vm.homeArtistAnchor = com.shiyin.music.ui.TextAnchor(
+                b.left, b.top, b.width, b.height, 11f,
+            )
+        }
+    // 歌手名颜色：0=列表灰、1=详情棕，两端共用 vm 里的同一个进度。
+    val artistColor = if (vm.detailArtistColorKey == key)
+        androidx.compose.ui.graphics.lerp(c.n600, c.a700, vm.detailArtistColorProgress)
+    else c.n600
     Column(
         modifier
             .width(106.dp)
             .clip(RoundedCornerShape(10.dp))
-            .graphicsLayer { alpha = exitAlpha.value }
-            .clickable {
-                if (exitAlpha.value == 1f) {
-                    scope.launch {
-                        exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
-                        vm.pendingLibraryReveal = false
-                        vm.albumExternalEnter = true
-                        vm.openAlbum(key)
-                    }
-                }
-            },
+            .clickable { vm.openHomeAlbumDetail(key, flightKey) },
         verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) { content() }
+    ) { content(coverMod, titleMod, artistMod, artistColor) }
 }
 
 private fun greetingBase(): String {
@@ -128,8 +165,9 @@ private fun timeBucket(h: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         else -> 3
     }
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-fun HomeScreen(vm: MainViewModel) {
+fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.SharedTransitionScope) {
     val c = LocalOrganic.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val lib = vm.lib()
@@ -319,18 +357,22 @@ fun HomeScreen(vm: MainViewModel) {
                         // Album cards
                         for ((key, ts) in sortedAlbums) {
                             val first = ts.first()
-                            HomeAlbumEntry(key, vm) {
-                                CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
+                            HomeAlbumEntry(key, "recent", vm, sharedScope) { coverMod, titleMod, artistMod, artistColor ->
+                                CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = coverMod.then(Modifier.shadowSm(RoundedCornerShape(8.dp))))
                                 Text(
                                     first.album,
-                                    style = body(12.5f, FontWeight.Bold, if (first.id == vm.player.currentId) c.a700 else c.text),
+                                    // 标题：与详情同字族同字重（Figtree SemiBold），只变大小。
+                                    style = body(12.5f, FontWeight.SemiBold, c.text),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = titleMod,
                                 )
                                 Text(
-                                    first.artist,
-                                    style = body(11f, FontWeight.Normal, c.n600),
+                                    // 与详情页同一判据：用整张专辑的曲目算归属，
+                                    // 不能用「最近播放」的子集（否则两端艺术家名可能不同）。
+                                    vm.albumArtistLabel(vm.albumOrder(key)),
+                                    style = body(11f, FontWeight.Medium, artistColor),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.offset(y = (-4).dp),
+                                    modifier = artistMod.then(Modifier.offset(y = (-4).dp)),
                                 )
                             }
                         }
@@ -362,7 +404,7 @@ fun HomeScreen(vm: MainViewModel) {
             }
         }
             // v5.2 #70: 每日推荐——最近播放下方,按日随机推荐专辑、不连日重复
-            DailyRecommendSection(vm)
+            DailyRecommendSection(vm, sharedScope)
         Spacer(Modifier.height(4.dp))
     }
 }
@@ -372,8 +414,9 @@ fun HomeScreen(vm: MainViewModel) {
  * 跨日不同;用 SharedPreferences 记最近 3 天选过的 key,正常不连日重复。
  * 专辑少(不够 5 张且无新鲜候选)的极端情况允许重复。
  */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun DailyRecommendSection(vm: MainViewModel) {
+private fun DailyRecommendSection(vm: MainViewModel, sharedScope: androidx.compose.animation.SharedTransitionScope) {
     val c = LocalOrganic.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val picks: List<Pair<String, Track>> = remember(vm.lib().size) {
@@ -443,18 +486,19 @@ private fun DailyRecommendSection(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             for ((key, t) in picks) {
-                HomeAlbumEntry(key, vm) {
-                    CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
+                HomeAlbumEntry(key, "daily", vm, sharedScope) { coverMod, titleMod, artistMod, artistColor ->
+                    CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = coverMod.then(Modifier.shadowSm(RoundedCornerShape(8.dp))))
                     Text(
                         t.album,
-                        style = body(12.5f, FontWeight.Bold, if (t.id == vm.player.currentId) c.a700 else c.text),
+                        style = body(12.5f, FontWeight.SemiBold, c.text),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = titleMod,
                     )
                     Text(
-                        t.artist,
-                        style = body(11f, FontWeight.Normal, c.n600),
+                        vm.albumArtistLabel(vm.albumOrder(key)),
+                        style = body(11f, FontWeight.Medium, artistColor),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.offset(y = (-4).dp),
+                        modifier = artistMod.then(Modifier.offset(y = (-4).dp)),
                     )
                 }
             }

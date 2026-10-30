@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -306,6 +307,7 @@ fun AppRoot(vm: MainViewModel) {
                 // 阶段 2 性能闸门（2026-10-30）：只加外层 SharedTransitionLayout，不加功能。
                 // 三页舞台仍常驻；本步只测 lookahead/overlay 的开销。
                 androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
+                    val sharedScope = this
                     Box(Modifier.fillMaxSize()) {
                     // v1.3.x:恢复原版交叉淡化转场(fadeIn+fadeOut)——slide 转场被
                     // 用户否决("切换途中错误渲染前一页元素"),换回淡入淡出。窗口底色
@@ -405,10 +407,12 @@ fun AppRoot(vm: MainViewModel) {
                             key == "stats" -> Box(pad) { com.shiyin.music.ui.screens.ListeningStatsScreen(vm) }
                             key == "updates" -> Box(pad) { com.shiyin.music.ui.screens.YourUpdatesScreen(vm) }
                             // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
-                            key == "tabs" -> TabPager(vm)
+                            key == "tabs" -> TabPager(vm, sharedScope)
                             else -> LibraryScreen(vm)
                         }
                     }
+                    // 统一详情覆盖层：在舞台之上、底栏/迷你条之下（二者是 Column 后续兄弟）。
+                    DetailOverlayHost(vm, sharedScope)
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
                 }       // ← SharedTransitionLayout
             }
@@ -1188,7 +1192,7 @@ private fun RootBackHandler(vm: MainViewModel) {
             vm.artistMerge || vm.albumKey != null || vm.artistKey != null || vm.folderKey != null || vm.plId != null ||
             vm.settingsOpen || vm.recentOpen || vm.statsOpen || vm.updatesOpen || vm.agentOpen || vm.splitEditFor != null ||
             vm.q.isNotEmpty() || vm.tab != Tab.Home || vm.devicePopupVisible || vm.sidebarOpen ||
-            vm.albumBatchMoveSheet || vm.batchMoveMode,
+            vm.albumBatchMoveSheet || vm.batchMoveMode || vm.openedDetail != null || vm.detailBusy,
     ) {
         when {
             vm.sidebarOpen -> vm.sidebarOpen = false
@@ -1225,6 +1229,9 @@ private fun RootBackHandler(vm: MainViewModel) {
             // 罕见兜底;返回回调穿透后这里成为主路径,必须补回动画,否则"播放页退出
             // 瞬间消失"只是换了个地方错。
             vm.playerOpen -> vm.requestPlayerExit()
+            // 2026-10-30：返回优先级 播放页 > 详情覆盖层 > 页面；飞行中忽略。
+            vm.detailBusy -> Unit
+            vm.openedDetail != null -> vm.requestCloseDetail()
             vm.artistMerge -> vm.artistMerge = false
             vm.settingsOpen -> {
                 if (vm.folderKey != null) {
@@ -1607,6 +1614,10 @@ private fun BottomNav(vm: MainViewModel) {
                             },
                             indication = null,
                         ) {
+                            // 2026-10-30：详情飞行中忽略切 tab；有覆盖层时先立即移除
+                            // （源卡片已不在视野，不伪造飞行），再切页。
+                            if (vm.detailBusy) return@clickable
+                            if (vm.openedDetail != null) vm.closeDetailInstant()
                             // v1.2.0 #6 修复：从歌手/专辑等下钻页点底部导航应回该 tab 根，
                             // 不能只切 tab（artistKey/albumKey 仍在 → 歌手页不退 → "没反应"）。
                             vm.tab = tab
@@ -3837,8 +3848,9 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
  *  - 不使用任何透明度叠加（残影来源）。
  * 观感与原型"三张卡片整体平移"一致：整屏滑动、零 alpha、同速同曲线 320ms。
  */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun TabPager(vm: com.shiyin.music.MainViewModel) {
+private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.compose.animation.SharedTransitionScope) {
     val pages = remember { listOf(Tab.Home, Tab.Search, Tab.Library) }
     val target = pages.indexOf(vm.tab).coerceAtLeast(0)
     val c = LocalOrganic.current
@@ -3871,7 +3883,7 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel) {
                         // Home / Search 与原来 AnimatedContent 分支里的 pad 一致；
                         // LibraryScreen 历来自己处理 statusBarsPadding（歌手详情写真要贴 y=0），
                         // 这里只补背景，不加 padding。
-                        Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding()) { HomeScreen(vm) }
+                        Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding()) { HomeScreen(vm, sharedScope) }
                         Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding()) { SearchScreen(vm) }
                         Tab.Library -> LibraryScreen(vm)
                     }
@@ -3879,6 +3891,263 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel) {
             }
         }
     }
+}
+
+/**
+ * 统一详情覆盖层（阶段 2：首页 → 专辑）。
+ *
+ * 生命周期：openedDetail != null 时进入；openedDetail 变 null 后**保留组合**直到
+ * 共享元素飞行结束，再移除（caller-managed 显隐要求退出端在树里等到
+ * isTransitionActive()==false）。飞行期间 vm.detailBusy=true，新的开关请求一律忽略。
+ */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+private fun DetailOverlayHost(
+    vm: com.shiyin.music.MainViewModel,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+) {
+    val c = LocalOrganic.current
+    val open = vm.openedDetail
+    var shown by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
+    var phase by remember { mutableStateOf(com.shiyin.music.ui.OverlayPhase.Idle) }
+    val colorProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    // 独立文字飞行层：终点字号渲染 + scale 缩放 + 颜色插值（sharedElement 对文字会重排）。
+    var tgtTitle by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
+    var tgtArtist by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
+    var showFlyer by remember { mutableStateOf(false) }
+    val textProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+
+    // 歌手名颜色进度同步到 VM：首页卡片与详情文字共用同一个值。
+    LaunchedEffect(colorProgress) {
+        androidx.compose.runtime.snapshotFlow { colorProgress.value }
+            .collect { vm.detailArtistColorProgress = it }
+    }
+
+    // 文字飞行：进入从卡片锚点飞到详情锚点；退出反向。飞行期间两端文字隐藏。
+    LaunchedEffect(open) {
+        val d = Motion.FlightMs
+        if (open != null) {
+            vm.detailTextHiddenKey = open.flightKey
+            tgtTitle = null
+            tgtArtist = null
+            kotlinx.coroutines.withTimeoutOrNull(400L) {
+                androidx.compose.runtime.snapshotFlow { tgtTitle != null && tgtArtist != null }
+                    .first { it }
+            }
+            val srcT = vm.homeTitleAnchor
+            val srcA = vm.homeArtistAnchor
+            if (srcT != null && srcA != null && tgtTitle != null && tgtArtist != null) {
+                textProgress.snapTo(0f)
+                showFlyer = true
+                textProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+                showFlyer = false
+            }
+            vm.detailTextHiddenKey = null
+        } else if (shown != null) {
+            vm.detailTextHiddenKey = shown!!.flightKey
+            val srcT = vm.homeTitleAnchor
+            val srcA = vm.homeArtistAnchor
+            if (srcT != null && srcA != null && tgtTitle != null && tgtArtist != null) {
+                textProgress.snapTo(1f)
+                showFlyer = true
+                textProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+                showFlyer = false
+            }
+            vm.detailTextHiddenKey = null
+            tgtTitle = null
+            tgtArtist = null
+        }
+    }
+
+    LaunchedEffect(open) {
+        val d = Motion.FlightMs
+        val target = open
+        if (target != null) {
+            if (vm.detailInstantClose) {
+                vm.detailInstantClose = false
+                shown = null
+                phase = com.shiyin.music.ui.OverlayPhase.Idle
+                vm.detailSurfaceActive = false
+                vm.detailBusy = false
+                vm.detailArtistColorKey = null
+                vm.detailFlightKey = null
+                colorProgress.snapTo(0f)
+                return@LaunchedEffect
+            }
+            shown = target
+            phase = com.shiyin.music.ui.OverlayPhase.Entering
+            vm.detailSurfaceActive = true
+            vm.detailSourceTab = target.sourceTab
+            vm.detailBusy = true
+            launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
+            // 其余元素最后一个（可见项约到 index 8）开始 + 0.55d 后再解除锁。
+            kotlinx.coroutines.delay(
+                (d * Motion.EnterStaggerStartF).toLong() +
+                    8 * Motion.StaggerMs +
+                    (d * Motion.EnterStaggerDurF).toLong() + 60L
+            )
+            phase = com.shiyin.music.ui.OverlayPhase.Idle
+            vm.detailBusy = false
+        } else if (shown != null) {
+            if (vm.detailInstantClose) {
+                vm.detailInstantClose = false
+                shown = null
+                phase = com.shiyin.music.ui.OverlayPhase.Idle
+                vm.detailSurfaceActive = false
+                vm.detailBusy = false
+                vm.detailArtistColorKey = null
+                vm.detailFlightKey = null
+                colorProgress.snapTo(0f)
+                return@LaunchedEffect
+            }
+            phase = com.shiyin.music.ui.OverlayPhase.Exiting
+            vm.detailBusy = true
+            launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
+            kotlinx.coroutines.delay(d + 80L)
+            kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                androidx.compose.runtime.snapshotFlow { sharedScope.isTransitionActive }
+                    .first { !it }
+            }
+            shown = null
+            phase = com.shiyin.music.ui.OverlayPhase.Idle
+            vm.detailSurfaceActive = false
+            vm.detailBusy = false
+            vm.detailArtistColorKey = null
+            vm.detailFlightKey = null
+        }
+    }
+
+    val current = shown ?: return
+    val scrim = remember {
+        androidx.compose.animation.core.Animatable(
+            if (phase == com.shiyin.music.ui.OverlayPhase.Entering) 0f else 1f
+        )
+    }
+    LaunchedEffect(phase) {
+        val d = Motion.FlightMs
+        when (phase) {
+            com.shiyin.music.ui.OverlayPhase.Entering -> {
+                scrim.snapTo(0f)
+                scrim.animateTo(
+                    1f,
+                    tween(
+                        (d * Motion.EnterBgDurF).toInt(),
+                        easing = androidx.compose.animation.core.LinearEasing,
+                    ),
+                )
+            }
+            com.shiyin.music.ui.OverlayPhase.Exiting -> {
+                kotlinx.coroutines.delay((d * Motion.ExitBgDelayF).toLong())
+                scrim.animateTo(
+                    0f,
+                    tween(
+                        (d * Motion.ExitBgDurF).toInt(),
+                        easing = androidx.compose.animation.core.LinearEasing,
+                    ),
+                )
+            }
+            com.shiyin.music.ui.OverlayPhase.Idle -> scrim.snapTo(1f)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = scrim.value }
+                .background(c.bg)
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .then(
+                    // 飞行期间拦截所有指针事件：连点卡片不能穿透到详情里的曲目行/播放键。
+                    if (vm.detailBusy) Modifier.pointerInput(vm.detailBusy) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes.forEach { it.consume() }
+                            }
+                        }
+                    } else Modifier
+                )
+        ) {
+            when (current.type) {
+                com.shiyin.music.ui.DetailType.Album -> com.shiyin.music.ui.screens.AlbumDetail(
+                    vm,
+                    current.id,
+                    sharedScope,
+                    animScope = null,
+                    overlay = com.shiyin.music.ui.AlbumOverlaySpec(
+                        coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
+                        visible = open?.flightKey == current.flightKey,
+                        phase = phase,
+                        textHidden = vm.detailTextHiddenKey == current.flightKey,
+                        onTitleAnchor = { tgtTitle = it },
+                        onArtistAnchor = { tgtArtist = it },
+                        onBack = { vm.requestCloseDetail() },
+                    ),
+                )
+                else -> Unit
+            }
+        }
+        // 独立文字飞行层：在封面之上（z=5）、返回键（z=10）之下。
+        if (showFlyer && tgtTitle != null && tgtArtist != null &&
+            vm.homeTitleAnchor != null && vm.homeArtistAnchor != null
+        ) {
+            val tracks = vm.albumOrder(current.id)
+            val titleText = tracks.firstOrNull()?.album.orEmpty()
+            val artistText = if (tracks.isNotEmpty()) vm.albumArtistLabel(tracks) else ""
+            Box(
+                with(sharedScope) {
+                    Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 5f)
+                }
+            ) {
+                val p = textProgress.value
+                TextFlyer(
+                    vm.homeTitleAnchor!!, tgtTitle!!, titleText,
+                    c.text, c.text, p, androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                TextFlyer(
+                    vm.homeArtistAnchor!!, tgtArtist!!, artistText,
+                    c.n600, c.a700, p, androidx.compose.ui.text.font.FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextFlyer(
+    src: com.shiyin.music.ui.TextAnchor,
+    tgt: com.shiyin.music.ui.TextAnchor,
+    text: String,
+    srcColor: androidx.compose.ui.graphics.Color,
+    tgtColor: androidx.compose.ui.graphics.Color,
+    progress: Float,
+    weight: androidx.compose.ui.text.font.FontWeight,
+) {
+    if (tgt.width <= 0f || text.isEmpty()) return
+    // 按终点字号渲染，再整体缩放：不逐帧改字号，不触发文本重排。
+    val baseScale = (src.width / tgt.width).coerceIn(0f, 4f)
+    val s = baseScale + (1f - baseScale) * progress
+    val x = src.x + (tgt.x - src.x) * progress
+    val y = src.y + (tgt.y - src.y) * progress
+    val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, progress)
+    androidx.compose.material3.Text(
+        text,
+        style = com.shiyin.music.ui.components.body(tgt.fontSizeSp, weight, color),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier
+            .offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }
+            .graphicsLayer {
+                scaleX = s
+                scaleY = s
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            },
+    )
 }
 
 /**

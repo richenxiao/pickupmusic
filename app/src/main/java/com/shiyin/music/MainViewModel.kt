@@ -1148,6 +1148,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 「场景太大、不自然」（需求 8 的原话）。AlbumDetail 取用后立即清位。
      */
     var albumExternalEnter by mutableStateOf(false)
+
+    // ── 2026-10-30 统一详情覆盖层（阶段 2 只接「首页 → 专辑」）──────────────
+    // 与 albumKey/plId/artistKey 的路由语义严格分开：覆盖层不切 tab、不写这些 key。
+    /** 当前要显示的详情；null = 关闭（退出动画期间由 AppRoot 的本地 shown 保留）。 */
+    var openedDetail by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+    /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。 */
+    var detailBusy by mutableStateOf(false)
+    /** 覆盖层"占据详情面"的整个生命周期（含退出动画），音乐库据此不再组合第二份详情。 */
+    var detailSurfaceActive by mutableStateOf(false)
+    var detailSourceTab by mutableStateOf<Tab?>(null)
+    /** 底栏切 tab 时用：立即移除覆盖层，不播飞行。 */
+    var detailInstantClose by mutableStateOf(false)
+    /** 歌手名颜色插值：0=列表灰、1=详情棕；两端文字共用同一个进度。 */
+    var detailArtistColorKey by mutableStateOf<String?>(null)
+    var detailArtistColorProgress by mutableStateOf(0f)
+    /** 本次飞行的卡片实例 key，保留到退出动画结束。 */
+    var detailFlightKey by mutableStateOf<String?>(null)
+    /** 文字飞行期间隐藏两端文字（key=本专辑）。 */
+    var detailTextHiddenKey by mutableStateOf<String?>(null)
+    /** 首页参与转场卡片的文字锚点（由卡片 onGloballyPositioned 写入）。 */
+    var homeTitleAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
+    var homeArtistAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
+
+    fun openHomeAlbumDetail(key: String, flightKey: String) {
+        if (detailBusy || openedDetail != null) return
+        // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
+        albumEdit = false
+        albumEditText = false
+        albumMenuOpen = false
+        batchMoveMode = false
+        batchMoveSelected = emptySet()
+        hlId = null
+        detailSourceTab = tab
+        detailSurfaceActive = true
+        detailArtistColorKey = key
+        detailArtistColorProgress = 0f
+        detailFlightKey = flightKey
+        openedDetail = com.shiyin.music.ui.DetailRef(
+            com.shiyin.music.ui.DetailType.Album, key, flightKey, tab,
+        )
+    }
+
+    /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画。 */
+    fun requestCloseDetail() {
+        if (detailBusy) return
+        if (openedDetail != null) openedDetail = null
+    }
+
+    /** 底栏切 tab：立即移除覆盖层（源卡片已不在视野内，不伪造飞行）。 */
+    fun closeDetailInstant() {
+        detailInstantClose = true
+        openedDetail = null
+    }
+
+    /** 其他入口要走原路由时，覆盖层立即让位，避免两份详情并存。 */
+    private fun closeOverlayForRouteChange() {
+        if (openedDetail != null || detailSurfaceActive) {
+            detailInstantClose = true
+            openedDetail = null
+        }
+    }
+
     fun openAlbumAfterPlayerExit(key: String) {
         albumAfterPlayerExit = key
         requestPlayerExit()
@@ -2513,6 +2575,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  - 不会因为内部区间边界触发任何单曲切换，打点时统计干干净净。
      */
     fun openSplitEditor(sourceMediaId: Long) {
+        closeOverlayForRouteChange()
         val existing = splitTracksBySource[sourceMediaId]?.sortedBy { it.ordinal }.orEmpty()
         splitRows = existing.map {
             com.shiyin.music.data.split.SplitListParser.Row(
@@ -8646,6 +8709,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var pendingLibraryReveal by mutableStateOf(false)
 
     fun openPlaylist(pid: String) {
+        closeOverlayForRouteChange()
         // v1.3.3 返回恢复:tab 即将从非 Library 切到 Library → 记来源(仅第一次离开,
         // 连续下钻歌手→专辑时不清,返回层层恢复仍回原 tab)。
         if (tab != Tab.Library && prevTab == null) prevTab = tab
@@ -8658,6 +8722,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openArtist(name: String) {
+        closeOverlayForRouteChange()
         if (tab != Tab.Library && prevTab == null) prevTab = tab
         if (tab != Tab.Library) pendingLibraryReveal = true
         artistKey = name; tab = Tab.Library
@@ -8665,6 +8730,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAlbum(key: String) {
+        closeOverlayForRouteChange()
         if (tab != Tab.Library && prevTab == null) prevTab = tab
         if (tab != Tab.Library) pendingLibraryReveal = true
         albumKey = key; albumEdit = false; tab = Tab.Library; settingsOpen = false
