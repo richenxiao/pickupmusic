@@ -34,17 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.shiyin.music.CoverFlight
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.Tab
 import com.shiyin.music.data.NO_ALBUM
@@ -62,16 +56,10 @@ import com.shiyin.music.ui.theme.LocalOrganic
 import java.util.Calendar
 import kotlinx.coroutines.launch
 
-/** 2026-10-30：封面飞行暂时关闭——连续帧检视（anim/enter_sheet.png）证实转场里
- *  会同时出现两张封面（一张实心小的 + 一张半透明大的），观感就是"飘来飘去"。
- *  定位到根因之前先回到稳定的一次转场。 */
-private const val COVER_FLIGHT_ENABLED = false
-
 /** 首页专辑入口：卡片淡出完成后再导航，不伪造跨 tab 共享元素。 */
 @Composable
 private fun HomeAlbumEntry(
     key: String,
-    track: Track,
     vm: MainViewModel,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -88,51 +76,18 @@ private fun HomeAlbumEntry(
             exitAlpha.snapTo(1f)
         }
     }
-    // 2026-10-30：封面飞行的起点——卡片在根坐标系里的位置（封面上沿与卡片对齐、边长 106dp）
-    val density = LocalDensity.current
-    val coverPx = with(density) { 106.dp.toPx() }
-    val cornerPx = with(density) { 8.dp.toPx() }
-    var cardBounds by remember(key) { mutableStateOf<Rect?>(null) }
     Column(
         modifier
             .width(106.dp)
             .clip(RoundedCornerShape(10.dp))
-            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
-            // 飞行期间（进/出都算）这张卡自己先不画：画面里只留遮罩层那**一张**在动的封面。
-            .graphicsLayer { alpha = if (vm.coverFlight?.albumKey == key) 0f else exitAlpha.value }
+            .graphicsLayer { alpha = exitAlpha.value }
             .clickable {
                 if (exitAlpha.value == 1f) {
-                    val b = cardBounds
-                    val bmp = if (b != null) {
-                        com.shiyin.music.ui.components.ArtCache.getCachedAnySize(track)
-                    } else null
-                    // 2026-10-30：封面飞行暂关。连续帧检视（E:\tmp\a3b\anim\enter_sheet.png）
-                    // 证实转场里会同时出现两张封面（小的实心 + 大的半透明），用户看到"飘来飘去"。
-                    // 在定位到根因之前先回到稳定的一次转场，不再叠飞行。
-                    if (COVER_FLIGHT_ENABLED && b != null && bmp != null) {
-                        // 有封面就**立刻飞**，不走 140ms 卡片淡出（否则飞行要等它）
-                        vm.coverFlight = CoverFlight(
-                            albumKey = key,
-                            bitmap = bmp.asImageBitmap(),
-                            from = Rect(b.left, b.top, b.left + coverPx, b.top + coverPx),
-                            cornerPx = cornerPx,
-                        )
-                        vm.instantTabSwitch = true   // 页面直接切过去，观感交给飞行
-                        vm.flightHomeKey = key
-                        vm.flightHomeRect = Rect(b.left, b.top, b.left + coverPx, b.top + coverPx)
-                        vm.flightHomeCornerPx = cornerPx
-                        scope.launch { exitAlpha.snapTo(0f) }
+                    scope.launch {
+                        exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
                         vm.pendingLibraryReveal = false
                         vm.albumExternalEnter = true
                         vm.openAlbum(key)
-                    } else {
-                        // 没缓存到封面：退回原来的「卡片淡出 + 整页长大」
-                        scope.launch {
-                            exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
-                            vm.pendingLibraryReveal = false
-                            vm.albumExternalEnter = true
-                            vm.openAlbum(key)
-                        }
                     }
                 }
             },
@@ -364,7 +319,7 @@ fun HomeScreen(vm: MainViewModel) {
                         // Album cards
                         for ((key, ts) in sortedAlbums) {
                             val first = ts.first()
-                            HomeAlbumEntry(key, first, vm) {
+                            HomeAlbumEntry(key, vm) {
                                 CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                                 Text(
                                     first.album,
@@ -488,7 +443,7 @@ private fun DailyRecommendSection(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             for ((key, t) in picks) {
-                HomeAlbumEntry(key, t, vm) {
+                HomeAlbumEntry(key, vm) {
                     CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                     Text(
                         t.album,

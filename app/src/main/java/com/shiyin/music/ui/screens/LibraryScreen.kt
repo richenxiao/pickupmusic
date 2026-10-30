@@ -60,7 +60,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,7 +73,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -354,13 +352,6 @@ fun LibraryScreen(vm: MainViewModel) {
         AnimatedContent(
         targetState = subKey,
         transitionSpec = {
-            // 2026-10-30：这次进入带着**首页卡片的封面飞行**（vm.coverFlight）。
-            // 飞行自己负责这一次的观感 ⇒ 库里这条转场直接瞬切：
-            //  - 不再让列表行的 sharedBounds 也从自己那儿飞一张（会和飞行叠成双封面）；
-            //  - 也不做淡化，否则会先露出"空的详情页"再让内容淡进来。
-            if (vm.coverFlight != null) {
-                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-            } else {
             // J7（2026-10-27）：**去掉整页位移，只留淡化**。
             // 用户："封面→详情页转场很好。但其他元素……转场效果场景有点太大了，不自然。
             // 虽然丝滑但不自然。" 原因是两种运动叠在一起：共享元素（封面）是**点对点**的
@@ -380,7 +371,6 @@ fun LibraryScreen(vm: MainViewModel) {
                     easing = Motion.EmphasizedAccelerate,
                 ),
             )
-            }
         },
         label = "libSub",
     ) { key ->
@@ -1121,19 +1111,13 @@ private fun AlbumDetail(
         vm.albumExternalEnter = false
         appear = true
     }
-    // 2026-10-30：首页卡片的封面飞行期间，**整页不再淡入/缩放**。
-    // 之前留着淡入，结果飞行快落地时 coverFlight 被清空、详情页自己的封面接上，
-    // 而整页 alpha 还停在 0.4 左右 ⇒ 用户看到「即将到位时虚一下，然后才变成封面」。
-    // 缩放同理：它是绘制期变换，飞行终点是按布局坐标量的，两者不一致会微跳。
-    // 有飞行时页面直接满不透明、scale=1，运动全部交给遮罩层那一次飞行。
-    val flyingIn = remember(key) { vm.coverFlight?.albumKey == key }
     val pageScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (appear || flyingIn) 1f else 0.94f,
+        targetValue = if (appear) 1f else 0.94f,
         animationSpec = tween(280, easing = Motion.EmphasizedDecelerate),
         label = "albumPageScale",
     )
     val pageAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (appear || flyingIn) 1f else 0f,
+        targetValue = if (appear) 1f else 0f,
         animationSpec = tween(220),
         label = "albumPageAlpha",
     )
@@ -1144,8 +1128,6 @@ private fun AlbumDetail(
         return
     }
     val first = tracks.first()
-    val density0 = androidx.compose.ui.platform.LocalDensity.current
-    val coverCorner16 = with(density0) { 16.dp.toPx() }
     val (bg, fg) = coverPalette(first.paletteIndex)
     val totalMin = (tracks.sumOf { it.durationSec } / 60).toInt()
     // v1.2.2: 合集(Compilation)的曲目各自独立封面——落盘 key 走曲目级(track:mediaId),
@@ -1223,10 +1205,6 @@ private fun AlbumDetail(
             ) {
                 BackButton {
                     if (vm.albumEdit) vm.restoreAlbumOrderIfUncommitted(key)
-                    // 2026-10-30：从首页卡片进来的，退出时封面飞回**原卡片**
-                    // （用户要的是「打开 → 退出」闭环，回到首页原来的位置）。
-                    // 系统返回键那条路在 AppRoot 的 RootBackHandler 里做同样一件事。
-                    if (vm.flightHomeKey == key) vm.startHomeExitFlight(key)
                     vm.albumKey = null; vm.albumEdit = false
                     // v1.3.3 返回恢复:下钻层全清则回原 tab;完整退出歌手层则清歌手快照
                     if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
@@ -1243,11 +1221,6 @@ private fun AlbumDetail(
             val slotRatio = if (vm.coverOriginalRatio) CoverRatio.slotRatio(ratio) else 1f
             // Fit 留边底色 = 固定黑（深色主题）/白（浅色主题），与唱片封套观感一致。
             val barColor = if (c.isDark) Color.Black else Color.White
-            // 2026-10-30：首页卡片发起的「封面飞行」期间，**不要**再让本页的 sharedBounds
-            // 也飞一张（它以内嵌列表行为起点，会和飞行叠成两张封面）。
-            // 做法不是把修饰符摘掉（运行中换修饰符链会触发一次重测量，实测会闪一帧），
-            // 而是这一跳的 transitionSpec 直接瞬切（见本文件上方的 `vm.coverFlight != null` 分支）：
-            // 没有 transition，sharedBounds 就没有 overlay 可画。
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
                     with(sharedScope) {
@@ -1267,24 +1240,6 @@ private fun AlbumDetail(
                                     tween(450, easing = Motion.EmphasizedDecelerate)
                                 },
                             )
-                            // 2026-10-30：首页卡片 → 这里的「封面飞行」终点。
-                            // 量到自己的矩形回填给 VM；飞行期间把自己的封面藏起来，
-                            // 落定后（coverFlight 置空）再显示 —— 用户全程只看到一张在动的封面。
-                            .onGloballyPositioned { coords ->
-                                val r = coords.boundsInRoot()
-                                if (r.width > 1f && r.height > 1f) {
-                                    vm.flightDetailRect = r       // 退出飞行的起点
-                                    vm.flightDetailCornerPx = coverCorner16
-                                    val f = vm.coverFlight
-                                    // 首帧可能量到 0×0（还没被放置）——那种不算数，继续等
-                                    if (f != null && f.albumKey == key && f.to == null) {
-                                        f.to = r             // 进入飞行的终点
-                                    }
-                                }
-                            }
-                            .graphicsLayer {
-                                alpha = if (vm.coverFlight?.albumKey == key) 0f else 1f
-                            }
                             // 2026-10-27：这 14dp 阴影**整个删掉**（原 `.shadowLg(...)`）。
                             // 上一轮改成"过渡期间不画"是错的诊断：`isTransitionActive` 在过渡
                             // **结束那一刻**才变 false ⇒ 观感变成"最后突然弹出一下阴影"。
