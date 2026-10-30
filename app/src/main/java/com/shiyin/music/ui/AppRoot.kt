@@ -162,7 +162,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import com.shiyin.music.ui.components.ThreeStopSegmentedControl
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+)
 @Composable
 fun AppRoot(vm: MainViewModel) {
     val c = LocalOrganic.current
@@ -300,6 +303,10 @@ fun AppRoot(vm: MainViewModel) {
                     else Modifier
                 )
             Box(gestureBox) {
+                // 阶段 2 性能闸门（2026-10-30）：只加外层 SharedTransitionLayout，不加功能。
+                // 三页舞台仍常驻；本步只测 lookahead/overlay 的开销。
+                androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize()) {
                     // v1.3.x:恢复原版交叉淡化转场(fadeIn+fadeOut)——slide 转场被
                     // 用户否决("切换途中错误渲染前一页元素"),换回淡入淡出。窗口底色
                     // 已由 values-night/themes.xml 覆盖深色、AppRoot 根 Box 铺 c.bg,
@@ -402,7 +409,9 @@ fun AppRoot(vm: MainViewModel) {
                             else -> LibraryScreen(vm)
                         }
                     }
-                }
+                    }   // ← inner Box（SharedTransitionLayout 的内容根）
+                }       // ← SharedTransitionLayout
+            }
             val cur = vm.trackById(vm.player.currentId)
             // v1.3.0: Agent 页是独立对话界面,不显示底部导航栏和 MiniPlayer。
             // v1.3.6: MiniPlayer 进出加动画——播放页展开时向下滑出、收起时滑回,
