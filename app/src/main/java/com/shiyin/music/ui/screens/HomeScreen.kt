@@ -232,7 +232,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
             val onClick: () -> Unit,
         )
         val cuts = listOf(
-            Cut("♥", "我的喜欢", p0.first, p0.second) { vm.openPlaylist("p3") },
+            Cut("♥", "我的喜欢", p0.first, p0.second) { vm.openHomePlaylistDetail("p3") },
             // 「全部歌曲」= 完整曲库/歌曲集合语义 → ListMusic(曲目列表)。
             Cut("♪", "全部歌曲", p4.first, p4.second, Lucide.ListMusic) {
                 // v1.3.3 返回恢复:主动切 tab 作废下钻来源记录,防返回错误恢复。

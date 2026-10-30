@@ -40,6 +40,21 @@ data class DetailRef(
     /** 本次飞行的卡片实例 key（区分同一专辑的多个入口卡片）。 */
     val flightKey: String,
     val sourceTab: com.shiyin.music.Tab,
+    /** 源元素起始宽度/圆角（歌手头像：列表 56/28、网格 130/12）。 */
+    val startWidthPx: Float = 56f,
+    val startRadiusDp: Float = 28f,
+)
+
+/** 歌手详情（写真页）在覆盖层模式下的参数。 */
+internal data class ArtistOverlaySpec(
+    val heroKey: String,
+    val visible: Boolean,
+    val phase: OverlayPhase,
+    val titleHidden: Boolean,
+    val startWidthPx: Float,
+    val startRadiusDp: Float,
+    val onTitleAnchor: (TextAnchor) -> Unit,
+    val onBack: () -> Unit,
 )
 
 /** 文字飞行锚点：root 坐标系下的布局矩形 + 字号（sp）。文本内容由 VM 的专辑数据统一给出。 */
@@ -49,6 +64,16 @@ data class TextAnchor(
     val width: Float,
     val height: Float,
     val fontSizeSp: Float,
+)
+
+/** 歌单详情在覆盖层模式下的参数；标题飞行 + 封面共享，其余元素错开。 */
+internal data class PlaylistOverlaySpec(
+    val coverKey: String,
+    val visible: Boolean,
+    val phase: OverlayPhase,
+    val titleHidden: Boolean,
+    val onTitleAnchor: (TextAnchor) -> Unit,
+    val onBack: () -> Unit,
 )
 
 /** 专辑详情在覆盖层模式下的共享/编排参数；音乐库内部路由传 null。 */

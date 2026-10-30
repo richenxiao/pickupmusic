@@ -622,7 +622,11 @@ private fun buildLibItems(vm: MainViewModel): List<LibItem> {
                         LibItem(
                             p.name, "${prefix("歌单")}$count 首", c.a400, Color.White, "♥",
                             RoundedCornerShape(10.dp), isHeart = true, pinned = vm.isLibItemPinned("pl:${p.id}"), key = "pl:${p.id}",
-                        ) { vm.openPlaylist(p.id) }
+                        ) {
+                            vm.openLibraryPlaylistDetail(
+                                p.id, com.shiyin.music.ui.libFlightKey("pl:${p.id}"),
+                            )
+                        }
                     )
                 } else {
                     val (bg, fg) = coverPalette(i)
@@ -631,7 +635,9 @@ private fun buildLibItems(vm: MainViewModel): List<LibItem> {
                             p.name, "${prefix("歌单")}$count 首", bg, fg, "♪", RoundedCornerShape(10.dp),
                             pinned = vm.isLibItemPinned("pl:${p.id}"), key = "pl:${p.id}", mosaicForPid = p.id,
                         ) {
-                            vm.openPlaylist(p.id)
+                            vm.openLibraryPlaylistDetail(
+                                p.id, com.shiyin.music.ui.libFlightKey("pl:${p.id}"),
+                            )
                         }
                     )
                 }
@@ -762,7 +768,11 @@ private fun MixedListRow(
         com.shiyin.music.ui.coverOverlayClip(
             startWidthPx = with(density) { 56.dp.toPx() },
             endWidthPx = with(density) { (screenWDp * 0.75f).dp.toPx() },
-            startRadiusDp = 8f,
+            startRadiusDp = when {
+                item.photoName != null -> 28f
+                item.cover != null && !item.isHeart -> 8f
+                else -> 10f
+            },
             endRadiusDp = 16f,
         )
     }
@@ -778,7 +788,15 @@ private fun MixedListRow(
             .clickable(
                 indication = null,
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                onClick = item.onOpen,
+                onClick = if (item.photoName != null) {
+                    {
+                        vm.openLibraryArtistDetail(
+                            item.title,
+                            com.shiyin.music.ui.libFlightKey(item.key),
+                            56f, 28f,
+                        )
+                    }
+                } else item.onOpen,
             )
             .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(13.dp),
@@ -786,7 +804,28 @@ private fun MixedListRow(
     ) {
         // v3.0: playlist rows use the mosaic / chosen-album cover.
         if (item.mosaicForPid != null) {
-            PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
+            if (participates) {
+                Box(
+                    Modifier.size(56.dp).then(
+                        with(outerSharedScope) {
+                            Modifier.sharedElementWithCallerManagedVisibility(
+                                rememberSharedContentState(
+                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                                ),
+                                visible = visible,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(Motion.FlightMs, easing = Motion.Standard)
+                                },
+                                clipInOverlayDuringTransition = outerClip,
+                            )
+                        }
+                    )
+                ) {
+                    PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
+                }
+            } else {
+                PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
+            }
         } else if (item.cover != null && !item.isHeart) {
             if (participates) {
                 // 阶段 3b：走 AppRoot 外层 scope 的统一覆盖层飞行。
@@ -823,13 +862,43 @@ private fun MixedListRow(
             }
         } else if (item.photoName != null) {
             Box(
-                Modifier.size(56.dp).shadowSm(item.shape).clip(item.shape).background(item.bg),
+                Modifier
+                    .size(56.dp)
+                    .then(
+                        if (participates) with(outerSharedScope) {
+                            Modifier.sharedElementWithCallerManagedVisibility(
+                                rememberSharedContentState(
+                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                                ),
+                                visible = visible,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(Motion.FlightMs, easing = Motion.Standard)
+                                },
+                                clipInOverlayDuringTransition = outerClip,
+                            )
+                        } else Modifier
+                    )
+                    .shadowSm(item.shape).clip(item.shape).background(item.bg),
                 contentAlignment = Alignment.Center,
             ) { ArtistAvatarContent(vm, item.photoName, item.initial, item.fg, 22f) }
         } else {
             Box(
                 Modifier
                     .size(56.dp)
+                    .then(
+                        if (participates) with(outerSharedScope) {
+                            Modifier.sharedElementWithCallerManagedVisibility(
+                                rememberSharedContentState(
+                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                                ),
+                                visible = visible,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(Motion.FlightMs, easing = Motion.Standard)
+                                },
+                                clipInOverlayDuringTransition = outerClip,
+                            )
+                        } else Modifier
+                    )
                     .shadowSm(item.shape)
                     .clip(item.shape)
                     .let { if (item.isHeart) it.background(heartBrush()) else it.background(item.bg) },
@@ -888,19 +957,51 @@ private fun MixedGridCell(
         com.shiyin.music.ui.coverOverlayClip(
             startWidthPx = with(density) { if (item.cover != null) 130.dp.toPx() else 56.dp.toPx() },
             endWidthPx = with(density) { (screenWDp * 0.75f).dp.toPx() },
-            startRadiusDp = if (item.cover != null) 12f else 8f,
+            startRadiusDp = 12f,
             endRadiusDp = 16f,
         )
     }
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = item.onOpen),
+            .clickable(
+                onClick = if (item.photoName != null) {
+                    {
+                        vm.openLibraryArtistDetail(
+                            item.title,
+                            com.shiyin.music.ui.libFlightKey(item.key),
+                            130f, 12f,
+                        )
+                    }
+                } else item.onOpen
+            ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // v3.0: playlist cells use the mosaic / chosen-album cover.
         if (item.mosaicForPid != null) {
-            PlaylistCoverFill(vm, item.mosaicForPid, item.shape)
+            val fill: @Composable () -> Unit = {
+                PlaylistCoverFill(vm, item.mosaicForPid, item.shape)
+            }
+            if (participates) {
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(1f).then(
+                        with(outerSharedScope) {
+                            Modifier.sharedElementWithCallerManagedVisibility(
+                                rememberSharedContentState(
+                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                                ),
+                                visible = visible,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(Motion.FlightMs, easing = Motion.Standard)
+                                },
+                                clipInOverlayDuringTransition = outerClip,
+                            )
+                        }
+                    )
+                ) { fill() }
+            } else {
+                fill()
+            }
         } else if (item.cover != null && !item.isHeart) {
             // 阶段 3b：网格里的专辑以前是首字色块，无法与详情封面做连续形变。
             // 与列表统一改成真实封面，并共享同一个飞行 key。
@@ -926,6 +1027,20 @@ private fun MixedGridCell(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
+                    .then(
+                        if (participates) with(outerSharedScope) {
+                            Modifier.sharedElementWithCallerManagedVisibility(
+                                rememberSharedContentState(
+                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                                ),
+                                visible = visible,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(Motion.FlightMs, easing = Motion.Standard)
+                                },
+                                clipInOverlayDuringTransition = outerClip,
+                            )
+                        } else Modifier
+                    )
                     .shadowSm(item.shape)
                     .clip(item.shape)
                     .let { if (item.isHeart) it.background(heartBrush()) else it.background(item.bg) },
@@ -970,17 +1085,29 @@ private fun MixedGridCell(
 // ── playlist detail ────────────────────────────────────────────────────────
 @Composable
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
-private fun PlaylistDetail(
+internal fun PlaylistDetail(
     vm: MainViewModel,
     pid: String,
     sharedScope: androidx.compose.animation.SharedTransitionScope,
-    animScope: androidx.compose.animation.AnimatedVisibilityScope,
+    animScope: androidx.compose.animation.AnimatedVisibilityScope? = null,
+    overlay: com.shiyin.music.ui.PlaylistOverlaySpec? = null,
 ) {
     val c = LocalOrganic.current
     val pl = vm.playlists.firstOrNull { it.id == pid } ?: return
     val tracks = vm.playlistTrackList(pid)
     val (bg, fg) = coverPalette(((pid.hashCode() and 0x7fffffff) % 8) + 1)
     val chosenCover = vm.playlistCoverTrack(pid)
+    val staggerTotal = minOf(4 + tracks.size, 12)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenWDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val overlayClip = remember(overlay != null, screenWDp, density) {
+        if (overlay != null) com.shiyin.music.ui.coverOverlayClip(
+            startWidthPx = with(density) { 56.dp.toPx() },
+            endWidthPx = with(density) { (screenWDp * 0.75f).dp.toPx() },
+            startRadiusDp = 10f,
+            endRadiusDp = 16f,
+        ) else null
+    }
     // 2026-10-26：用户自定义封面（file:// 本地图 / http(s) 链接）。为空 ⇒ 下面三条老路原样。
     val customCoverUri = pl.coverUri.takeIf { it.isNotBlank() }
     // v1.2.0 #6: 歌单详情重建为专辑页样式(大封面+名+播放按钮+曲目行),但曲目行显各自专辑封面
@@ -992,8 +1119,19 @@ private fun PlaylistDetail(
     ) {
         // 顶栏:返回
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                BackButton { vm.plId = null; vm.restoreTabIfDrillFullyClosed() }
+            Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
+                Box(
+                    if (overlay != null)
+                        with(sharedScope) { Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f) }
+                    else Modifier
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        BackButton {
+                            if (overlay != null) overlay.onBack()
+                            else { vm.plId = null; vm.restoreTabIfDrillFullyClosed() }
+                        }
+                    }
+                }
             }
         }
         // 大封面(75% 宽 1:1):手选封面 / 4 拼 mosaic / 空占位
@@ -1004,9 +1142,24 @@ private fun PlaylistDetail(
                 // 与列表侧**同一支** heartBrush()（不另画一套），底与图标一起换。
                 val isHeartPl = pid == "p3"
                 Box(
-                    Modifier.fillMaxWidth(0.75f).aspectRatio(1f)
-                        .shadowLg(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                        .then(if (isHeartPl) Modifier.background(heartBrush()) else Modifier.background(bg)),
+                    with(sharedScope) {
+                        Modifier.fillMaxWidth(0.75f).aspectRatio(1f)
+                            .then(
+                                if (overlay != null)
+                                    Modifier.sharedElementWithCallerManagedVisibility(
+                                        rememberSharedContentState(key = overlay.coverKey),
+                                        visible = overlay.visible,
+                                        boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                            tween(Motion.FlightMs, easing = Motion.Standard)
+                                        },
+                                        clipInOverlayDuringTransition = requireNotNull(overlayClip),
+                                    )
+                                else Modifier
+                            )
+                            .shadowLg(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .then(if (isHeartPl) Modifier.background(heartBrush()) else Modifier.background(bg))
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
@@ -1024,24 +1177,53 @@ private fun PlaylistDetail(
             }
         }
         // 歌单名
-        item { Text(pl.name, style = heading(30).copy(lineHeight = 34.sp), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        item {
+            val titleMod = if (overlay != null) Modifier
+                .graphicsLayer { alpha = if (overlay.titleHidden) 0f else 1f }
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    overlay.onTitleAnchor(
+                        com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 30f)
+                    )
+                }
+            else Modifier
+            Text(
+                pl.name,
+                style = body(30f, FontWeight.SemiBold, c.text).copy(lineHeight = 34.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = titleMod,
+            )
+        }
         // 副标题
-        item { Text("${tracks.size} 首", style = body(16f, FontWeight.SemiBold, c.a700)) }
+        item {
+            Staggered(overlay?.phase, index = 1, total = staggerTotal, enabled = overlay != null) {
+                Text("${tracks.size} 首", style = body(16f, FontWeight.SemiBold, c.a700))
+            }
+        }
         // 操作栏:播放 + ⋮
         item {
+            Staggered(overlay?.phase, index = 2, total = staggerTotal, enabled = overlay != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton("播放", onClick = { vm.playPlaylist(pid) }, icon = Lucide.Play)
                 Box(Modifier.size(40.dp).clip(CircleShape).background(c.surface).clickable { vm.plMenuOpen = true }, contentAlignment = Alignment.Center) {
                     OIcon(Lucide.MoreVertical, 18.dp, c.text)
                 }
             }
+            }
         }
         if (tracks.isEmpty()) {
-            item { Text("歌单还是空的。长按任意歌曲即可加入歌单。", style = body(13f, FontWeight.Normal, c.n500)) }
+            item {
+                Staggered(overlay?.phase, index = 3, total = staggerTotal, enabled = overlay != null) {
+                    Text("歌单还是空的。长按任意歌曲即可加入歌单。", style = body(13f, FontWeight.Normal, c.n500))
+                }
+            }
         }
         // 曲目行:像专辑页 NumberedTrackRow,但 showCover=true(歌单跨专辑→显各自封面)
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
-            NumberedTrackRow(vm = vm, track = t, idx = i + 1, sub = t.artist, onClick = { vm.playPlaylist(pid, t.id) }, showMenu = true, showCover = true)
+            Staggered(overlay?.phase, index = 3 + i, total = staggerTotal, enabled = overlay != null) {
+                NumberedTrackRow(vm = vm, track = t, idx = i + 1, sub = t.artist, onClick = { vm.playPlaylist(pid, t.id) }, showMenu = true, showCover = true)
+            }
         }
     }
 
@@ -1784,10 +1966,11 @@ private fun Staggered(
     index: Int,
     total: Int,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     if (!enabled || phase == null) {
-        content()
+        Box(modifier) { content() }
         return
     }
     val d = Motion.FlightMs
@@ -1826,7 +2009,7 @@ private fun Staggered(
         }
     }
     Box(
-        Modifier.graphicsLayer {
+        modifier.graphicsLayer {
             this.alpha = alpha.value
             translationY = rise.value.dp.toPx()
         }
@@ -1963,11 +2146,19 @@ private fun AutoSizeArtistName(
 
 // ── artist detail ──────────────────────────────────────────────────────────
 @Composable
-private fun ArtistDetail(vm: MainViewModel, name: String) {
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+internal fun ArtistDetail(
+    vm: MainViewModel,
+    name: String,
+    sharedScope: androidx.compose.animation.SharedTransitionScope? = null,
+    overlay: com.shiyin.music.ui.ArtistOverlaySpec? = null,
+) {
     val c = LocalOrganic.current
     val artistTracks = vm.artistsMap()[name]
     if (artistTracks == null) {
-        androidx.compose.runtime.LaunchedEffect(name) { vm.artistKey = null }
+        androidx.compose.runtime.LaunchedEffect(name) {
+            if (overlay != null) vm.requestCloseDetail() else vm.artistKey = null
+        }
         return
     }
     val artistIdx = vm.artistsMap().keys.indexOf(name)
@@ -2098,6 +2289,31 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
     // 5 Single Title(overlay, graphicsLayer 一镜到底)
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).clipToBounds()) {
         val screenW = with(density) { maxWidth.toPx() }
+        // 阶段 3c：写真整体从源头像形变；圆角 28/12 → 0 由 OverlayClip 插值。
+        val overlayClip = remember(overlay, screenW) {
+            if (overlay != null) com.shiyin.music.ui.coverOverlayClip(
+                startWidthPx = overlay.startWidthPx,
+                endWidthPx = screenW,
+                startRadiusDp = overlay.startRadiusDp,
+                endRadiusDp = 0f,
+            ) else null
+        }
+        val heroScrim = remember { androidx.compose.animation.core.Animatable(
+            if (overlay?.phase == com.shiyin.music.ui.OverlayPhase.Idle) 1f else 0f
+        ) }
+        androidx.compose.runtime.LaunchedEffect(overlay?.phase) {
+            when (overlay?.phase) {
+                com.shiyin.music.ui.OverlayPhase.Entering -> {
+                    heroScrim.snapTo(0f)
+                    heroScrim.animateTo(1f, tween(Motion.FlightMs, easing = Motion.Standard))
+                }
+                com.shiyin.music.ui.OverlayPhase.Exiting ->
+                    heroScrim.animateTo(0f, tween(Motion.FlightMs, easing = Motion.Standard))
+                com.shiyin.music.ui.OverlayPhase.Idle -> heroScrim.snapTo(1f)
+                null -> Unit
+            }
+        }
+        val scrimA = if (overlay != null) heroScrim.value else 1f
         // v1.2.0 #6: 字号按名长+语种(CJK≈1em / latin≈0.6em)一次算到一行排完——不靠系统自动
         // 换行(长名如 Tsutomu Mayuruna Kade Eino 会被丑陋地折两行)。0.88 安全系数保守防溢出,
         // coerce[16,30]。v1.2.1: 拉丁系数 0.52→0.6(M/H/O 等宽字母实际更宽,旧值对短名如 HOYO-Mix
@@ -2111,7 +2327,22 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
         val titleScale = 16f / expandedFontSize
         // ── 1 Background: 写真(第1张纸, 固定; y=0 含状态栏; alpha 联动淡出避免内容覆盖时硬切) ──
         Box(
-            Modifier.fillMaxWidth().height(artistHeroH).align(Alignment.TopCenter),
+            Modifier
+                .fillMaxWidth()
+                .height(artistHeroH)
+                .align(Alignment.TopCenter)
+                .then(
+                    if (overlay != null) with(requireNotNull(sharedScope)) {
+                        Modifier.sharedElementWithCallerManagedVisibility(
+                            rememberSharedContentState(key = overlay.heroKey),
+                            visible = overlay.visible,
+                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                tween(Motion.FlightMs, easing = Motion.Standard)
+                            },
+                            clipInOverlayDuringTransition = requireNotNull(overlayClip),
+                        )
+                    } else Modifier
+                ),
         ) {
             if (avatarBmp != null) {
                 Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - collapseProgress * 0.3f }, contentScale = ContentScale.Crop)
@@ -2119,7 +2350,12 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.6f))))) {}
             }
             Box(Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color.Transparent, 0.5f to Color.Transparent, 0.75f to Color.Black.copy(alpha = 0.35f), 1f to Color.Black.copy(alpha = 0.55f))
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.5f to Color.Transparent,
+                    0.75f to Color.Black.copy(alpha = 0.35f * scrimA),
+                    1f to Color.Black.copy(alpha = 0.55f * scrimA),
+                )
             )) {}
         }
 
@@ -2132,16 +2368,26 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
         ) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.bg).padding(top = 52.dp, bottom = 4.dp)) {
-                    Text("热门", style = body(14f, FontWeight.Bold, c.n700), modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
+                    Staggered(
+                        overlay?.phase, index = 2,
+                        total = minOf(4 + artistTracks.size, 12), enabled = overlay != null,
+                    ) {
+                        Text("热门", style = body(14f, FontWeight.Bold, c.n700), modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
+                    }
                     // v1.2.0 #6: 歌曲按热度(播放次数)排序,不按识别早晚
                     // v22: 热度口径 —— intro/outro 这类 ≤60s 的过渡曲不计入排序
                     val sortedTracks = artistTracks.sortedByDescending { vm.heatCountFor(it.id) }
                     val displayTracks = if (sortedTracks.size > songCap) sortedTracks.take(songCap) else sortedTracks
                     displayTracks.forEachIndexed { i, t ->
+                        Staggered(
+                            overlay?.phase, index = 3 + i,
+                            total = minOf(4 + artistTracks.size, 12), enabled = overlay != null,
+                        ) {
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             // v1.3.10 需求 A15:热门行点播走 playArtistHot——队列按**热度序**
                             // (与上面这个列表的展示顺序同口径),而不是 playArtist 的专辑曲序。
                             NumberedTrackRow(vm = vm, track = t, idx = i + 1, sub = t.album, onClick = { vm.playArtistHot(name, t.id) }, showMenu = true, showCover = true)
+                        }
                         }
                     }
                     if (sortedTracks.size > songCap) {
@@ -2195,16 +2441,27 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
             Modifier.align(Alignment.TopEnd)
                 .offset(y = with(density) { (heroMaxPx - 36.dp.toPx()).toDp() })
                 .padding(end = 10.dp)
+                .then(
+                    if (overlay != null) with(requireNotNull(sharedScope)) {
+                        Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f)
+                    } else Modifier
+                )
                 .graphicsLayer {
                     val f = collapseProgress
                     alpha = (1f - f).coerceIn(0f, 1f)
                     translationY = -f * heroMaxPx
                 },
         ) {
-            // v1.3.2: 队列全集放 remember——artistQueue 每次调用都遍历全部专辑做归属分类,
-            // 之前直接写在组合里,播放/重组时反复重算,歌手页滑动动画明显掉帧。
-            val actionBarTracks = remember(artistTracks) { vm.artistQueue(name) }
-            ArtistActionBar(vm = vm, name = name, tracks = actionBarTracks)
+            // 错开动画要放在 overlay 内容内部，否则会被提层动作绕过。
+            Staggered(
+                overlay?.phase, index = 1, total = minOf(4 + artistTracks.size, 12),
+                enabled = overlay != null,
+            ) {
+                // v1.3.2: 队列全集放 remember——artistQueue 每次调用都遍历全部专辑做归属分类,
+                // 之前直接写在组合里,播放/重组时反复重算,歌手页滑动动画明显掉帧。
+                val actionBarTracks = remember(artistTracks) { vm.artistQueue(name) }
+                ArtistActionBar(vm = vm, name = name, tracks = actionBarTracks)
+            }
         }
 
         // ── 4 Toolbar bg(状态栏+toolbar 同步变色淡入) ──
@@ -2216,17 +2473,31 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
         // ── 4 Back button(左, 始终可见; 黑圆展开折叠淡出→米白背景只留箭头; 图标白→c.text) ──
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(48.dp)
-                .offset(y = with(density) { (sbTopPx - 12.dp.toPx()).toDp() }),
+                .offset(y = with(density) { (sbTopPx - 12.dp.toPx()).toDp() })
+                .then(
+                    if (overlay != null) with(requireNotNull(sharedScope)) {
+                        Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f)
+                    } else Modifier
+                ),
         ) {
+            Staggered(
+                overlay?.phase, index = 0, total = minOf(4 + artistTracks.size, 12),
+                enabled = overlay != null,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
             Box(
                 Modifier.align(Alignment.CenterStart).padding(start = 12.dp)
                     .size(40.dp)
                     .clickable {
-                        vm.artistKey = null; vm.artistMerge = false
-                        // v1.3.3 返回恢复:歌手页返回键——完整退出则清歌手快照(下次进入
-                        // 从顶部开始)+ 回原 tab。
-                        if (vm.albumKey == null && vm.plId == null) vm.clearArtistUiState()
-                        vm.restoreTabIfDrillFullyClosed()
+                        if (overlay != null) {
+                            overlay.onBack()
+                        } else {
+                            vm.artistKey = null; vm.artistMerge = false
+                            // v1.3.3 返回恢复:歌手页返回键——完整退出则清歌手快照(下次进入
+                            // 从顶部开始)+ 回原 tab。
+                            if (vm.albumKey == null && vm.plId == null) vm.clearArtistUiState()
+                            vm.restoreTabIfDrillFullyClosed()
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -2238,6 +2509,7 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
                 OIcon(Lucide.ChevronLeft, 24.dp, androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress))
             }
         }
+        }
 
         // ── 5 Single Title: 单 Text overlay, graphicsLayer 一镜到底 ──
         // 布局位置=展开(写真左下, Box 中心 heroH-36); graphicsLayer deferred 读 collapseProgress:
@@ -2245,13 +2517,22 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
         Box(
             Modifier.fillMaxWidth().height(56.dp)
                 .offset(y = with(density) { (titleExpandedCenterY - 28.dp.toPx()).toDp() })
-                .padding(start = 16.dp, end = 12.dp),
+                .padding(start = 16.dp, end = 12.dp)
+                .then(
+                    if (overlay != null) with(requireNotNull(sharedScope)) {
+                        // 写真在共享 overlay 里；标题必须同层且 z 更高，否则会被写真盖住。
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 5f,
+                            renderInOverlay = { true },
+                        )
+                    } else Modifier
+                ),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
                 name,
                 color = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress),
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = expandedFontSize.sp,
                 lineHeight = (expandedFontSize * 1.1f).sp,
                 maxLines = 1,
@@ -2262,8 +2543,17 @@ private fun ArtistDetail(vm: MainViewModel, name: String) {
                     .onGloballyPositioned { coords ->
                         val cx = coords.positionInWindow().x + coords.size.width / 2f
                         if (cx > 0f) titleExpandedCenterX = cx
+                        if (overlay != null) {
+                            val b = coords.boundsInRoot()
+                            overlay.onTitleAnchor(
+                                com.shiyin.music.ui.TextAnchor(
+                                    b.left, b.top, b.width, b.height, expandedFontSize,
+                                )
+                            )
+                        }
                     }
                     .graphicsLayer {
+                        alpha = if (overlay?.titleHidden == true) 0f else 1f
                         val p = collapseProgress
                         translationY = (titleCollapsedCenterY - titleExpandedCenterY) * p
                         // v1.2.1: titleExpandedCenterX 未测量(≤0,首帧/onGloballyPositioned 未触发)时

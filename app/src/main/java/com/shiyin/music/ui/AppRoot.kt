@@ -3947,11 +3947,11 @@ private fun DetailOverlayHost(
                     vm.detailTextHiddenKey = open.flightKey
                     titleProgress.snapTo(0f)
                     showTitleFlyer = true
-                    launch {
-                        titleProgress.animateTo(1f, tween(d, easing = Motion.Standard))
-                        showTitleFlyer = false
-                        vm.detailTextHiddenKey = null
-                    }
+            launch {
+                titleProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+                showTitleFlyer = false
+                vm.detailTextHiddenKey = null
+            }
                 }
                 if (srcA != null && tgtArtist != null) {
                     vm.detailArtistTextHiddenKey = open.flightKey
@@ -4099,7 +4099,11 @@ private fun DetailOverlayHost(
         Box(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                // 歌手写真要铺到状态栏下（y=0）；专辑/歌单仍留状态栏。
+                .then(
+                    if (current.type == com.shiyin.music.ui.DetailType.Artist) Modifier
+                    else Modifier.statusBarsPadding()
+                )
                 .then(
                     // 飞行期间拦截所有指针事件：连点卡片不能穿透到详情里的曲目行/播放键。
                     if (vm.detailBusy) Modifier.pointerInput(vm.detailBusy) {
@@ -4129,13 +4133,50 @@ private fun DetailOverlayHost(
                         onBack = { vm.requestCloseDetail() },
                     ),
                 )
+                com.shiyin.music.ui.DetailType.Playlist -> com.shiyin.music.ui.screens.PlaylistDetail(
+                    vm,
+                    current.id,
+                    sharedScope,
+                    animScope = null,
+                    overlay = com.shiyin.music.ui.PlaylistOverlaySpec(
+                        coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
+                        visible = open?.flightKey == current.flightKey,
+                        phase = phase,
+                        titleHidden = vm.detailTextHiddenKey == current.flightKey,
+                        onTitleAnchor = { tgtTitle = it },
+                        onBack = { vm.requestCloseDetail() },
+                    ),
+                )
+                com.shiyin.music.ui.DetailType.Artist -> com.shiyin.music.ui.screens.ArtistDetail(
+                    vm,
+                    current.id,
+                    sharedScope,
+                    overlay = com.shiyin.music.ui.ArtistOverlaySpec(
+                        heroKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
+                        visible = open?.flightKey == current.flightKey,
+                        phase = phase,
+                        titleHidden = vm.detailTextHiddenKey == current.flightKey,
+                        startWidthPx = current.startWidthPx,
+                        startRadiusDp = current.startRadiusDp,
+                        onTitleAnchor = { tgtTitle = it },
+                        onBack = { vm.requestCloseDetail() },
+                    ),
+                )
                 else -> Unit
             }
         }
         // 独立文字飞行层：在封面之上（z=5/6）、返回键（z=10）之下。
-        val tracks = vm.albumOrder(current.id)
-        val titleText = tracks.firstOrNull()?.album.orEmpty()
-        val artistText = if (tracks.isNotEmpty()) vm.albumArtistLabel(tracks) else ""
+        val albumTracks = if (current.type == com.shiyin.music.ui.DetailType.Album)
+            vm.albumOrder(current.id) else emptyList()
+        val titleText = when (current.type) {
+            com.shiyin.music.ui.DetailType.Album -> albumTracks.firstOrNull()?.album.orEmpty()
+            com.shiyin.music.ui.DetailType.Playlist ->
+                vm.playlists.firstOrNull { it.id == current.id }?.name.orEmpty()
+            com.shiyin.music.ui.DetailType.Artist -> current.id
+            else -> ""
+        }
+        val artistText = if (current.type == com.shiyin.music.ui.DetailType.Album && albumTracks.isNotEmpty())
+            vm.albumArtistLabel(albumTracks) else ""
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
             Box(
                 with(sharedScope) {
@@ -4144,7 +4185,10 @@ private fun DetailOverlayHost(
             ) {
                 TextFlyer(
                     vm.homeTitleAnchor!!, tgtTitle!!, titleText,
-                    c.text, c.text, titleProgress.value,
+                    c.text,
+                    if (current.type == com.shiyin.music.ui.DetailType.Artist)
+                        androidx.compose.ui.graphics.Color.White else c.text,
+                    titleProgress.value,
                     androidx.compose.ui.text.font.FontWeight.SemiBold,
                 )
             }

@@ -1178,6 +1178,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         id: String,
         flightKey: String,
         sourceTab: Tab,
+        startWidthPx: Float = 56f,
+        startRadiusDp: Float = 28f,
     ) {
         if (detailBusy || openedDetail != null) return
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
@@ -1197,7 +1199,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailArtistColorKey = id
         detailArtistColorProgress = 0f
         detailFlightKey = flightKey
-        openedDetail = com.shiyin.music.ui.DetailRef(type, id, flightKey, sourceTab)
+        openedDetail = com.shiyin.music.ui.DetailRef(
+            type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
+        )
     }
 
     fun openHomeAlbumDetail(key: String, flightKey: String) {
@@ -1207,6 +1211,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 音乐库列表/网格 → 专辑：源仍在音乐库页，因此不抑制音乐库自身。 */
     fun openLibraryAlbumDetail(key: String, flightKey: String) {
         openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Library)
+    }
+
+    /** 音乐库列表/网格 → 歌单。 */
+    fun openLibraryPlaylistDetail(pid: String, flightKey: String) {
+        openDetailInternal(com.shiyin.music.ui.DetailType.Playlist, pid, flightKey, Tab.Library)
+    }
+
+    /** 首页「我的喜欢」快捷块：没有封面级源元素，覆盖层直显（不伪造飞行）。 */
+    fun openHomePlaylistDetail(pid: String) {
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Playlist, pid, "home-shortcut-$pid", tab,
+        )
+    }
+
+    /** 音乐库列表/网格 → 歌手（写真页）。startWidth/radius 由源布局给出。 */
+    fun openLibraryArtistDetail(
+        name: String,
+        flightKey: String,
+        startWidthPx: Float,
+        startRadiusDp: Float,
+    ) {
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Artist, name, flightKey, Tab.Library,
+            startWidthPx, startRadiusDp,
+        )
     }
 
     /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画。 */
