@@ -201,7 +201,7 @@ fun AppRoot(vm: MainViewModel) {
                 vm.albumAfterPlayerExit = null
                 vm.pendingLibraryReveal = false
                 vm.albumExternalEnter = true
-                vm.openAlbum(key)
+                vm.openAlbumDetailDirect(key)
             }
         }
 
@@ -879,7 +879,7 @@ private fun ArtistPickerDialog(vm: MainViewModel) {
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.artistPickerFor = null; vm.openArtist(name) }
+                            .clickable { vm.artistPickerFor = null; vm.openArtistDetailDirect(name) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

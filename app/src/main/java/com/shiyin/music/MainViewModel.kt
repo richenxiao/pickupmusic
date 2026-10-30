@@ -1225,6 +1225,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** 详情栈（仅歌手页→专辑用）：专辑返回时回到歌手覆盖层。 */
+    var detailReturnTo by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+
+    /** 无可见源的入口（最近播放/你的更新/播放页/曲目菜单）：直显，不伪造飞行。 */
+    fun openAlbumDetailDirect(key: String) {
+        if (detailBusy) return
+        if (openedDetail != null) openedDetail = null
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album, key, "direct-album-$key", tab,
+        )
+    }
+
+    fun openArtistDetailDirect(name: String) {
+        if (detailBusy) return
+        if (openedDetail != null) openedDetail = null
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Artist, name, "direct-artist-$name", tab,
+        )
+    }
+
+    /** 歌手页里点专辑：记录返回栈，专辑覆盖层直显；返回回到歌手页。 */
+    fun openAlbumFromArtist(albumKey: String) {
+        val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist }
+        if (artist != null) detailReturnTo = artist
+        openAlbumDetailDirect(albumKey)
+    }
+
     /** 音乐库列表/网格 → 歌手（写真页）。startWidth/radius 由源布局给出。 */
     fun openLibraryArtistDetail(
         name: String,
@@ -1238,9 +1265,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画。 */
+    /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画（有返回栈先回栈）。 */
     fun requestCloseDetail() {
         if (detailBusy) return
+        val back = detailReturnTo
+        if (back != null) {
+            detailReturnTo = null
+            openedDetail = null
+            openDetailInternal(
+                back.type, back.id, back.flightKey, back.sourceTab,
+                back.startWidthPx, back.startRadiusDp,
+            )
+            return
+        }
         if (openedDetail != null) openedDetail = null
     }
 
@@ -6177,6 +6214,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         artistKey = to
         artistMerge = false
+        // 覆盖层歌手页合并后原地切到合并目标，避免还显示旧名字。
+        if (openedDetail?.type == com.shiyin.music.ui.DetailType.Artist) {
+            openedDetail = null
+            openArtistDetailDirect(to)
+        }
     }
 
     fun unmergeArtist(from: String) {
@@ -8824,7 +8866,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         closeOverlays()
         hlId = if (highlight) t.id else null
         plId = null; artistKey = null
-        openAlbum(albumKeyOf(t.album, t.artist, t.albumId))
+        openAlbumDetailDirect(albumKeyOf(t.album, t.artist, t.albumId))
     }
 
     /**
@@ -8845,7 +8887,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val artists = com.shiyin.music.data.MediaScanner.splitArtists(t.artist)
         closeOverlays()
         if (artists.size <= 1) {
-            openArtist(artists.firstOrNull() ?: t.artist)
+            openArtistDetailDirect(artists.firstOrNull() ?: t.artist)
         } else {
             // Surface the picker; the AppRoot overlay renders the dialog and calls
             // openArtist(name) on selection. We don't auto-open so multi-artist users

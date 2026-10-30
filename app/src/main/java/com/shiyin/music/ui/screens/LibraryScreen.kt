@@ -2423,7 +2423,12 @@ internal fun ArtistDetail(
                     ) {
                         for ((albKey, ts) in albums) {
                             val firstT = ts.first()
-                            Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).clickable { vm.openAlbum(albKey) }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                                // 覆盖层里点专辑：进专辑覆盖层，返回时回歌手页（第 7 类
+                                // 允许的直显降级：不做飞行，用返回栈保住层级）。
+                                if (overlay != null) vm.openAlbumFromArtist(albKey)
+                                else vm.openAlbum(albKey)
+                            }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 CoverArt(firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                                 Text(firstT.album, style = body(12.5f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${ts.size} 首", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.offset(y = (-4).dp))

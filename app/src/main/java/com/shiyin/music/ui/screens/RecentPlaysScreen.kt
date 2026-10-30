@@ -122,7 +122,7 @@ fun RecentPlaysScreen(vm: MainViewModel) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
                                 vm.recentOpen = false
-                                vm.openAlbum(com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId))
+                                vm.openAlbumDetailDirect(com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId))
                             }.padding(horizontal = 4.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,

@@ -140,7 +140,7 @@ private fun AlbumUpdateRow(vm: MainViewModel, na: NewAlbumEntity, dao: com.shiyi
             .clickable {
                 vm.updatesOpen = false
                 if (track != null) {
-                    vm.openAlbum(com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId))
+                    vm.openAlbumDetailDirect(com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId))
                     // openAlbum already calls dao.markAlbumViewed
                 }
             }
