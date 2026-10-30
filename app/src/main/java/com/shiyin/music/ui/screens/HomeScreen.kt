@@ -34,11 +34,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.shiyin.music.CoverFlight
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.Tab
 import com.shiyin.music.data.NO_ALBUM
@@ -60,6 +66,7 @@ import kotlinx.coroutines.launch
 @Composable
 private fun HomeAlbumEntry(
     key: String,
+    track: Track,
     vm: MainViewModel,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
@@ -76,18 +83,44 @@ private fun HomeAlbumEntry(
             exitAlpha.snapTo(1f)
         }
     }
+    // 2026-10-30：封面飞行的起点——卡片在根坐标系里的位置（封面上沿与卡片对齐、边长 106dp）
+    val density = LocalDensity.current
+    val coverPx = with(density) { 106.dp.toPx() }
+    val cornerPx = with(density) { 8.dp.toPx() }
+    var cardBounds by remember(key) { mutableStateOf<Rect?>(null) }
     Column(
         modifier
             .width(106.dp)
             .clip(RoundedCornerShape(10.dp))
+            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
             .graphicsLayer { alpha = exitAlpha.value }
             .clickable {
                 if (exitAlpha.value == 1f) {
-                    scope.launch {
-                        exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
+                    val b = cardBounds
+                    val bmp = if (b != null) {
+                        com.shiyin.music.ui.components.ArtCache.getCachedAnySize(track)
+                    } else null
+                    if (b != null && bmp != null) {
+                        // 有封面就**立刻飞**，不走 140ms 卡片淡出（否则飞行要等它）
+                        vm.coverFlight = CoverFlight(
+                            albumKey = key,
+                            bitmap = bmp.asImageBitmap(),
+                            from = Rect(b.left, b.top, b.left + coverPx, b.top + coverPx),
+                            cornerPx = cornerPx,
+                        )
+                        vm.instantTabSwitch = true   // 页面直接切过去，观感交给飞行
+                        scope.launch { exitAlpha.snapTo(0f) }
                         vm.pendingLibraryReveal = false
                         vm.albumExternalEnter = true
                         vm.openAlbum(key)
+                    } else {
+                        // 没缓存到封面：退回原来的「卡片淡出 + 整页长大」
+                        scope.launch {
+                            exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
+                            vm.pendingLibraryReveal = false
+                            vm.albumExternalEnter = true
+                            vm.openAlbum(key)
+                        }
                     }
                 }
             },
@@ -319,7 +352,7 @@ fun HomeScreen(vm: MainViewModel) {
                         // Album cards
                         for ((key, ts) in sortedAlbums) {
                             val first = ts.first()
-                            HomeAlbumEntry(key, vm) {
+                            HomeAlbumEntry(key, first, vm) {
                                 CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                                 Text(
                                     first.album,
@@ -443,7 +476,7 @@ private fun DailyRecommendSection(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             for ((key, t) in picks) {
-                HomeAlbumEntry(key, vm) {
+                HomeAlbumEntry(key, t, vm) {
                     CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
                     Text(
                         t.album,

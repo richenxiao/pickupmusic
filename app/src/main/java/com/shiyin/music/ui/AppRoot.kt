@@ -22,6 +22,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -97,6 +98,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -829,6 +831,9 @@ fun AppRoot(vm: MainViewModel) {
                 },
             )
         }
+
+        // 2026-10-30：首页 → 专辑的封面飞行（画在页面与底栏之上、Toast 之下）
+        CoverFlightOverlay(vm)
 
         ToastHost(vm)
     }
@@ -3856,6 +3861,14 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel) {
     val t = remember { Animatable(1f) }
 
     LaunchedEffect(target) {
+        // 首页点专辑：观感交给封面飞行，页面直接切过去（不要让详情页在飞行途中还在横移）
+        if (vm.instantTabSwitch) {
+            vm.instantTabSwitch = false
+            from = target
+            to = target
+            t.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (target == to && t.value >= 1f) return@LaunchedEffect
         // 动画中途又点了别的 tab：以"当前更接近的那一页"为起点重新起跳
         val visible = if (t.value >= 0.5f) to else from
@@ -3908,6 +3921,73 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 2026-10-30：首页卡片 → 专辑详情的「封面飞行」遮罩层。
+ *
+ * 为什么不走 Compose 的 `sharedBounds`：共享元素要求两端在**同一个**
+ * SharedTransitionLayout 内、且由**同一个** transition 驱动。首页在 TabPager 的舞台上
+ * （恒可见，没有可见性变化），专辑详情在 LibraryScreen 内部自己的 SharedTransitionLayout
+ * 里 —— 两者不同域。强行合并就得把专辑详情提成 AppRoot 级路由，那会让每次进出专辑
+ * 都销毁三页舞台，正是 A3b 修掉的那个顿挫。
+ *
+ * 所以自己做：起点矩形由首页卡片在点击时量好（CoverFlight.from），终点矩形由
+ * AlbumDetail 布局完成后回填（CoverFlight.to），中间用 drawImage 的
+ * dstOffset/dstSize 插值，圆角同步从卡片 8dp 过渡到详情 16dp。
+ * 动画跑完把 coverFlight 置空 —— AlbumDetail 那边随即把自己的封面显示出来，
+ * 接上最后一帧，用户在落点看不到跳变。
+ */
+@Composable
+private fun CoverFlightOverlay(vm: com.shiyin.music.MainViewModel) {
+    val flight = vm.coverFlight ?: return
+    val to = flight.to
+    val progress = remember(flight) { Animatable(0f) }
+    LaunchedEffect(flight, to) {
+        if (to == null) return@LaunchedEffect   // 目标还没量到，先停在起点
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(Motion.FlightMs, easing = Motion.EmphasizedDecelerate),
+        )
+        if (vm.coverFlight === flight) vm.coverFlight = null
+    }
+    // 兜底：目标迟迟不出现（例如刚点下就返回）时别把封面永远挂在屏幕上
+    LaunchedEffect(flight) {
+        kotlinx.coroutines.delay(1500)
+        if (vm.coverFlight === flight) vm.coverFlight = null
+    }
+    val cornerEnd = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toPx() }
+    Canvas(Modifier.fillMaxSize()) {
+        // 目标未到时按起点画（progress 恒为 0，等价于原地不动）
+        val dst = to ?: flight.from
+        val t = progress.value
+        val rect = androidx.compose.ui.geometry.Rect(
+            flight.from.left + (dst.left - flight.from.left) * t,
+            flight.from.top + (dst.top - flight.from.top) * t,
+            flight.from.right + (dst.right - flight.from.right) * t,
+            flight.from.bottom + (dst.bottom - flight.from.bottom) * t,
+        )
+        val corner = flight.cornerPx + (cornerEnd - flight.cornerPx) * t
+        val path = androidx.compose.ui.graphics.Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    rect,
+                    androidx.compose.ui.geometry.CornerRadius(corner, corner),
+                )
+            )
+        }
+        clipPath(path) {
+            drawImage(
+                image = flight.bitmap,
+                dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+                dstSize = androidx.compose.ui.unit.IntSize(
+                    rect.width.roundToInt().coerceAtLeast(1),
+                    rect.height.roundToInt().coerceAtLeast(1),
+                ),
+            )
         }
     }
 }

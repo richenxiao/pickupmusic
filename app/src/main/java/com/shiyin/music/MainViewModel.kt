@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
@@ -55,6 +57,21 @@ enum class LyState { Idle, Searching, Failed }
 enum class LyricsKind { Embedded, Sidecar, Online, Imported }
 
 data class ToastData(val text: String, val changeTargetId: Long?)
+
+/**
+ * 2026-10-30：首页卡片 → 专辑详情「封面飞行」的状态。
+ * [to] 由 AlbumDetail 量到自己的封面位置后回填；回填之前遮罩层先停在 [from] 不动。
+ * 落定（overlay 动画跑完）后 VM 把 coverFlight 置空，详情页随即把自己的封面显示出来。
+ */
+class CoverFlight(
+    val albumKey: String,
+    val bitmap: ImageBitmap,
+    val from: Rect,
+    /** 起点圆角（首页卡片是 8dp），终点圆角由 AlbumDetail 侧固定 16dp 插值 */
+    val cornerPx: Float,
+) {
+    var to by mutableStateOf<Rect?>(null)
+}
 
 // v1.3.x 跟行滚动卡顿排查:@Immutable 同 LrcParser.kt 批注(parsed 为唯一
 // 不稳定字段,标注后整链稳定,vm.currentLyrics 相同实例时 LyricsScreen 可跳过)。
@@ -1148,6 +1165,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 「场景太大、不自然」（需求 8 的原话）。AlbumDetail 取用后立即清位。
      */
     var albumExternalEnter by mutableStateOf(false)
+
+    /**
+     * 2026-10-30：首页卡片 → 专辑详情的「封面飞行」。
+     *
+     * 为什么不用 SharedTransitionScope：共享元素要求两端在**同一个**
+     * SharedTransitionLayout 内、且由同一个 transition 驱动。首页在 TabPager 的舞台上
+     * （恒可见、没有可见性变化），AlbumDetail 在 LibraryScreen 内部自己那个
+     * SharedTransitionLayout 里，两者不同域。硬合并就得把专辑详情提升成 AppRoot 级路由，
+     * 那会让每次进出专辑都销毁三页舞台 —— 正是 A3b 修掉的那个顿挫。
+     * ⇒ 手写：点卡片时抓封面位图 + 卡片矩形；详情页量到自己的封面矩形后，遮罩层插值。
+     * 由 AppRoot 的 [com.shiyin.music.ui.CoverFlightOverlay] 绘制；
+     * AlbumDetail 在飞行期间把自己的封面藏起来，落定后再交出来。
+     */
+    var coverFlight by mutableStateOf<CoverFlight?>(null)
+    /** 本次切 tab 跳过滑动（首页点专辑时观感交给封面飞行，页面直接切过去）。 */
+    var instantTabSwitch = false
     fun openAlbumAfterPlayerExit(key: String) {
         albumAfterPlayerExit = key
         requestPlayerExit()
