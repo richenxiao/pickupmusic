@@ -408,7 +408,7 @@ fun AppRoot(vm: MainViewModel) {
                             key == "updates" -> Box(pad) { com.shiyin.music.ui.screens.YourUpdatesScreen(vm) }
                             // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
                             key == "tabs" -> TabPager(vm, sharedScope)
-                            else -> LibraryScreen(vm)
+                            else -> LibraryScreen(vm, sharedScope)
                         }
                     }
                     // 统一详情覆盖层：在舞台之上、底栏/迷你条之下（二者是 Column 后续兄弟）。
@@ -3885,7 +3885,7 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
                         // 这里只补背景，不加 padding。
                         Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding()) { HomeScreen(vm, sharedScope) }
                         Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding()) { SearchScreen(vm) }
-                        Tab.Library -> LibraryScreen(vm)
+                        Tab.Library -> LibraryScreen(vm, sharedScope)
                     }
                 }
             }
@@ -3914,8 +3914,10 @@ private fun DetailOverlayHost(
     // 独立文字飞行层：终点字号渲染 + scale 缩放 + 颜色插值（sharedElement 对文字会重排）。
     var tgtTitle by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
     var tgtArtist by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
-    var showFlyer by remember { mutableStateOf(false) }
-    val textProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    var showTitleFlyer by remember { mutableStateOf(false) }
+    var showArtistFlyer by remember { mutableStateOf(false) }
+    val titleProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+    val artistProgress = remember { androidx.compose.animation.core.Animatable(0f) }
 
     // 歌手名颜色进度同步到 VM：首页卡片与详情文字共用同一个值。
     LaunchedEffect(colorProgress) {
@@ -3923,37 +3925,71 @@ private fun DetailOverlayHost(
             .collect { vm.detailArtistColorProgress = it }
     }
 
-    // 文字飞行：进入从卡片锚点飞到详情锚点；退出反向。飞行期间两端文字隐藏。
+    // 文字飞行：标题/歌手各飞各的（音乐库专辑行只有标题有对应文字，副标题不飞）。
     LaunchedEffect(open) {
         val d = Motion.FlightMs
         if (open != null) {
-            vm.detailTextHiddenKey = open.flightKey
             tgtTitle = null
             tgtArtist = null
             kotlinx.coroutines.withTimeoutOrNull(400L) {
-                androidx.compose.runtime.snapshotFlow { tgtTitle != null && tgtArtist != null }
-                    .first { it }
+                androidx.compose.runtime.snapshotFlow {
+                    tgtTitle != null && vm.homeTitleAnchor != null
+                }.first { it }
+            }
+            // 给歌手源锚点一个同帧机会；没有就只飞标题。
+            kotlinx.coroutines.withTimeoutOrNull(80L) {
+                androidx.compose.runtime.snapshotFlow { vm.homeArtistAnchor != null }.first { it }
             }
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
-            if (srcT != null && srcA != null && tgtTitle != null && tgtArtist != null) {
-                textProgress.snapTo(0f)
-                showFlyer = true
-                textProgress.animateTo(1f, tween(d, easing = Motion.Standard))
-                showFlyer = false
+            kotlinx.coroutines.coroutineScope {
+                if (srcT != null && tgtTitle != null) {
+                    vm.detailTextHiddenKey = open.flightKey
+                    titleProgress.snapTo(0f)
+                    showTitleFlyer = true
+                    launch {
+                        titleProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+                        showTitleFlyer = false
+                        vm.detailTextHiddenKey = null
+                    }
+                }
+                if (srcA != null && tgtArtist != null) {
+                    vm.detailArtistTextHiddenKey = open.flightKey
+                    artistProgress.snapTo(0f)
+                    showArtistFlyer = true
+                    launch {
+                        artistProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+                        showArtistFlyer = false
+                        vm.detailArtistTextHiddenKey = null
+                    }
+                }
             }
-            vm.detailTextHiddenKey = null
         } else if (shown != null) {
-            vm.detailTextHiddenKey = shown!!.flightKey
+            val closing = shown!!
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
-            if (srcT != null && srcA != null && tgtTitle != null && tgtArtist != null) {
-                textProgress.snapTo(1f)
-                showFlyer = true
-                textProgress.animateTo(0f, tween(d, easing = Motion.Standard))
-                showFlyer = false
+            kotlinx.coroutines.coroutineScope {
+                if (srcT != null && tgtTitle != null) {
+                    vm.detailTextHiddenKey = closing.flightKey
+                    titleProgress.snapTo(1f)
+                    showTitleFlyer = true
+                    launch {
+                        titleProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+                        showTitleFlyer = false
+                        vm.detailTextHiddenKey = null
+                    }
+                }
+                if (srcA != null && tgtArtist != null) {
+                    vm.detailArtistTextHiddenKey = closing.flightKey
+                    artistProgress.snapTo(1f)
+                    showArtistFlyer = true
+                    launch {
+                        artistProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+                        showArtistFlyer = false
+                        vm.detailArtistTextHiddenKey = null
+                    }
+                }
             }
-            vm.detailTextHiddenKey = null
             tgtTitle = null
             tgtArtist = null
         }
@@ -3971,6 +4007,7 @@ private fun DetailOverlayHost(
                 vm.detailBusy = false
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
+                vm.detailArtistTextHiddenKey = null
                 colorProgress.snapTo(0f)
                 return@LaunchedEffect
             }
@@ -3997,6 +4034,7 @@ private fun DetailOverlayHost(
                 vm.detailBusy = false
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
+                vm.detailArtistTextHiddenKey = null
                 colorProgress.snapTo(0f)
                 return@LaunchedEffect
             }
@@ -4014,6 +4052,7 @@ private fun DetailOverlayHost(
             vm.detailBusy = false
             vm.detailArtistColorKey = null
             vm.detailFlightKey = null
+            vm.detailArtistTextHiddenKey = null
         }
     }
 
@@ -4083,7 +4122,8 @@ private fun DetailOverlayHost(
                         coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
-                        textHidden = vm.detailTextHiddenKey == current.flightKey,
+                        titleHidden = vm.detailTextHiddenKey == current.flightKey,
+                        artistHidden = vm.detailArtistTextHiddenKey == current.flightKey,
                         onTitleAnchor = { tgtTitle = it },
                         onArtistAnchor = { tgtArtist = it },
                         onBack = { vm.requestCloseDetail() },
@@ -4092,26 +4132,33 @@ private fun DetailOverlayHost(
                 else -> Unit
             }
         }
-        // 独立文字飞行层：在封面之上（z=5）、返回键（z=10）之下。
-        if (showFlyer && tgtTitle != null && tgtArtist != null &&
-            vm.homeTitleAnchor != null && vm.homeArtistAnchor != null
-        ) {
-            val tracks = vm.albumOrder(current.id)
-            val titleText = tracks.firstOrNull()?.album.orEmpty()
-            val artistText = if (tracks.isNotEmpty()) vm.albumArtistLabel(tracks) else ""
+        // 独立文字飞行层：在封面之上（z=5/6）、返回键（z=10）之下。
+        val tracks = vm.albumOrder(current.id)
+        val titleText = tracks.firstOrNull()?.album.orEmpty()
+        val artistText = if (tracks.isNotEmpty()) vm.albumArtistLabel(tracks) else ""
+        if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
             Box(
                 with(sharedScope) {
                     Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 5f)
                 }
             ) {
-                val p = textProgress.value
                 TextFlyer(
                     vm.homeTitleAnchor!!, tgtTitle!!, titleText,
-                    c.text, c.text, p, androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    c.text, c.text, titleProgress.value,
+                    androidx.compose.ui.text.font.FontWeight.SemiBold,
                 )
+            }
+        }
+        if (showArtistFlyer && tgtArtist != null && vm.homeArtistAnchor != null) {
+            Box(
+                with(sharedScope) {
+                    Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 6f)
+                }
+            ) {
                 TextFlyer(
                     vm.homeArtistAnchor!!, tgtArtist!!, artistText,
-                    c.n600, c.a700, p, androidx.compose.ui.text.font.FontWeight.Medium,
+                    c.n600, c.a700, artistProgress.value,
+                    androidx.compose.ui.text.font.FontWeight.Medium,
                 )
             }
         }

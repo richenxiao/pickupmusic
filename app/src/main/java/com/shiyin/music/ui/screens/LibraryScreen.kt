@@ -330,7 +330,12 @@ private fun FastScrollRail(
 
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel) {
+fun LibraryScreen(
+    vm: MainViewModel,
+    // AppRoot 外层 SharedTransitionLayout 的 scope：音乐库列表/网格 → 统一详情覆盖层
+    // 的飞行元素必须挂在这个 scope 里（覆盖层在 AppRoot）。
+    outerSharedScope: androidx.compose.animation.SharedTransitionScope,
+) {
     val c = LocalOrganic.current
     // 7-B: hoist the root LazyListState so AnimatedContent can tear down/rebuild
     // LibraryRoot across album/playlist/artist detail transitions without losing
@@ -398,7 +403,7 @@ fun LibraryScreen(vm: MainViewModel) {
             key.startsWith("art:") -> ArtistDetail(vm, key.removePrefix("art:"))  // 写真铺到 y=0,不加 statusBarsPadding
             else -> {
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                    LibraryRoot(vm, rootListState, sharedScope, animScope)
+                    LibraryRoot(vm, rootListState, sharedScope, animScope, outerSharedScope)
                     FastScrollRail(rootListState, Modifier.align(Alignment.CenterEnd))
                 }
             }
@@ -452,6 +457,7 @@ private fun LibraryRoot(
     // 2026-10-27 共享元素过渡：由 LibraryScreen 显式传下来的两个 scope（见那里注释）
     sharedScope: androidx.compose.animation.SharedTransitionScope,
     animScope: androidx.compose.animation.AnimatedVisibilityScope,
+    outerSharedScope: androidx.compose.animation.SharedTransitionScope,
 ) {
     val c = LocalOrganic.current
     val chip = vm.libChip
@@ -559,12 +565,12 @@ private fun LibraryRoot(
                     // 定稿「喜欢歌单取消默认固定」⇒ 它也能右滑固定/取消，不再永久固定
                     enabled = item.key.isNotEmpty(),
                     modifier = Modifier.animateItem(placementSpec = androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.LinearOutSlowInEasing)),
-                ) { MixedListRow(vm, item, sharedScope, animScope) }
+                ) { MixedListRow(vm, item, sharedScope, animScope, outerSharedScope) }
             }
         } else {
             items(items.chunked(2)) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(bottom = 2.dp)) {
-                    row.forEach { item -> Box(Modifier.weight(1f)) { MixedGridCell(vm, item) } }
+                    row.forEach { item -> Box(Modifier.weight(1f)) { MixedGridCell(vm, item, outerSharedScope) } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -655,7 +661,11 @@ private fun buildLibItems(vm: MainViewModel): List<LibItem> {
                         first.album, prefix(typeLabel) + vm.albumArtistLabel(ts), bg, fg,
                         first.album.first().uppercase(), RoundedCornerShape(8.dp), cover = first,
                         pinned = vm.isLibItemPinned("album:$key"), key = "album:$key",
-                    ) { vm.openAlbum(key) }
+                    ) {
+                        vm.openLibraryAlbumDetail(
+                            key, com.shiyin.music.ui.libFlightKey("album:$key"),
+                        )
+                    }
                 )
             }
         }
@@ -739,8 +749,23 @@ private fun MixedListRow(
     item: LibItem,
     sharedScope: androidx.compose.animation.SharedTransitionScope,
     animScope: androidx.compose.animation.AnimatedVisibilityScope,
+    outerSharedScope: androidx.compose.animation.SharedTransitionScope,
 ) {
     val c = LocalOrganic.current
+    // 2026-10-30 阶段 3b：音乐库专辑行 → AppRoot 统一详情覆盖层。
+    val flightKey = com.shiyin.music.ui.libFlightKey(item.key)
+    val participates = vm.detailFlightKey == flightKey
+    val visible = vm.openedDetail?.flightKey != flightKey
+    val density = LocalDensity.current
+    val screenWDp = LocalConfiguration.current.screenWidthDp
+    val outerClip = remember(participates, screenWDp, density) {
+        com.shiyin.music.ui.coverOverlayClip(
+            startWidthPx = with(density) { 56.dp.toPx() },
+            endWidthPx = with(density) { (screenWDp * 0.75f).dp.toPx() },
+            startRadiusDp = 8f,
+            endRadiusDp = 16f,
+        )
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -763,30 +788,38 @@ private fun MixedListRow(
         if (item.mosaicForPid != null) {
             PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
         } else if (item.cover != null && !item.isHeart) {
-            // 2026-10-27 共享元素过渡（专辑链）：这张 56dp 微缩封面与 AlbumDetail 的大封面
-            // **共享同一个 key** ⇒ 点进专辑时它会长成那个大封面。
-            // 用 `sharedBounds` 而非 `sharedElement`：两端不是同一个 Composable，只能共享边界矩形。
-            with(sharedScope) {
-                CoverArt(
-                    item.cover, 56.dp, item.shape, fontSize = 22,
-                    modifier = Modifier
-                        .sharedBounds(
-                            rememberSharedContentState(key = coverSharedKeyFromItem(item.key)),
-                            animatedVisibilityScope = animScope,
+            if (participates) {
+                // 阶段 3b：走 AppRoot 外层 scope 的统一覆盖层飞行。
+                with(outerSharedScope) {
+                    CoverArt(
+                        item.cover, 56.dp, item.shape, fontSize = 22,
+                        modifier = Modifier.sharedElementWithCallerManagedVisibility(
+                            rememberSharedContentState(
+                                key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                            ),
+                            visible = visible,
                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                tween(450, easing = Motion.EmphasizedDecelerate)
+                                tween(Motion.FlightMs, easing = Motion.Standard)
                             },
-                        )
-                        // 2026-10-27（第二批反馈，**推翻了上一轮的 J10**）：阴影**整个删掉**，
-                        // 不做任何条件判断。
-                        // 上一轮我判断成"阴影跟着 bounds 缩放 ⇒ 中途突然冒出来"，于是改成
-                        // "过渡期间不画、过渡结束再画"。**那个诊断和改法都是错的**：
-                        // `isTransitionActive` 在过渡**结束那一刻**才变 false ⇒ 真正的观感是
-                        // **"最后突然弹出一下阴影"**（把"渐变"改成了"突变"，反而更差）。
-                        // 用户要的是"关掉阴影"，不是"过渡期间没有"。⇒ 直接删。
-                        // （若将来想保留静置阴影，正确做法是**渐变淡入**：
-                        //  `animateDpAsState(if (active) 14.dp else 0.dp, tween(200))`，而不是二元切换。）
-                )
+                            clipInOverlayDuringTransition = outerClip,
+                        ),
+                    )
+                }
+            } else {
+                // 旧的库内 sharedBounds 保留到三类入口全部迁移完成（阶段 3 收尾再删）。
+                with(sharedScope) {
+                    CoverArt(
+                        item.cover, 56.dp, item.shape, fontSize = 22,
+                        modifier = Modifier
+                            .sharedBounds(
+                                rememberSharedContentState(key = coverSharedKeyFromItem(item.key)),
+                                animatedVisibilityScope = animScope,
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    tween(450, easing = Motion.EmphasizedDecelerate)
+                                },
+                            )
+                    )
+                }
             }
         } else if (item.photoName != null) {
             Box(
@@ -810,7 +843,21 @@ private fun MixedListRow(
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(item.title, style = body(15f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                item.title,
+                style = body(15f, FontWeight.SemiBold, c.text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (participates) Modifier
+                    .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 15f,
+                        )
+                    }
+                else Modifier,
+            )
             // 定稿：图钉放**第二行（类型行）的第一个位置**，如 `📌 专辑*周杰伦`
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -825,8 +872,26 @@ private fun MixedListRow(
 }
 
 @Composable
-private fun MixedGridCell(vm: MainViewModel, item: LibItem) {
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+private fun MixedGridCell(
+    vm: MainViewModel,
+    item: LibItem,
+    outerSharedScope: androidx.compose.animation.SharedTransitionScope,
+) {
     val c = LocalOrganic.current
+    val flightKey = com.shiyin.music.ui.libFlightKey(item.key)
+    val participates = vm.detailFlightKey == flightKey
+    val visible = vm.openedDetail?.flightKey != flightKey
+    val density = LocalDensity.current
+    val screenWDp = LocalConfiguration.current.screenWidthDp
+    val outerClip = remember(participates, screenWDp, density) {
+        com.shiyin.music.ui.coverOverlayClip(
+            startWidthPx = with(density) { if (item.cover != null) 130.dp.toPx() else 56.dp.toPx() },
+            endWidthPx = with(density) { (screenWDp * 0.75f).dp.toPx() },
+            startRadiusDp = if (item.cover != null) 12f else 8f,
+            endRadiusDp = 16f,
+        )
+    }
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
@@ -836,6 +901,26 @@ private fun MixedGridCell(vm: MainViewModel, item: LibItem) {
         // v3.0: playlist cells use the mosaic / chosen-album cover.
         if (item.mosaicForPid != null) {
             PlaylistCoverFill(vm, item.mosaicForPid, item.shape)
+        } else if (item.cover != null && !item.isHeart) {
+            // 阶段 3b：网格里的专辑以前是首字色块，无法与详情封面做连续形变。
+            // 与列表统一改成真实封面，并共享同一个飞行 key。
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                CoverArt(
+                    item.cover, 130.dp, item.shape, fontSize = 48, fillToParent = true,
+                    modifier = if (participates) with(outerSharedScope) {
+                        Modifier.sharedElementWithCallerManagedVisibility(
+                            rememberSharedContentState(
+                                key = com.shiyin.music.ui.homeCoverKey(flightKey)
+                            ),
+                            visible = visible,
+                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                tween(Motion.FlightMs, easing = Motion.Standard)
+                            },
+                            clipInOverlayDuringTransition = outerClip,
+                        )
+                    } else Modifier,
+                )
+            }
         } else {
             Box(
                 Modifier
@@ -862,7 +947,21 @@ private fun MixedGridCell(vm: MainViewModel, item: LibItem) {
             }
         }
         Column {
-            Text(item.title, style = body(13.5f, FontWeight.ExtraBold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                item.title,
+                style = body(13.5f, FontWeight.SemiBold, c.text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (participates) Modifier
+                    .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 13.5f,
+                        )
+                    }
+                else Modifier,
+            )
             Text(item.sub, style = body(11.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp), maxLines = 1)
         }
     }
@@ -1140,7 +1239,7 @@ internal fun AlbumDetail(
     }
     val first = tracks.first()
     // 其余元素错开的总数（只用于退出时的反序延迟；可见元素远少于全曲目数）。
-    val staggerTotal = minOf(4 + tracks.size, 12)
+    val staggerTotal = minOf(6 + tracks.size, 14)
     val (bg, fg) = coverPalette(first.paletteIndex)
     val totalMin = (tracks.sumOf { it.durationSec } / 60).toInt()
     // v1.2.2: 合集(Compilation)的曲目各自独立封面——落盘 key 走曲目级(track:mediaId),
@@ -1353,7 +1452,7 @@ internal fun AlbumDetail(
             // 2026-10-30：标题字体统一为 Figtree SemiBold（与首页卡片同字族同字重）。
             // 覆盖层里标题由独立文字飞行层承载，这里只负责测量锚点与飞行期间隐藏。
             val titleMod = if (overlay != null) Modifier
-                .graphicsLayer { alpha = if (overlay.textHidden) 0f else 1f }
+                .graphicsLayer { alpha = if (overlay.titleHidden) 0f else 1f }
                 .onGloballyPositioned { coords ->
                     val b = coords.boundsInRoot()
                     overlay.onTitleAnchor(
@@ -1396,7 +1495,7 @@ internal fun AlbumDetail(
                     androidx.compose.ui.graphics.lerp(c.n600, c.a700, vm.detailArtistColorProgress)
                 else c.a700
                 val artistShared = if (overlay != null) Modifier
-                    .graphicsLayer { alpha = if (overlay.textHidden) 0f else 1f }
+                    .graphicsLayer { alpha = if (overlay.artistHidden) 0f else 1f }
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
                         overlay.onArtistAnchor(
@@ -1404,15 +1503,18 @@ internal fun AlbumDetail(
                         )
                     }
                 else Modifier
-                val artistClick = if (overlay?.textHidden == true) Modifier
+                val artistClick = if (overlay?.artistHidden == true) Modifier
                     else Modifier.clickable { vm.goArtistOf(first.id) }
-                Text(
-                    albumArtistLabel.ifBlank { first.artist },
-                    style = body(16f, FontWeight.Medium, artistColor),
-                    modifier = artistShared.then(artistClick),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 歌手名没有飞时，它是"其余元素"之一（音乐库行副标题不是歌手名）。
+                Staggered(overlay?.phase, index = 1, total = staggerTotal, enabled = overlay != null) {
+                    Text(
+                        albumArtistLabel.ifBlank { first.artist },
+                        style = body(16f, FontWeight.Medium, artistColor),
+                        modifier = artistShared.then(artistClick),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 // 同步读 albumDateCache(VM init 全量加载,albumDateRevision 订阅刷新)。
                 vm.albumDateRevision
                 val releaseDate = vm.albumDateOf(first.albumId)
@@ -1422,7 +1524,7 @@ internal fun AlbumDetail(
                 val typeOverride = first.albumId.takeIf { it > 0 }?.let { vm.albumInfoOverrides[it]?.type }?.takeIf { it.isNotBlank() }
                 val typeLabel = categoryLabel(classifyAlbum(tracks, typeOverride))
                 if (releaseDate.isNotBlank()) {
-                    Staggered(overlay?.phase, index = 1, total = staggerTotal, enabled = overlay != null) {
+                    Staggered(overlay?.phase, index = 2, total = staggerTotal, enabled = overlay != null) {
                         Text(
                             "$typeLabel · ${releaseDate.take(10)}",
                             style = body(12f, FontWeight.Normal, c.n600),
@@ -1437,7 +1539,7 @@ internal fun AlbumDetail(
         // the row shows 完成 / 恢复曲目号排序 instead. In batchMove mode
         // shows 取消 / 迁移到专辑 instead.
         item {
-            Staggered(overlay?.phase, index = 2, total = staggerTotal, enabled = overlay != null) {
+            Staggered(overlay?.phase, index = 3, total = staggerTotal, enabled = overlay != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (vm.batchMoveMode) {
                     PillButton(
@@ -1487,7 +1589,7 @@ internal fun AlbumDetail(
         if (vm.albumIsSplit(key) && vm.albumSplitIsDraft(key)) {
             item {
                 val src = vm.splitSourceOfAlbum(key)
-                Staggered(overlay?.phase, index = 3, total = staggerTotal, enabled = overlay != null) {
+                Staggered(overlay?.phase, index = 4, total = staggerTotal, enabled = overlay != null) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .background(c.surface)
@@ -1508,7 +1610,7 @@ internal fun AlbumDetail(
             }
         }
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
-            Staggered(overlay?.phase, index = 4 + i, total = staggerTotal, enabled = overlay != null) {
+            Staggered(overlay?.phase, index = 5 + i, total = staggerTotal, enabled = overlay != null) {
             if (vm.batchMoveMode) {
                 // v5.2 #79: 批量迁移模式——左侧勾选框
                 NumberedTrackRow(
@@ -1569,7 +1671,7 @@ internal fun AlbumDetail(
         // 能力(菜单里的整轨拆分为单曲等)也不受影响,只是不再单独列出一行。
         // 5: footer summary — "X 首 · XX 分钟" (left-aligned)
         item {
-            Staggered(overlay?.phase, index = 5 + tracks.size, total = staggerTotal, enabled = overlay != null) {
+            Staggered(overlay?.phase, index = 6 + tracks.size, total = staggerTotal, enabled = overlay != null) {
                 Text(
                     "${tracks.size} 首 · $totalMin 分钟",
                     style = body(12f, FontWeight.Normal, c.n600),

@@ -1167,11 +1167,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detailFlightKey by mutableStateOf<String?>(null)
     /** 文字飞行期间隐藏两端文字（key=本专辑）。 */
     var detailTextHiddenKey by mutableStateOf<String?>(null)
+    /** 歌手名单独飞行（音乐库专辑行的副标题不是歌手名，只有标题飞）。 */
+    var detailArtistTextHiddenKey by mutableStateOf<String?>(null)
     /** 首页参与转场卡片的文字锚点（由卡片 onGloballyPositioned 写入）。 */
     var homeTitleAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
     var homeArtistAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
 
-    fun openHomeAlbumDetail(key: String, flightKey: String) {
+    private fun openDetailInternal(
+        type: com.shiyin.music.ui.DetailType,
+        id: String,
+        flightKey: String,
+        sourceTab: Tab,
+    ) {
         if (detailBusy || openedDetail != null) return
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
         albumEdit = false
@@ -1180,14 +1187,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         batchMoveMode = false
         batchMoveSelected = emptySet()
         hlId = null
-        detailSourceTab = tab
+        // 清掉上一次飞行的锚点；本次源卡片/行会在布局后立即写回。
+        homeTitleAnchor = null
+        homeArtistAnchor = null
+        detailTextHiddenKey = null
+        detailArtistTextHiddenKey = null
+        detailSourceTab = sourceTab
         detailSurfaceActive = true
-        detailArtistColorKey = key
+        detailArtistColorKey = id
         detailArtistColorProgress = 0f
         detailFlightKey = flightKey
-        openedDetail = com.shiyin.music.ui.DetailRef(
-            com.shiyin.music.ui.DetailType.Album, key, flightKey, tab,
-        )
+        openedDetail = com.shiyin.music.ui.DetailRef(type, id, flightKey, sourceTab)
+    }
+
+    fun openHomeAlbumDetail(key: String, flightKey: String) {
+        openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, tab)
+    }
+
+    /** 音乐库列表/网格 → 专辑：源仍在音乐库页，因此不抑制音乐库自身。 */
+    fun openLibraryAlbumDetail(key: String, flightKey: String) {
+        openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Library)
     }
 
     /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画。 */

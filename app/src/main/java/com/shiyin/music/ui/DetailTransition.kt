@@ -25,6 +25,9 @@ internal fun homeArtistKey(id: String) = "artist-home-$id"
  */
 internal fun homeFlightKey(slot: String, albumKey: String) = "home-$slot-$albumKey"
 
+/** 音乐库列表/网格的专辑飞行 key（同一专辑在列表与网格不会同时出现）。 */
+internal fun libFlightKey(itemKey: String) = "lib-$itemKey"
+
 /** 覆盖层进入/静止/退出三阶段；用于其余元素的错开动画与退出编排。 */
 internal enum class OverlayPhase { Entering, Idle, Exiting }
 
@@ -54,8 +57,9 @@ internal data class AlbumOverlaySpec(
     /** 详情端共享封面是否可见（openedDetail == 本专辑）。退出时为 false。 */
     val visible: Boolean,
     val phase: OverlayPhase,
-    /** 文字飞行期间详情端标题/歌手名隐藏（但仍参与测量）。 */
-    val textHidden: Boolean,
+    /** 文字飞行期间详情端标题/歌手名分别隐藏（各自可能不飞）。 */
+    val titleHidden: Boolean,
+    val artistHidden: Boolean,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onArtistAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
