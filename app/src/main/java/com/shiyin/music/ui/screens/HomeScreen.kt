@@ -62,6 +62,11 @@ import com.shiyin.music.ui.theme.LocalOrganic
 import java.util.Calendar
 import kotlinx.coroutines.launch
 
+/** 2026-10-30：封面飞行暂时关闭——连续帧检视（anim/enter_sheet.png）证实转场里
+ *  会同时出现两张封面（一张实心小的 + 一张半透明大的），观感就是"飘来飘去"。
+ *  定位到根因之前先回到稳定的一次转场。 */
+private const val COVER_FLIGHT_ENABLED = false
+
 /** 首页专辑入口：卡片淡出完成后再导航，不伪造跨 tab 共享元素。 */
 @Composable
 private fun HomeAlbumEntry(
@@ -101,7 +106,10 @@ private fun HomeAlbumEntry(
                     val bmp = if (b != null) {
                         com.shiyin.music.ui.components.ArtCache.getCachedAnySize(track)
                     } else null
-                    if (b != null && bmp != null) {
+                    // 2026-10-30：封面飞行暂关。连续帧检视（E:\tmp\a3b\anim\enter_sheet.png）
+                    // 证实转场里会同时出现两张封面（小的实心 + 大的半透明），用户看到"飘来飘去"。
+                    // 在定位到根因之前先回到稳定的一次转场，不再叠飞行。
+                    if (COVER_FLIGHT_ENABLED && b != null && bmp != null) {
                         // 有封面就**立刻飞**，不走 140ms 卡片淡出（否则飞行要等它）
                         vm.coverFlight = CoverFlight(
                             albumKey = key,
