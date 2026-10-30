@@ -69,4 +69,44 @@ object Motion {
 
     /** 通用曲线（官方 EasingStandard），用于不强调进/退方向的中性动画 */
     val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    // ── 2026-10-30 封面转场定稿（原型：拾音：封面转场预览.html）──────────────
+    // 所有时长/缓动/错开只在这里定义，首页与音乐库两条路径共用一份。
+    // 原型里的 d = 封面飞行时长，其余节奏全部是 d 的系数。
+
+    /** 封面/写真飞行时长 d。 */
+    const val FlightMs = 500
+
+    /** 进入时其余元素的错开间隔。 */
+    const val StaggerMs = 45L
+
+    /** 进入：其余元素从 0.3d 开始，每个 0.55d。 */
+    const val EnterStaggerStartF = 0.3f
+    const val EnterStaggerDurF = 0.55f
+
+    /** 进入：详情背景在前 0.5d 内线性淡入。 */
+    const val EnterBgDurF = 0.5f
+
+    /** 退出：其余元素从 t=0 开始，每个最多错开 15ms，时长 0.3d。 */
+    const val ExitStaggerGapMs = 15L
+    const val ExitStaggerDurF = 0.3f
+
+    /** 退出：背景延迟 0.25d、用 0.75d 线性淡出。 */
+    const val ExitBgDelayF = 0.25f
+    const val ExitBgDurF = 0.75f
+
+    /** 退出时其余元素可略带的下沉量。 */
+    const val ExitSinkDp = 14
+
+    /** 进入时其余元素的上浮距离。 */
+    const val EnterRiseDp = 22
+
+    /** 底栏切页：三张卡片整体平移。 */
+    const val TabSwitchMs = 320
+
+    /** 底栏选中项：放大倍数 / 时长 / 回弹曲线；颜色过渡。 */
+    const val NavScale = 1.28f
+    const val NavScaleMs = 350
+    const val NavColorMs = 250
+    val NavBounce = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
 }

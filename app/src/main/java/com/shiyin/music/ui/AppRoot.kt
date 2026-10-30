@@ -1552,9 +1552,8 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
 @Composable
 private fun BottomNav(vm: MainViewModel) {
     val c = LocalOrganic.current
-    // 2026-10-23 用户："给首页/搜索/音乐库加入滑块的视觉动画，美观一点"。
-    // 做法：底下一个**会滑动的胶囊高亮**跟着当前 tab 走（260ms FastOutSlowIn），
-    // 当前项图标/文字再做一点轻微放大 —— 切换时是"滑过去"而不是"跳过去"。
+    // 2026-10-30 定稿：去掉"矩阵滑块"胶囊；选中态改为图标放大回弹 + 颜色过渡
+    // （原型 #bar u：scale 1.28 / 350ms / cubic-bezier(.34,1.56,.64,1)；color 250ms）。
     val items = listOf(
         Triple(Tab.Home, Lucide.Home, "首页"),
         Triple(Tab.Search, Lucide.Search, "搜索"),
@@ -1568,15 +1567,24 @@ private fun BottomNav(vm: MainViewModel) {
             .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
     ) {
         val gap = 2.dp
-        val gapPx = with(LocalDensity.current) { gap.toPx() }
-        // 2026-10-30 用户：「把下方导航栏的矩阵滑块效果去掉」。
-        // 原来这里有一块跟着当前 tab 滑动的胶囊高亮（Animatable + translationX）+ 选中项
-        // 轻微放大。现在整块移除：选中态只靠图标/文字的取色区分，没有任何滑动/缩放。
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             for ((i, item) in items.withIndex()) {
                 val (tab, icon, label) = item
                 val active = i == activeIndex
-                val tint = if (active) c.a700 else c.n500
+                // 只放大图标（原型 #bar u），文字不跟着缩放，避免标签抖动/裁切。
+                val tint by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (active) c.a700 else c.n500,
+                    animationSpec = androidx.compose.animation.core.tween(Motion.NavColorMs),
+                    label = "navTint",
+                )
+                val iconScale by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (active) Motion.NavScale else 1f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        Motion.NavScaleMs,
+                        easing = Motion.NavBounce,
+                    ),
+                    label = "navScale",
+                )
                 Column(
                     Modifier
                         .weight(1f)
@@ -1605,7 +1613,13 @@ private fun BottomNav(vm: MainViewModel) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    OIcon(icon, 21.dp, tint)
+                    OIcon(
+                        icon, 21.dp, tint,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
+                    )
                     Spacer(Modifier.height(3.dp))
                     Text(label, style = body(10.5f, FontWeight.Bold, tint))
                 }
@@ -3809,11 +3823,10 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
  *
  * 现在的做法是「手写舞台」：
  *  - 三页是 Box 的**三个固定子节点**，composition 顺序永不变 ⇒ 永不重建；
- *  - 切 tab 只改 `graphicsLayer.translationX`（只影响绘制，不触发重新测量）；
- *  - 一次动画只让 from / to 两页参与，其余页停在 ±3 屏宽之外 ⇒
- *    既不会重建，也不会把中间那页滑过去（FlClash 那句
- *    "no page between is built and painted on the way" 的效果）。
- * 观感与用户已确认的 A3 完全一致：整屏滑动、零 alpha、同速同曲线。
+ *  - 三页是同一条横向胶片：由**单个 pageOffset** 统一驱动，同向同速平移；
+ *  - 切页只改 `graphicsLayer.translationX`（只影响绘制，不触发重新测量）；
+ *  - 不使用任何透明度叠加（残影来源）。
+ * 观感与原型"三张卡片整体平移"一致：整屏滑动、零 alpha、同速同曲线 320ms。
  */
 @Composable
 private fun TabPager(vm: com.shiyin.music.MainViewModel) {
@@ -3821,27 +3834,13 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel) {
     val target = pages.indexOf(vm.tab).coerceAtLeast(0)
     val c = LocalOrganic.current
 
-    var from by remember { mutableIntStateOf(target) }
-    var to by remember { mutableIntStateOf(target) }
-    val t = remember { Animatable(1f) }
-
+    // 2026-10-30 定稿：三张卡片一整条胶片，由同一个页码偏移量驱动。
+    // 每页 translationX = (i - offset) * 屏宽；中途重定向时 Animatable 从当前值继续。
+    val pageOffset = remember { Animatable(target.toFloat()) }
     LaunchedEffect(target) {
-        if (target == to && t.value >= 1f) return@LaunchedEffect
-        // 动画中途又点了别的 tab：以"当前更接近的那一页"为起点重新起跳
-        val visible = if (t.value >= 0.5f) to else from
-        if (visible == target) {
-            from = target; to = target; t.snapTo(1f)
-            return@LaunchedEffect
-        }
-        from = visible
-        to = target
-        t.snapTo(0f)
-        t.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = Motion.EnterMs,
-                easing = Motion.EmphasizedDecelerate,
-            ),
+        pageOffset.animateTo(
+            targetValue = target.toFloat(),
+            animationSpec = tween(Motion.TabSwitchMs, easing = Motion.Standard),
         )
     }
 
@@ -3851,20 +3850,11 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    // ⚠️ 必须在 layer lambda **内部**读 t.value：这样只是重绘，
+                    // ⚠️ 必须在 layer lambda **内部**读 pageOffset.value：这样只是重绘，
                     // 不会每帧重组整个页面树。
                     .graphicsLayer {
-                        val f = from
-                        val tt = to
-                        val d = if (tt >= f) 1f else -1f
-                        translationX = when {
-                            i == tt && i == f -> 0f
-                            i == tt -> d * w * (1f - t.value)
-                            i == f -> -d * w * t.value
-                            else -> d * w * 3f
-                        }
+                        translationX = (i - pageOffset.value) * w
                     }
-                    .zIndex(if (i == to) 2f else if (i == from) 1f else 0f)
             ) {
                 // 每页自带不透明底：两页并排滑动时，底下那页不能透出来。
                 Box(Modifier.fillMaxSize().background(c.bg)) {
