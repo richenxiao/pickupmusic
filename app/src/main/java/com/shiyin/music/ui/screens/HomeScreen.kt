@@ -112,6 +112,7 @@ private fun HomeAlbumEntry(
                         vm.instantTabSwitch = true   // 页面直接切过去，观感交给飞行
                         vm.flightHomeKey = key
                         vm.flightHomeRect = Rect(b.left, b.top, b.left + coverPx, b.top + coverPx)
+                        vm.flightHomeCornerPx = cornerPx
                         scope.launch { exitAlpha.snapTo(0f) }
                         vm.pendingLibraryReveal = false
                         vm.albumExternalEnter = true

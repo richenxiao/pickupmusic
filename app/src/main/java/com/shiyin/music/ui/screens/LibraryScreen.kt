@@ -1140,13 +1140,8 @@ private fun AlbumDetail(
         return
     }
     val first = tracks.first()
-    // 2026-10-30：详情封面在根坐标系里的矩形——退出飞行（飞回首页卡片）的起点。
-    var coverBounds by androidx.compose.runtime.remember(key) {
-        androidx.compose.runtime.mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
-    }
     val density0 = androidx.compose.ui.platform.LocalDensity.current
     val coverCorner16 = with(density0) { 16.dp.toPx() }
-    val coverCorner8 = with(density0) { 8.dp.toPx() }
     val (bg, fg) = coverPalette(first.paletteIndex)
     val totalMin = (tracks.sumOf { it.durationSec } / 60).toInt()
     // v1.2.2: 合集(Compilation)的曲目各自独立封面——落盘 key 走曲目级(track:mediaId),
@@ -1224,28 +1219,10 @@ private fun AlbumDetail(
             ) {
                 BackButton {
                     if (vm.albumEdit) vm.restoreAlbumOrderIfUncommitted(key)
-                    // 2026-10-30：退出飞行——封面从详情页飞回首页那张卡（进来的原路）。
-                    // 只有「从首页卡片进来」的那一次才有 flightHomeRect；其它入口保持原样。
-                    val dest = vm.flightHomeRect
-                    val src = coverBounds
-                    if (vm.flightHomeKey == key && dest != null && src != null) {
-                        val bmp = com.shiyin.music.ui.components.ArtCache.getCachedAnySize(first)
-                        if (bmp != null) {
-                            val f = com.shiyin.music.CoverFlight(
-                                albumKey = key,
-                                bitmap = bmp.asImageBitmap(),
-                                from = src,
-                                cornerPx = coverCorner16,
-                            )
-                            f.to = dest
-                            f.cornerEndPx = coverCorner8
-                            vm.coverFlight = f
-                            vm.instantTabSwitch = true
-                            // 用掉即清：下次从别的入口进这张专辑时不会飞回一个旧位置
-                            vm.flightHomeKey = null
-                            vm.flightHomeRect = null
-                        }
-                    }
+                    // 2026-10-30：从首页卡片进来的，退出时封面飞回**原卡片**
+                    // （用户要的是「打开 → 退出」闭环，回到首页原来的位置）。
+                    // 系统返回键那条路在 AppRoot 的 RootBackHandler 里做同样一件事。
+                    if (vm.flightHomeKey == key) vm.startHomeExitFlight(key)
                     vm.albumKey = null; vm.albumEdit = false
                     // v1.3.3 返回恢复:下钻层全清则回原 tab;完整退出歌手层则清歌手快照
                     if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
@@ -1292,7 +1269,8 @@ private fun AlbumDetail(
                             .onGloballyPositioned { coords ->
                                 val r = coords.boundsInRoot()
                                 if (r.width > 1f && r.height > 1f) {
-                                    coverBounds = r          // 退出飞行的起点
+                                    vm.flightDetailRect = r       // 退出飞行的起点
+                                    vm.flightDetailCornerPx = coverCorner16
                                     val f = vm.coverFlight
                                     // 首帧可能量到 0×0（还没被放置）——那种不算数，继续等
                                     if (f != null && f.albumKey == key && f.to == null) {

@@ -1244,6 +1244,10 @@ private fun RootBackHandler(vm: MainViewModel) {
             }
             vm.plId != null -> { vm.plId = null; vm.restoreTabIfDrillFullyClosed() }
             vm.albumKey != null -> {
+                // 2026-10-30：从首页卡片进来的专辑，系统返回也要**飞回原卡片**
+                // （用户要的是「打开 → 退出」闭环；只做返回箭头不够——大多数人是侧滑/返回键）。
+                val closing = vm.albumKey
+                if (closing != null && vm.flightHomeKey == closing) vm.startHomeExitFlight(closing)
                 vm.albumKey = null; vm.albumEdit = false; vm.albumEditText = false
                 // v1.3.3 返回恢复:若下钻层已全清(如从首页进的专辑),tab 恢复原页面
                 // (原来留在 Library → "回音乐库不回首页"的根因)。清歌手页快照时机也

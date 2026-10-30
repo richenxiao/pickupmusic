@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
@@ -1187,6 +1188,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 首页卡片的飞行起点（退出时飞回去用）。 */
     var flightHomeKey: String? = null
     var flightHomeRect: Rect? = null
+    var flightHomeCornerPx: Float = 8f
+    /** 专辑详情封面矩形（退出飞行的起点），由 AlbumDetail 布局后写入。 */
+    var flightDetailRect: Rect? = null
+    var flightDetailCornerPx: Float = 16f
+
+    /**
+     * 2026-10-30：从首页卡片进来的专辑，退出时让封面**飞回原卡片**——
+     * 用户要的是「打开 → 退出」一个完整闭环，回到首页原来的位置。
+     * 返 true = 已经起了飞行；调用方照常清 albumKey / 恢复 tab（pager 会瞬切）。
+     */
+    fun startHomeExitFlight(key: String): Boolean {
+        val dest = flightHomeRect ?: return false
+        val src = flightDetailRect ?: return false
+        val first = albumOrder(key).firstOrNull() ?: return false
+        val bmp = com.shiyin.music.ui.components.ArtCache.getCachedAnySize(first) ?: return false
+        val f = CoverFlight(key, bmp.asImageBitmap(), from = src, cornerPx = flightDetailCornerPx)
+        f.to = dest
+        f.cornerEndPx = flightHomeCornerPx
+        coverFlight = f
+        instantTabSwitch = true
+        flightHomeKey = null
+        flightHomeRect = null
+        return true
+    }
     fun openAlbumAfterPlayerExit(key: String) {
         albumAfterPlayerExit = key
         requestPlayerExit()
