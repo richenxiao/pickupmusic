@@ -4180,7 +4180,10 @@ private fun DetailOverlayHost(
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
             Box(
                 with(sharedScope) {
-                    Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 5f)
+                    Modifier.renderInSharedTransitionScopeOverlay(
+                        zIndexInOverlay = 5f,
+                        renderInOverlay = { true },
+                    )
                 }
             ) {
                 TextFlyer(
@@ -4196,7 +4199,10 @@ private fun DetailOverlayHost(
         if (showArtistFlyer && tgtArtist != null && vm.homeArtistAnchor != null) {
             Box(
                 with(sharedScope) {
-                    Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 6f)
+                    Modifier.renderInSharedTransitionScopeOverlay(
+                        zIndexInOverlay = 6f,
+                        renderInOverlay = { true },
+                    )
                 }
             ) {
                 TextFlyer(
@@ -4223,6 +4229,9 @@ private fun TextFlyer(
     // 按终点字号渲染，再整体缩放：不逐帧改字号，不触发文本重排。
     val baseScale = (src.width / tgt.width).coerceIn(0f, 4f)
     val s = baseScale + (1f - baseScale) * progress
+    // 纵向单独对齐：只按宽度缩放会让首尾高度差几像素，看起来像"跳一下"。
+    val baseScaleY = if (tgt.height > 0f) (src.height / tgt.height).coerceIn(0f, 4f) else baseScale
+    val sy = baseScaleY + (1f - baseScaleY) * progress
     val x = src.x + (tgt.x - src.x) * progress
     val y = src.y + (tgt.y - src.y) * progress
     val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, progress)
@@ -4235,7 +4244,7 @@ private fun TextFlyer(
             .offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }
             .graphicsLayer {
                 scaleX = s
-                scaleY = s
+                scaleY = sy
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
             },
     )
