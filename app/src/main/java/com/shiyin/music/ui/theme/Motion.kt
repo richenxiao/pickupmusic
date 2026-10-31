@@ -115,4 +115,10 @@ object Motion {
      * （等 sheet 收起再直显专辑详情），不留飞行层、不改 sheet 透明度。
      */
     const val PlayerCoverFlightEnabled = true
+
+    /** 飞行层放到起点后、隐藏 sheet 封面之前的等待（d 的系数）。默认 ~0（只等一帧）。 */
+    const val PlayerSheetHoldF = 0.0f
+
+    /** 播放页 sheet 非封面内容（标题/进度条/按钮）淡出时长（d 的系数）。 */
+    const val PlayerSheetContentFadeF = 0.14f
 }

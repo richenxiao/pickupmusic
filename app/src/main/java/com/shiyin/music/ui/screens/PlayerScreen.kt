@@ -105,6 +105,8 @@ private val PLAYER_TOPBAR_BLOCK = 46.dp
 fun PlayerScreen(vm: MainViewModel) {
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
+    // 每次打开播放页都复位：上一次飞行被打断时可能停在"封面已隐藏"。
+    LaunchedEffect(Unit) { vm.playerCoverHidden = false }
     // v5.2 Bug1: Activity context for SystemOutputSwitcherDialogController.showDialog —
     // must be captured in the composable body (the clickable lambda isn't a composable
     // scope), and must be the Activity context (LocalContext in Compose = the host
@@ -238,6 +240,10 @@ fun PlayerScreen(vm: MainViewModel) {
                                 .fillMaxWidth()
                                 .shadowLg(RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp))
+                                // C：主窗口飞行层已在同一矩形放好后，同帧隐藏本封面。
+                                .graphicsLayer {
+                                    alpha = if (vm.playerCoverHidden) 0f else 1f
+                                }
                                 // P1：记录封面在**屏幕坐标**下的矩形，供主窗口
                                 // 手写跨窗口飞行层使用（不使用窗口位图）。
                                 .onGloballyPositioned { coords ->

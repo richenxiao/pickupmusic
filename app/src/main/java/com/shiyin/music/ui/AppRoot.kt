@@ -564,21 +564,21 @@ fun AppRoot(vm: MainViewModel) {
             // v1.3.x bug① 修复:hide 请求的协程作用域(sheet 内容注入的
             // playerExitRequest 用;lyricsOn 时 overlay 的 scope 已卸载,这里常驻)。
             val scope2 = androidx.compose.runtime.rememberCoroutineScope()
-            // P1：sheet 内容（含封面）0.2d 淡出，由 composable 动画驱动，
-            // 这样系统"动画缩放 10x"时也会真正慢下来，便于连拍验收。
+            // C：sheet 只在飞行层放好（playerCoverHidden）后开始淡出非封面内容；
+            // 封面本身由 PlayerScreen 同帧隐藏，飞行立即开始，不再等淡完。
             val sheetFade by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (vm.playerFlightFading) 0f else 1f,
+                targetValue = if (vm.playerCoverHidden) 0f else 1f,
                 animationSpec = tween(
-                    (Motion.FlightMs * 0.2f).toInt(),
+                    (Motion.FlightMs * Motion.PlayerSheetContentFadeF).toInt(),
                     easing = Motion.Standard,
                 ),
                 label = "playerSheetFade",
             )
             LaunchedEffect(sheetFade) {
-                if (vm.playerFlightFading && sheetFade <= 0.001f) {
-                    vm.playerSheetFaded = true
+                if (vm.playerCoverHidden && sheetFade <= 0.001f) {
                     vm.playerOpen = false
                     vm.playerFlightFading = false
+                    vm.playerCoverHidden = false
                 }
             }
             var sheetHasBeenVisible by androidx.compose.runtime.remember { mutableStateOf(false) }
@@ -625,7 +625,7 @@ fun AppRoot(vm: MainViewModel) {
                 // scrim transparent so the underlying tab content is visible
                 // while the sheet slides down (matches Spotify's behaviour).
                 scrimColor = Color.Transparent,
-                containerColor = if (vm.playerFlightFading) c.bg.copy(alpha = sheetFade) else c.bg,
+                containerColor = if (vm.playerCoverHidden) c.bg.copy(alpha = sheetFade) else c.bg,
                 shape = RoundedCornerShape(0.dp),
                 // v5.2: material3 1.3.2 ModalBottomSheet 默认 contentWindowInsets 会在内容
                 // 底部留一块由 containerColor(c.bg) 填充的导航栏 inset 区——即"单独覆盖内容
@@ -3985,7 +3985,7 @@ private fun DetailOverlayHost(
             coverHidden = false
             return@LaunchedEffect
         }
-        // 先把飞行层放在起点：sheet 尚在淡出时两层是同一张图、同一位置。
+        // 先把飞行层放在起点；等一帧让它在主窗口就位，再同帧隐藏 sheet 封面并立即起飞。
         manualActive = true
         kotlinx.coroutines.withTimeoutOrNull(800L) {
             androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
@@ -3995,9 +3995,10 @@ private fun DetailOverlayHost(
             coverHidden = false
             return@LaunchedEffect
         }
-        // 等 sheet 的 0.2d 淡出真正结束（同样受动画缩放影响）再起飞。
-        kotlinx.coroutines.withTimeoutOrNull(3000L) {
-            androidx.compose.runtime.snapshotFlow { vm.playerSheetFaded }.first { it }
+        androidx.compose.runtime.withFrameNanos { }
+        vm.playerCoverHidden = true
+        if (Motion.PlayerSheetHoldF > 0f) {
+            kotlinx.coroutines.delay((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
         }
         manualStart = true
     }

@@ -1180,8 +1180,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** sheet 整体淡出中（主窗口飞行层已被放好，等待接管）。 */
     var playerFlightFading by mutableStateOf(false)
     var playerSheetFade by mutableStateOf(1f)
-    /** sheet 的 0.2d 淡出已完成（主窗口飞行层从这一刻才开始位移）。 */
+    /** sheet 的 0.2d 淡出已完成（旧逻辑保留；C 起不再等待它才起飞）。 */
     var playerSheetFaded by mutableStateOf(false)
+    /** C：主窗口飞行层已在原位放好，sheet 里的封面可以同帧隐藏了。 */
+    var playerCoverHidden by mutableStateOf(false)
 
     private fun openDetailInternal(
         type: com.shiyin.music.ui.DetailType,
@@ -1240,6 +1242,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         if (openedDetail?.manualCover == true) {
             playerFlightFading = true
+            playerCoverHidden = false
             playerSheetFade = 1f
             playerSheetFaded = false
         }
