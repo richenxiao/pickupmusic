@@ -1194,6 +1194,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startRadiusDp: Float = 28f,
         coverTrackId: Long? = null,
         manualCover: Boolean = false,
+        artistFlies: Boolean = false,
     ) {
         if (detailBusy || openedDetail != null) return
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
@@ -1215,7 +1216,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailFlightKey = flightKey
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
-            coverTrackId, manualCover,
+            coverTrackId, manualCover, artistFlies,
         )
     }
 
@@ -1249,7 +1250,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openHomeAlbumDetail(key: String, flightKey: String) {
-        openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, tab)
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album, key, flightKey, tab,
+            artistFlies = true,
+        )
     }
 
     /** 音乐库列表/网格 → 专辑：源仍在音乐库页，因此不抑制音乐库自身。 */

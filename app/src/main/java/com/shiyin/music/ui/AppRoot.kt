@@ -3941,6 +3941,9 @@ private fun DetailOverlayHost(
     var tgtArtist by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
     var showTitleFlyer by remember { mutableStateOf(false) }
     var showArtistFlyer by remember { mutableStateOf(false) }
+    // 详情端文字隐藏：退出飞行结束后**保持隐藏**，直到覆盖层真正移除，
+    // 避免详情标题在淡出尾段先复现（歌手名归位卡顿/重影的嫌疑点 c）。
+    var detailSideTextHidden by remember { mutableStateOf(false) }
     val titleProgress = remember { androidx.compose.animation.core.Animatable(0f) }
     val artistProgress = remember { androidx.compose.animation.core.Animatable(0f) }
 
@@ -4035,6 +4038,23 @@ private fun DetailOverlayHost(
             }
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
+            // B：详情文字布局可能在飞行早期沉降；等终点锚点连续 3 帧不变再起飞，
+            // 避免飞行层每帧跟随移动中的终点（实测歌手名终点 y 从 907 漂到 891）。
+            var stableFrames = 0
+            var lastT: com.shiyin.music.ui.TextAnchor? = null
+            var lastA: com.shiyin.music.ui.TextAnchor? = null
+            kotlinx.coroutines.withTimeoutOrNull(600L) {
+                while (true) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    val t = tgtTitle
+                    val a = tgtArtist
+                    if (t == lastT && a == lastA) stableFrames++ else stableFrames = 0
+                    lastT = t
+                    lastA = a
+                    if (stableFrames >= 3) break
+                }
+            }
+            detailSideTextHidden = true
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = open.flightKey
@@ -4057,10 +4077,13 @@ private fun DetailOverlayHost(
                     }
                 }
             }
+            // 进入：飞行结束后详情端文字应当出现。
+            detailSideTextHidden = false
         } else if (shown != null) {
             val closing = shown!!
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
+            detailSideTextHidden = true
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = closing.flightKey
@@ -4101,6 +4124,7 @@ private fun DetailOverlayHost(
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
                 vm.detailArtistTextHiddenKey = null
+                detailSideTextHidden = false
                 colorProgress.snapTo(0f)
                 return@LaunchedEffect
             }
@@ -4128,6 +4152,7 @@ private fun DetailOverlayHost(
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
                 vm.detailArtistTextHiddenKey = null
+                detailSideTextHidden = false
                 colorProgress.snapTo(0f)
                 return@LaunchedEffect
             }
@@ -4146,6 +4171,7 @@ private fun DetailOverlayHost(
             vm.detailArtistColorKey = null
             vm.detailFlightKey = null
             vm.detailArtistTextHiddenKey = null
+            detailSideTextHidden = false
         }
     }
 
@@ -4228,8 +4254,9 @@ private fun DetailOverlayHost(
                         coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
-                        titleHidden = vm.detailTextHiddenKey == current.flightKey,
-                        artistHidden = vm.detailArtistTextHiddenKey == current.flightKey,
+                        titleHidden = detailSideTextHidden,
+                        artistHidden = detailSideTextHidden,
+                        artistFlies = current.artistFlies,
                         coverTrackId = current.coverTrackId,
                         coverHidden = coverHidden,
                         onCoverAnchor = { tgtCover = it },
@@ -4247,7 +4274,7 @@ private fun DetailOverlayHost(
                         coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
-                        titleHidden = vm.detailTextHiddenKey == current.flightKey,
+                        titleHidden = detailSideTextHidden,
                         onTitleAnchor = { tgtTitle = it },
                         onBack = { vm.requestCloseDetail() },
                     ),
@@ -4260,7 +4287,7 @@ private fun DetailOverlayHost(
                         heroKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
-                        titleHidden = vm.detailTextHiddenKey == current.flightKey,
+                        titleHidden = detailSideTextHidden,
                         startWidthPx = current.startWidthPx,
                         startRadiusDp = current.startRadiusDp,
                         onTitleAnchor = { tgtTitle = it },
@@ -4328,6 +4355,10 @@ private fun DetailOverlayHost(
         }
         val artistText = if (current.type == com.shiyin.music.ui.DetailType.Album && albumTracks.isNotEmpty())
             vm.albumArtistLabel(albumTracks) else ""
+        val flyerDensity = androidx.compose.ui.platform.LocalDensity.current
+        val flyerScreenWDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+        // 详情标题的可用宽度（LazyColumn 左右各 20dp）：文字飞行按终点约束布局一次。
+        val titleContentWidthPx = with(flyerDensity) { (flyerScreenWDp - 40).dp.toPx() }
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
             Box(
                 with(sharedScope) {
@@ -4338,12 +4369,18 @@ private fun DetailOverlayHost(
                 }
             ) {
                 TextFlyer(
-                    vm.homeTitleAnchor!!, tgtTitle!!, titleText,
-                    c.text,
-                    if (current.type == com.shiyin.music.ui.DetailType.Artist)
+                    label = "title",
+                    src = vm.homeTitleAnchor!!,
+                    tgt = tgtTitle!!,
+                    text = titleText,
+                    srcColor = c.text,
+                    tgtColor = if (current.type == com.shiyin.music.ui.DetailType.Artist)
                         androidx.compose.ui.graphics.Color.White else c.text,
-                    titleProgress.value,
-                    androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    progress = titleProgress.value,
+                    weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    maxLines = 2,
+                    widthPx = titleContentWidthPx,
+                    lineHeightSp = tgtTitle!!.fontSizeSp * 1.15f,
                 )
             }
         }
@@ -4357,9 +4394,17 @@ private fun DetailOverlayHost(
                 }
             ) {
                 TextFlyer(
-                    vm.homeArtistAnchor!!, tgtArtist!!, artistText,
-                    c.n600, c.a700, artistProgress.value,
-                    androidx.compose.ui.text.font.FontWeight.Medium,
+                    label = "artist",
+                    src = vm.homeArtistAnchor!!,
+                    tgt = tgtArtist!!,
+                    text = artistText,
+                    srcColor = c.n600,
+                    tgtColor = c.a700,
+                    progress = artistProgress.value,
+                    weight = androidx.compose.ui.text.font.FontWeight.Medium,
+                    maxLines = 1,
+                    widthPx = tgtArtist!!.width,
+                    lineHeightSp = null,
                 )
             }
         }
@@ -4368,6 +4413,7 @@ private fun DetailOverlayHost(
 
 @Composable
 private fun TextFlyer(
+    label: String,
     src: com.shiyin.music.ui.TextAnchor,
     tgt: com.shiyin.music.ui.TextAnchor,
     text: String,
@@ -4375,9 +4421,12 @@ private fun TextFlyer(
     tgtColor: androidx.compose.ui.graphics.Color,
     progress: Float,
     weight: androidx.compose.ui.text.font.FontWeight,
+    maxLines: Int,
+    widthPx: Float,
+    lineHeightSp: Float?,
 ) {
     if (tgt.width <= 0f || text.isEmpty()) return
-    // 按终点字号渲染，再整体缩放：不逐帧改字号，不触发文本重排。
+    // 按终点字号/终点宽度约束渲染一次，再整体缩放：不逐帧改字号，不触发文本重排。
     val baseScale = (src.width / tgt.width).coerceIn(0f, 4f)
     val s = baseScale + (1f - baseScale) * progress
     // 纵向单独对齐：只按宽度缩放会让首尾高度差几像素，看起来像"跳一下"。
@@ -4386,12 +4435,23 @@ private fun TextFlyer(
     val x = src.x + (tgt.x - src.x) * progress
     val y = src.y + (tgt.y - src.y) * progress
     val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, progress)
+    // B：逐帧导出路径，供 8% 跳变检测（阶段：开始/中段/落定/返回）。
+    android.util.Log.d(
+        "TextFlyer",
+        "$label t=${System.nanoTime()} p=$progress " +
+            "src=(${src.x.toInt()},${src.y.toInt()},${src.width.toInt()}x${src.height.toInt()}) " +
+            "tgt=(${tgt.x.toInt()},${tgt.y.toInt()},${tgt.width.toInt()}x${tgt.height.toInt()}) " +
+            "now=(${x.roundToInt()},${y.roundToInt()}) sx=$s sy=$sy alpha=1",
+    )
+    val style = com.shiyin.music.ui.components.body(tgt.fontSizeSp, weight, color)
+        .let { if (lineHeightSp != null) it.copy(lineHeight = lineHeightSp.sp) else it }
     androidx.compose.material3.Text(
         text,
-        style = com.shiyin.music.ui.components.body(tgt.fontSizeSp, weight, color),
-        maxLines = 1,
-        softWrap = false,
+        style = style,
+        maxLines = maxLines,
+        softWrap = true,
         modifier = Modifier
+            .width(with(LocalDensity.current) { widthPx.toDp() })
             .offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }
             .graphicsLayer {
                 scaleX = s

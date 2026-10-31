@@ -47,6 +47,8 @@ data class DetailRef(
     val coverTrackId: Long? = null,
     /** 播放页入口的跨窗口封面飞行：详情封面先隐藏，由主窗口手写飞行层接管。 */
     val manualCover: Boolean = false,
+    /** 本入口的歌手名参与文字飞行（home 卡片）：此时详情歌手名不能套错开位移。 */
+    val artistFlies: Boolean = false,
 )
 
 /** 歌手详情（写真页）在覆盖层模式下的参数。 */
@@ -89,6 +91,8 @@ internal data class AlbumOverlaySpec(
     /** 文字飞行期间详情端标题/歌手名分别隐藏（各自可能不飞）。 */
     val titleHidden: Boolean,
     val artistHidden: Boolean,
+    /** home 入口的歌手名在飞：详情歌手名不要套 Staggered（位移会污染锚点）。 */
+    val artistFlies: Boolean = false,
     /** 播放页跨窗口入口：详情封面用这张曲目；飞行期间先隐藏，落定再显示。 */
     val coverTrackId: Long? = null,
     val coverHidden: Boolean = false,

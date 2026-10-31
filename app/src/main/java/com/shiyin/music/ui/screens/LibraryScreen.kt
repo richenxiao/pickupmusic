@@ -1713,8 +1713,9 @@ internal fun AlbumDetail(
                 else Modifier
                 val artistClick = if (overlay?.artistHidden == true) Modifier
                     else Modifier.clickable { vm.goArtistOf(first.id) }
-                // 歌手名没有飞时，它是"其余元素"之一（音乐库行副标题不是歌手名）。
-                Staggered(overlay?.phase, index = 1, total = staggerTotal, enabled = overlay != null) {
+                // 歌手名正在飞（home 卡片）：不能套 Staggered 的位移，否则
+                // onGloballyPositioned 的终点锚点会跟着 22dp 上浮动画漂移。
+                val artistLabel: @Composable () -> Unit = {
                     Text(
                         albumArtistLabel.ifBlank { first.artist },
                         style = body(16f, FontWeight.Medium, artistColor),
@@ -1722,6 +1723,13 @@ internal fun AlbumDetail(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (overlay != null && !overlay.artistFlies) {
+                    Staggered(overlay.phase, index = 1, total = staggerTotal, enabled = true) {
+                        artistLabel()
+                    }
+                } else {
+                    artistLabel()
                 }
                 // 同步读 albumDateCache(VM init 全量加载,albumDateRevision 订阅刷新)。
                 vm.albumDateRevision
