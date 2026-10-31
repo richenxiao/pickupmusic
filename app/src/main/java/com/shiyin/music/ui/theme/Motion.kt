@@ -109,4 +109,10 @@ object Motion {
     const val NavScaleMs = 350
     const val NavColorMs = 250
     val NavBounce = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
+
+    /**
+     * P1 跨窗口封面飞行总开关。关闭时点播放页封面完全退回旧行为
+     * （等 sheet 收起再直显专辑详情），不留飞行层、不改 sheet 透明度。
+     */
+    const val PlayerCoverFlightEnabled = true
 }

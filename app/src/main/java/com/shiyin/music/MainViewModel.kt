@@ -1173,6 +1173,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var homeTitleAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
     var homeArtistAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
 
+    // ── 播放页跨窗口封面飞行（P1）────────────────────────────────────────
+    /** 播放页大封面在**屏幕坐标**下的矩形（由 PlayerScreen onGloballyPositioned 写入）。 */
+    var playerCoverRectScreen by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+    var playerCoverTrackId by mutableStateOf<Long?>(null)
+    /** sheet 整体淡出中（主窗口飞行层已被放好，等待接管）。 */
+    var playerFlightFading by mutableStateOf(false)
+    var playerSheetFade by mutableStateOf(1f)
+    /** sheet 的 0.2d 淡出已完成（主窗口飞行层从这一刻才开始位移）。 */
+    var playerSheetFaded by mutableStateOf(false)
+
     private fun openDetailInternal(
         type: com.shiyin.music.ui.DetailType,
         id: String,
@@ -1180,6 +1190,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         sourceTab: Tab,
         startWidthPx: Float = 56f,
         startRadiusDp: Float = 28f,
+        coverTrackId: Long? = null,
+        manualCover: Boolean = false,
     ) {
         if (detailBusy || openedDetail != null) return
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
@@ -1201,7 +1213,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailFlightKey = flightKey
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
+            coverTrackId, manualCover,
         )
+    }
+
+    /**
+     * P1：播放页点封面 → 专辑顶部。主窗口先打开详情覆盖层并隐藏详情封面；
+     * 同位置的手写飞行层由 DetailOverlayHost 接管，sheet 先在 0.2d 内淡出。
+     * 开关关闭时完全退回旧的「等 sheet 收起再直显」。
+     */
+    fun startPlayerCoverFlight(trackId: Long, albumKey: String) {
+        if (!com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled) {
+            openAlbumAfterPlayerExit(albumKey)
+            return
+        }
+        if (detailBusy) return
+        if (openedDetail != null) openedDetail = null
+        playerCoverTrackId = trackId
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album,
+            albumKey,
+            "player-cover-$albumKey",
+            tab,
+            coverTrackId = trackId,
+            manualCover = true,
+        )
+        if (openedDetail?.manualCover == true) {
+            playerFlightFading = true
+            playerSheetFade = 1f
+            playerSheetFaded = false
+        }
     }
 
     fun openHomeAlbumDetail(key: String, flightKey: String) {

@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow as boundsInWindowExt
 import androidx.compose.ui.platform.LocalContext
 import androidx.mediarouter.app.SystemOutputSwitcherDialogController
@@ -102,6 +104,7 @@ private val PLAYER_TOPBAR_BLOCK = 46.dp
 @Composable
 fun PlayerScreen(vm: MainViewModel) {
     val c = LocalOrganic.current
+    val rootView = androidx.compose.ui.platform.LocalView.current
     // v5.2 Bug1: Activity context for SystemOutputSwitcherDialogController.showDialog —
     // must be captured in the composable body (the clickable lambda isn't a composable
     // scope), and must be the Activity context (LocalContext in Compose = the host
@@ -235,9 +238,27 @@ fun PlayerScreen(vm: MainViewModel) {
                                 .fillMaxWidth()
                                 .shadowLg(RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp))
+                                // P1：记录封面在**屏幕坐标**下的矩形，供主窗口
+                                // 手写跨窗口飞行层使用（不使用窗口位图）。
+                                .onGloballyPositioned { coords ->
+                                    // positionInScreen 在 1.8.2 不存在：窗口内位置 +
+                                    // 本窗口 DecorView 的屏幕原点（sheet 是独立窗口）。
+                                    val p = coords.positionInWindow()
+                                    val loc = IntArray(2)
+                                    rootView.getLocationOnScreen(loc)
+                                    vm.playerCoverRectScreen = Rect(
+                                        loc[0] + p.x, loc[1] + p.y,
+                                        loc[0] + p.x + coords.size.width,
+                                        loc[1] + p.y + coords.size.height,
+                                    )
+                                }
                                 .clickable {
                                     val key = com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId)
-                                    vm.openAlbumAfterPlayerExit(key)
+                                    if (com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled) {
+                                        vm.startPlayerCoverFlight(track.id, key)
+                                    } else {
+                                        vm.openAlbumAfterPlayerExit(key)
+                                    }
                                 },
                             contentScale = ContentScale.FillWidth,
                         )

@@ -98,6 +98,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -561,6 +564,23 @@ fun AppRoot(vm: MainViewModel) {
             // v1.3.x bug① 修复:hide 请求的协程作用域(sheet 内容注入的
             // playerExitRequest 用;lyricsOn 时 overlay 的 scope 已卸载,这里常驻)。
             val scope2 = androidx.compose.runtime.rememberCoroutineScope()
+            // P1：sheet 内容（含封面）0.2d 淡出，由 composable 动画驱动，
+            // 这样系统"动画缩放 10x"时也会真正慢下来，便于连拍验收。
+            val sheetFade by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (vm.playerFlightFading) 0f else 1f,
+                animationSpec = tween(
+                    (Motion.FlightMs * 0.2f).toInt(),
+                    easing = Motion.Standard,
+                ),
+                label = "playerSheetFade",
+            )
+            LaunchedEffect(sheetFade) {
+                if (vm.playerFlightFading && sheetFade <= 0.001f) {
+                    vm.playerSheetFaded = true
+                    vm.playerOpen = false
+                    vm.playerFlightFading = false
+                }
+            }
             var sheetHasBeenVisible by androidx.compose.runtime.remember { mutableStateOf(false) }
             androidx.compose.runtime.LaunchedEffect(sheetState.currentValue, sheetState.isVisible) {
                 if (sheetState.isVisible) sheetHasBeenVisible = true
@@ -605,7 +625,7 @@ fun AppRoot(vm: MainViewModel) {
                 // scrim transparent so the underlying tab content is visible
                 // while the sheet slides down (matches Spotify's behaviour).
                 scrimColor = Color.Transparent,
-                containerColor = c.bg,
+                containerColor = if (vm.playerFlightFading) c.bg.copy(alpha = sheetFade) else c.bg,
                 shape = RoundedCornerShape(0.dp),
                 // v5.2: material3 1.3.2 ModalBottomSheet 默认 contentWindowInsets 会在内容
                 // 底部留一块由 containerColor(c.bg) 填充的导航栏 inset 区——即"单独覆盖内容
@@ -653,7 +673,11 @@ fun AppRoot(vm: MainViewModel) {
                 // 留在主合成树会被它压在下面、点不到且渲染在“第二面”。移进 content 后它们
                 // 盖在 PlayerScreen 之上、可正常打开。Box(fillMaxHeight) 让 overlay 的
                 // fillMaxSize/scrim 对齐整页。
-                Box(Modifier.fillMaxHeight()) {
+                Box(
+                    Modifier.fillMaxHeight().graphicsLayer {
+                        alpha = sheetFade
+                    }
+                ) {
                     PlayerScreen(vm)
                     // v1.3.3: PlayerMenuSheet / QueueSheet 从这里迁出——原先它们与
                     // PlayerScreen 同窗口叠加，拖拽经 sheet 根的 anchoredDraggable、
@@ -3907,6 +3931,7 @@ private fun DetailOverlayHost(
     sharedScope: androidx.compose.animation.SharedTransitionScope,
 ) {
     val c = LocalOrganic.current
+    val rootView = androidx.compose.ui.platform.LocalView.current
     val open = vm.openedDetail
     var shown by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     var phase by remember { mutableStateOf(com.shiyin.music.ui.OverlayPhase.Idle) }
@@ -3918,6 +3943,73 @@ private fun DetailOverlayHost(
     var showArtistFlyer by remember { mutableStateOf(false) }
     val titleProgress = remember { androidx.compose.animation.core.Animatable(0f) }
     val artistProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+
+    // ── P1 跨窗口封面飞行：播放页入口 ────────────────────────────────────
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var tgtCover by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var hostOriginScreen by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var manualBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var manualActive by remember { mutableStateOf(false) }
+    var coverHidden by remember { mutableStateOf(false) }
+    var manualStart by remember { mutableStateOf(false) }
+    // 用 composable 动画而不是 LaunchedEffect 里的 Animatable：前者会跟随系统
+    // 动画缩放，10x 连拍时飞行才真的慢下来（否则验收不可信）。
+    val manualProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (manualStart) 1f else 0f,
+        animationSpec = tween(Motion.FlightMs, easing = Motion.Standard),
+        label = "manualCoverFlight",
+    )
+
+    LaunchedEffect(open?.flightKey, open?.manualCover) {
+        val ref = open
+        if (ref == null || !ref.manualCover) {
+            manualActive = false
+            manualStart = false
+            coverHidden = false
+            manualBmp = null
+            return@LaunchedEffect
+        }
+        coverHidden = true
+        tgtCover = null
+        manualBmp = null
+        manualActive = false
+        manualStart = false
+        val track = ref.coverTrackId?.let { vm.trackById(it) }
+        if (track != null) {
+            manualBmp = com.shiyin.music.ui.components.ArtCache.getCachedAnySize(track)
+                ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.shiyin.music.ui.components.ArtCache.load(context, track, 1024)
+                }
+        }
+        if (manualBmp == null || vm.playerCoverRectScreen == null) {
+            coverHidden = false
+            return@LaunchedEffect
+        }
+        // 先把飞行层放在起点：sheet 尚在淡出时两层是同一张图、同一位置。
+        manualActive = true
+        kotlinx.coroutines.withTimeoutOrNull(800L) {
+            androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
+        }
+        if (tgtCover == null) {
+            manualActive = false
+            coverHidden = false
+            return@LaunchedEffect
+        }
+        // 等 sheet 的 0.2d 淡出真正结束（同样受动画缩放影响）再起飞。
+        kotlinx.coroutines.withTimeoutOrNull(3000L) {
+            androidx.compose.runtime.snapshotFlow { vm.playerSheetFaded }.first { it }
+        }
+        manualStart = true
+    }
+
+    // 飞行到落点：显示详情封面、撤掉手写飞行层。
+    LaunchedEffect(manualProgress, manualStart) {
+        if (manualStart && manualProgress >= 0.999f) {
+            manualActive = false
+            coverHidden = false
+            manualStart = false
+        }
+    }
 
     // 歌手名颜色进度同步到 VM：首页卡片与详情文字共用同一个值。
     LaunchedEffect(colorProgress) {
@@ -4089,7 +4181,16 @@ private fun DetailOverlayHost(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier.fillMaxSize().onGloballyPositioned {
+            val p = it.positionInWindow()
+            val loc = IntArray(2)
+            rootView.getLocationOnScreen(loc)
+            hostOriginScreen = androidx.compose.ui.geometry.Offset(
+                loc[0] + p.x, loc[1] + p.y,
+            )
+        }
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -4128,6 +4229,9 @@ private fun DetailOverlayHost(
                         phase = phase,
                         titleHidden = vm.detailTextHiddenKey == current.flightKey,
                         artistHidden = vm.detailArtistTextHiddenKey == current.flightKey,
+                        coverTrackId = current.coverTrackId,
+                        coverHidden = coverHidden,
+                        onCoverAnchor = { tgtCover = it },
                         onTitleAnchor = { tgtTitle = it },
                         onArtistAnchor = { tgtArtist = it },
                         onBack = { vm.requestCloseDetail() },
@@ -4163,6 +4267,52 @@ private fun DetailOverlayHost(
                     ),
                 )
                 else -> Unit
+            }
+        }
+        // P1：播放页跨窗口封面飞行层（唯一飞行来源；详情封面此时隐藏）。
+        val srcRect = vm.playerCoverRectScreen
+        if (manualActive && manualBmp != null && srcRect != null && tgtCover != null) {
+            val bmp = manualBmp!!
+            val tgt = tgtCover!!
+            val origin = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
+            val p = manualProgress
+            Box(
+                with(sharedScope) {
+                    Modifier.fillMaxSize().renderInSharedTransitionScopeOverlay(
+                        zIndexInOverlay = 7f,
+                        renderInOverlay = { true },
+                    )
+                }
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val l = srcRect.left + (tgt.left - srcRect.left) * p - origin.x
+                    val t = srcRect.top + (tgt.top - srcRect.top) * p - origin.y
+                    val r = srcRect.right + (tgt.right - srcRect.right) * p - origin.x
+                    val b = srcRect.bottom + (tgt.bottom - srcRect.bottom) * p - origin.y
+                    val radius = 16.dp.toPx()
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        addRoundRect(
+                            androidx.compose.ui.geometry.RoundRect(
+                                androidx.compose.ui.geometry.Rect(l, t, r, b),
+                                androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                            )
+                        )
+                    }
+                    clipPath(path) {
+                        drawImage(
+                            image = bmp.asImageBitmap(),
+                            srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                            srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                            dstOffset = androidx.compose.ui.unit.IntOffset(
+                                l.roundToInt(), t.roundToInt(),
+                            ),
+                            dstSize = androidx.compose.ui.unit.IntSize(
+                                (r - l).roundToInt().coerceAtLeast(1),
+                                (b - t).roundToInt().coerceAtLeast(1),
+                            ),
+                        )
+                    }
+                }
             }
         }
         // 独立文字飞行层：在封面之上（z=5/6）、返回键（z=10）之下。

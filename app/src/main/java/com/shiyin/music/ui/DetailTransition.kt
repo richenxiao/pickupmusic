@@ -43,6 +43,10 @@ data class DetailRef(
     /** 源元素起始宽度/圆角（歌手头像：列表 56/28、网格 130/12）。 */
     val startWidthPx: Float = 56f,
     val startRadiusDp: Float = 28f,
+    /** 播放页入口：详情大封面用这张曲目的封面（合集/albumId≤0 保证两端同图）。 */
+    val coverTrackId: Long? = null,
+    /** 播放页入口的跨窗口封面飞行：详情封面先隐藏，由主窗口手写飞行层接管。 */
+    val manualCover: Boolean = false,
 )
 
 /** 歌手详情（写真页）在覆盖层模式下的参数。 */
@@ -85,6 +89,11 @@ internal data class AlbumOverlaySpec(
     /** 文字飞行期间详情端标题/歌手名分别隐藏（各自可能不飞）。 */
     val titleHidden: Boolean,
     val artistHidden: Boolean,
+    /** 播放页跨窗口入口：详情封面用这张曲目；飞行期间先隐藏，落定再显示。 */
+    val coverTrackId: Long? = null,
+    val coverHidden: Boolean = false,
+    /** 详情封面在屏幕坐标下的矩形（主窗口手写飞行层的落点）。 */
+    val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onArtistAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,

@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1395,6 +1396,7 @@ internal fun AlbumDetail(
     overlay: com.shiyin.music.ui.AlbumOverlaySpec? = null,
 ) {
     val c = LocalOrganic.current
+    val rootView = androidx.compose.ui.platform.LocalView.current
     // 只在「外部进入」（播放页/首页）时整页长大；库内列表点进去已有共享元素过渡，
     // 再叠整页缩放会让场景显得更大更不自然。标志取用即清，避免下次库内进入误播。
     val externalEnter = remember(key) { if (overlay != null) false else vm.albumExternalEnter }
@@ -1498,7 +1500,10 @@ internal fun AlbumDetail(
                         with(sharedScope) {
                             // 飞行期间把返回键提进共享元素 overlay 的更高层，
                             // 保证它始终压在封面之上（定稿规格第七节）。
-                            Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f)
+                            Modifier.renderInSharedTransitionScopeOverlay(
+                                zIndexInOverlay = 10f,
+                                renderInOverlay = { true },
+                            )
                         }
                     else Modifier
                 ) {
@@ -1526,7 +1531,9 @@ internal fun AlbumDetail(
         // **固定黑/白**填充（随主题；需求方明确不要取色填充——"取色反而不好看"）；
         // 开关开 → 按原始比例完整显示（钳 0.5~2.0），不再锁 1:1 裁两侧。
         item {
-            val art = rememberAlbumArt(first, 320.dp)
+            // 播放页入口：详情大封面跟随来源曲目（合集/albumId≤0 两端同图）。
+            val coverTrack = overlay?.coverTrackId?.let { vm.trackById(it) } ?: first
+            val art = rememberAlbumArt(coverTrack, 320.dp)
             val ratio = CoverRatio.ratioOf(art?.width ?: 0, art?.height ?: 0)
             val slotRatio = if (vm.coverOriginalRatio) CoverRatio.slotRatio(ratio) else 1f
             // Fit 留边底色 = 固定黑（深色主题）/白（浅色主题），与唱片封套观感一致。
@@ -1580,6 +1587,25 @@ internal fun AlbumDetail(
                             // 用户要的是关掉，不是隐藏。⇒ 直接删。
                             .clip(RoundedCornerShape(16.dp))
                             .background(barColor)
+                            // 播放页跨窗口入口：飞行期间隐藏详情封面，由主窗口手写
+                            // 飞行层接管；同时回报屏幕矩形作为落点。
+                            .graphicsLayer {
+                                alpha = if (overlay?.coverHidden == true) 0f else 1f
+                            }
+                            .onGloballyPositioned { coords ->
+                                if (overlay != null) {
+                                    val p = coords.positionInWindow()
+                                    val loc = IntArray(2)
+                                    rootView.getLocationOnScreen(loc)
+                                    overlay.onCoverAnchor(
+                                        androidx.compose.ui.geometry.Rect(
+                                            loc[0] + p.x, loc[1] + p.y,
+                                            loc[0] + p.x + coords.size.width,
+                                            loc[1] + p.y + coords.size.height,
+                                        )
+                                    )
+                                }
+                            }
                     },
                     contentAlignment = Alignment.Center,
                 ) {
