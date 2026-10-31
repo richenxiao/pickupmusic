@@ -2509,7 +2509,7 @@ internal fun ArtistDetail(
                 Box(Modifier.fillMaxSize()
                     .graphicsLayer { alpha = (1f - collapseProgress).coerceIn(0f, 1f) }
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.25f))
+                    .background(Color.Black.copy(alpha = 0.30f))
                 ) {}
                 OIcon(Lucide.ChevronLeft, 24.dp, androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress))
             }
