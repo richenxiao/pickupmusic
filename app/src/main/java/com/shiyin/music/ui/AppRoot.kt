@@ -4036,6 +4036,9 @@ private fun DetailOverlayHost(
         if (open != null) {
             tgtTitle = null
             tgtArtist = null
+            // 覆盖层一打开就隐藏详情端两行字：不能等锚点稳定后才隐藏，
+            // 否则封面还在飞时目的地已经显示真实标题（进入"错乱/半路渲染"）。
+            detailSideTextHidden = true
             kotlinx.coroutines.withTimeoutOrNull(400L) {
                 androidx.compose.runtime.snapshotFlow {
                     tgtTitle != null && vm.homeTitleAnchor != null
@@ -4072,7 +4075,6 @@ private fun DetailOverlayHost(
             launch {
                 titleProgress.animateTo(1f, tween(d, easing = Motion.Standard))
                 showTitleFlyer = false
-                vm.detailTextHiddenKey = null
             }
                 }
                 if (srcA != null && tgtArtist != null) {
@@ -4082,10 +4084,12 @@ private fun DetailOverlayHost(
                     launch {
                         artistProgress.animateTo(1f, tween(d, easing = Motion.Standard))
                         showArtistFlyer = false
-                        vm.detailArtistTextHiddenKey = null
                     }
                 }
             }
+            // 两条文字飞行都结束后，同一帧恢复源卡片的两行字。
+            vm.detailTextHiddenKey = null
+            vm.detailArtistTextHiddenKey = null
             // 进入：飞行结束后详情端文字应当出现。
             detailSideTextHidden = false
         } else if (shown != null) {
@@ -4101,7 +4105,6 @@ private fun DetailOverlayHost(
                     launch {
                         titleProgress.animateTo(0f, tween(d, easing = Motion.Standard))
                         showTitleFlyer = false
-                        vm.detailTextHiddenKey = null
                     }
                 }
                 if (srcA != null && tgtArtist != null) {
@@ -4111,10 +4114,12 @@ private fun DetailOverlayHost(
                     launch {
                         artistProgress.animateTo(0f, tween(d, easing = Motion.Standard))
                         showArtistFlyer = false
-                        vm.detailArtistTextHiddenKey = null
                     }
                 }
             }
+            // 退出：两条文字飞行都结束后同一帧恢复源卡片两行字，避免歌手名晚一步。
+            vm.detailTextHiddenKey = null
+            vm.detailArtistTextHiddenKey = null
             tgtTitle = null
             tgtArtist = null
         }
