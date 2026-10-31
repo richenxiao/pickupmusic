@@ -98,6 +98,8 @@ internal data class AlbumOverlaySpec(
     /** 播放页跨窗口入口：详情封面用这张曲目；飞行期间先隐藏，落定再显示。 */
     val coverTrackId: Long? = null,
     val coverHidden: Boolean = false,
+    /** 无起点退出：详情内容整体 alpha（与 scrim 同步），直接作用在 LazyColumn 上。 */
+    val contentAlpha: Float = 1f,
     /** 详情封面在屏幕坐标下的矩形（主窗口手写飞行层的落点）。 */
     val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     val onTitleAnchor: (TextAnchor) -> Unit,

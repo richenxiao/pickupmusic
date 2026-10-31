@@ -1480,7 +1480,7 @@ internal fun AlbumDetail(
         modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
             scaleX = pageScale
             scaleY = pageScale
-            alpha = pageAlpha
+            alpha = pageAlpha * (overlay?.contentAlpha ?: 1f)
         },
         // v1.3.3b: 专辑页顶部收紧——原共用 screenPadding(top=22)+spacedBy16,返回键和
         // 封面距状态栏过远,上方大片空白。专辑页专用 padding top=10 + spacedBy 12。

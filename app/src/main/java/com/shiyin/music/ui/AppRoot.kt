@@ -3973,7 +3973,7 @@ private fun DetailOverlayHost(
     var hostOriginScreen by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var manualBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var manualActive by remember { mutableStateOf(false) }
-    var coverHidden by remember { mutableStateOf(false) }
+    var manualLandedRef by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     var manualStart by remember { mutableStateOf(false) }
     // 用 composable 动画而不是 LaunchedEffect 里的 Animatable：前者会跟随系统
     // 动画缩放，10x 连拍时飞行才真的慢下来（否则验收不可信）。
@@ -4012,17 +4012,14 @@ private fun DetailOverlayHost(
             manualStart = false
             manualBmp = null
             // 无起点退出由整层淡出接管，这里不要单独隐藏封面。
-            coverHidden = false
             return@LaunchedEffect
         }
         if (!ref.manualCover) {
             manualActive = false
             manualStart = false
-            coverHidden = false
             manualBmp = null
             return@LaunchedEffect
         }
-        coverHidden = true
         tgtCover = null
         manualBmp = null
         manualActive = false
@@ -4035,7 +4032,8 @@ private fun DetailOverlayHost(
                 }
         }
         if (manualBmp == null || vm.playerCoverRectScreen == null) {
-            coverHidden = false
+            // 没法手写飞行：直接显示详情封面。
+            manualLandedRef = ref
             return@LaunchedEffect
         }
         // 先把飞行层放在起点；等一帧让它在主窗口就位，再同帧隐藏 sheet 封面并立即起飞。
@@ -4045,7 +4043,7 @@ private fun DetailOverlayHost(
         }
         if (tgtCover == null) {
             manualActive = false
-            coverHidden = false
+            manualLandedRef = ref
             return@LaunchedEffect
         }
         androidx.compose.runtime.withFrameNanos { }
@@ -4060,8 +4058,8 @@ private fun DetailOverlayHost(
     LaunchedEffect(manualProgress, manualStart) {
         if (manualStart && manualProgress >= 0.999f) {
             manualActive = false
-            coverHidden = false
             manualStart = false
+            manualLandedRef = shown
         }
     }
 
@@ -4293,12 +4291,14 @@ private fun DetailOverlayHost(
             hostOriginScreen = androidx.compose.ui.geometry.Offset(
                 loc[0] + p.x, loc[1] + p.y,
             )
-        }.graphicsLayer { alpha = wholeExitAlpha }
+        }
     ) {
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = scrim.value }
+                .graphicsLayer {
+                    alpha = scrim.value * (if (noSourceExiting) wholeExitAlpha else 1f)
+                }
                 .background(c.bg)
         )
         Box(
@@ -4338,7 +4338,10 @@ private fun DetailOverlayHost(
                         artistHidden = detailSideTextHidden && current.artistFlies,
                         artistFlies = current.artistFlies,
                         coverTrackId = current.coverTrackId,
-                        coverHidden = coverHidden,
+                        // 手写飞行未落定前从第一帧就隐藏详情封面（避免进入闪一帧）；
+                        // 落定引用相同才显示。
+                        coverHidden = current.manualCover && manualLandedRef !== current,
+                        contentAlpha = if (noSourceExiting) wholeExitAlpha else 1f,
                         onCoverAnchor = { tgtCover = it },
                         onTitleAnchor = { tgtTitle = it },
                         onArtistAnchor = { tgtArtist = it },
@@ -4440,14 +4443,9 @@ private fun DetailOverlayHost(
         // 详情标题的可用宽度（LazyColumn 左右各 20dp）：文字飞行按终点约束布局一次。
         val titleContentWidthPx = with(flyerDensity) { (flyerScreenWDp - 40).dp.toPx() }
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
-            Box(
-                with(sharedScope) {
-                    Modifier.renderInSharedTransitionScopeOverlay(
-                        zIndexInOverlay = 5f,
-                        renderInOverlay = { true },
-                    )
-                }
-            ) {
+            // 文字飞行层留在普通内容层：共享封面在 overlay 上层，
+            // 会从文字上方掠过，字体不会盖住封面（用户："字体不要掠过封面"）。
+            Box {
                 TextFlyer(
                     label = "title",
                     src = vm.homeTitleAnchor!!,
@@ -4465,14 +4463,7 @@ private fun DetailOverlayHost(
             }
         }
         if (showArtistFlyer && tgtArtist != null && vm.homeArtistAnchor != null) {
-            Box(
-                with(sharedScope) {
-                    Modifier.renderInSharedTransitionScopeOverlay(
-                        zIndexInOverlay = 6f,
-                        renderInOverlay = { true },
-                    )
-                }
-            ) {
+            Box {
                 TextFlyer(
                     label = "artist",
                     src = vm.homeArtistAnchor!!,
