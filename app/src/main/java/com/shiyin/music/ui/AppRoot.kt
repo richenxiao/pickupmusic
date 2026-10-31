@@ -3963,15 +3963,36 @@ private fun DetailOverlayHost(
         label = "manualCoverFlight",
     )
 
+    // 无起点退出（播放页入口）：没有可飞的源封面，按定稿整层淡出：
+    // 延迟 0.2d 开始，0.5d 线性/标准淡完；不飞封面、不逐元素退场。
+    var wholeExitStarted by remember { mutableStateOf(false) }
+    val wholeExitAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (wholeExitStarted) 0f else 1f,
+        animationSpec = tween(
+            (Motion.FlightMs * 0.5f).toInt(),
+            easing = Motion.Standard,
+        ),
+        label = "wholeNoSourceExit",
+    )
+    LaunchedEffect(shown?.flightKey, open?.flightKey) {
+        val s = shown
+        if (s != null && open == null && s.manualCover) {
+            wholeExitStarted = false
+            kotlinx.coroutines.delay((Motion.FlightMs * 0.2f).toLong())
+            wholeExitStarted = true
+        } else {
+            wholeExitStarted = false
+        }
+    }
+
     LaunchedEffect(open?.flightKey, open?.manualCover) {
         val ref = open
         if (ref == null) {
             manualActive = false
             manualStart = false
             manualBmp = null
-            // 播放页入口没有共享源：退出第一帧起隐藏详情封面，
-            // 否则 visible=false 的共享元素会原地留着等覆盖层移除（实测残留约 2s）。
-            coverHidden = shown?.manualCover == true
+            // 无起点退出由整层淡出接管，这里不要单独隐藏封面。
+            coverHidden = false
             return@LaunchedEffect
         }
         if (!ref.manualCover) {
@@ -4033,12 +4054,21 @@ private fun DetailOverlayHost(
     // 文字飞行：标题/歌手各飞各的（音乐库专辑行只有标题有对应文字，副标题不飞）。
     LaunchedEffect(open) {
         val d = Motion.FlightMs
+        // 文字进度也按系统动画缩放：否则 10x/系统缩放≠1 时文字会先到终点，
+        // 与封面脱节（"半路渲染"）。封面飞行由 composable 动画自动缩放。
+        val motionScale = android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ).coerceAtLeast(0f)
+        val textDur = (d * motionScale).toInt().coerceAtLeast(1)
         if (open != null) {
             tgtTitle = null
             tgtArtist = null
             // 覆盖层一打开就隐藏详情端两行字：不能等锚点稳定后才隐藏，
             // 否则封面还在飞时目的地已经显示真实标题（进入"错乱/半路渲染"）。
-            detailSideTextHidden = true
+            // 播放页入口没有文字飞行，不要隐藏（由整层淡出处理）。
+            if (open?.manualCover != true) detailSideTextHidden = true
             kotlinx.coroutines.withTimeoutOrNull(400L) {
                 androidx.compose.runtime.snapshotFlow {
                     tgtTitle != null && vm.homeTitleAnchor != null
@@ -4066,14 +4096,14 @@ private fun DetailOverlayHost(
                     if (stableFrames >= 3) break
                 }
             }
-            detailSideTextHidden = true
+            if (open?.manualCover != true) detailSideTextHidden = true
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = open.flightKey
                     titleProgress.snapTo(0f)
                     showTitleFlyer = true
             launch {
-                titleProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+                titleProgress.animateTo(1f, tween(textDur, easing = Motion.Standard))
                 showTitleFlyer = false
             }
                 }
@@ -4082,7 +4112,7 @@ private fun DetailOverlayHost(
                     artistProgress.snapTo(0f)
                     showArtistFlyer = true
                     launch {
-                        artistProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+                        artistProgress.animateTo(1f, tween(textDur, easing = Motion.Standard))
                         showArtistFlyer = false
                     }
                 }
@@ -4096,14 +4126,15 @@ private fun DetailOverlayHost(
             val closing = shown!!
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
-            detailSideTextHidden = true
+            // 播放页入口没有文字飞行：不隐藏详情文字，交给整层淡出。
+            detailSideTextHidden = !closing.manualCover
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = closing.flightKey
                     titleProgress.snapTo(1f)
                     showTitleFlyer = true
                     launch {
-                        titleProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+                        titleProgress.animateTo(0f, tween(textDur, easing = Motion.Standard))
                         showTitleFlyer = false
                     }
                 }
@@ -4112,7 +4143,7 @@ private fun DetailOverlayHost(
                     artistProgress.snapTo(1f)
                     showArtistFlyer = true
                     launch {
-                        artistProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+                        artistProgress.animateTo(0f, tween(textDur, easing = Motion.Standard))
                         showArtistFlyer = false
                     }
                 }
@@ -4172,14 +4203,15 @@ private fun DetailOverlayHost(
             }
             phase = com.shiyin.music.ui.OverlayPhase.Exiting
             val exitingRef = shown!!
-            // 播放页入口没有共享源：退出第一帧就隐藏详情封面，且不等待
-            // isTransitionActive（没有共享转场，等它只会白等最多 1.5s）。
+            // 播放页入口没有共享源：整层淡出（延迟 0.2d + 0.5d），不飞封面、
+            // 不逐元素退场；也不等待不存在的 isTransitionActive。
             val noSourceCover = exitingRef.manualCover
-            if (noSourceCover) coverHidden = true
             vm.detailBusy = true
             launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
-            kotlinx.coroutines.delay(d + 80L)
-            if (!noSourceCover) {
+            if (noSourceCover) {
+                kotlinx.coroutines.delay((d * 0.7f).toLong() + 40L)
+            } else {
+                kotlinx.coroutines.delay(d + 80L)
                 kotlinx.coroutines.withTimeoutOrNull(1500L) {
                     androidx.compose.runtime.snapshotFlow { sharedScope.isTransitionActive }
                         .first { !it }
@@ -4197,14 +4229,18 @@ private fun DetailOverlayHost(
     }
 
     val current = shown ?: return
+    // 无起点退出时不要逐元素/scrim 各自退场，统一由 wholeExitAlpha 整层淡出。
+    val noSourceExiting = open == null && current.manualCover
+    val visualPhase = if (noSourceExiting)
+        com.shiyin.music.ui.OverlayPhase.Idle else phase
     val scrim = remember {
         androidx.compose.animation.core.Animatable(
-            if (phase == com.shiyin.music.ui.OverlayPhase.Entering) 0f else 1f
+            if (visualPhase == com.shiyin.music.ui.OverlayPhase.Entering) 0f else 1f
         )
     }
-    LaunchedEffect(phase) {
+    LaunchedEffect(visualPhase) {
         val d = Motion.FlightMs
-        when (phase) {
+        when (visualPhase) {
             com.shiyin.music.ui.OverlayPhase.Entering -> {
                 scrim.snapTo(0f)
                 scrim.animateTo(
@@ -4237,7 +4273,7 @@ private fun DetailOverlayHost(
             hostOriginScreen = androidx.compose.ui.geometry.Offset(
                 loc[0] + p.x, loc[1] + p.y,
             )
-        }
+        }.graphicsLayer { alpha = wholeExitAlpha }
     ) {
         Box(
             Modifier
@@ -4274,7 +4310,8 @@ private fun DetailOverlayHost(
                     overlay = com.shiyin.music.ui.AlbumOverlaySpec(
                         coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
-                        phase = phase,
+                        phase = visualPhase,
+                        noSourceExit = noSourceExiting,
                         titleHidden = detailSideTextHidden,
                         artistHidden = detailSideTextHidden,
                         artistFlies = current.artistFlies,

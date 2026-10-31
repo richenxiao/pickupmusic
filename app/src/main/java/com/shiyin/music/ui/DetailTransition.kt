@@ -93,6 +93,8 @@ internal data class AlbumOverlaySpec(
     val artistHidden: Boolean,
     /** home 入口的歌手名在飞：详情歌手名不要套 Staggered（位移会污染锚点）。 */
     val artistFlies: Boolean = false,
+    /** 无起点退出（播放页入口）：整层淡出，返回键不再提层，跟随整体 alpha。 */
+    val noSourceExit: Boolean = false,
     /** 播放页跨窗口入口：详情封面用这张曲目；飞行期间先隐藏，落定再显示。 */
     val coverTrackId: Long? = null,
     val coverHidden: Boolean = false,

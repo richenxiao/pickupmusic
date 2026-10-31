@@ -1496,7 +1496,7 @@ internal fun AlbumDetail(
         item {
             Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
                 Box(
-                    if (overlay != null)
+                    if (overlay != null && !overlay.noSourceExit)
                         with(sharedScope) {
                             // 飞行期间把返回键提进共享元素 overlay 的更高层，
                             // 保证它始终压在封面之上（定稿规格第七节）。
