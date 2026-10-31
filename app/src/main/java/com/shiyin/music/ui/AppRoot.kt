@@ -3965,7 +3965,16 @@ private fun DetailOverlayHost(
 
     LaunchedEffect(open?.flightKey, open?.manualCover) {
         val ref = open
-        if (ref == null || !ref.manualCover) {
+        if (ref == null) {
+            manualActive = false
+            manualStart = false
+            manualBmp = null
+            // 播放页入口没有共享源：退出第一帧起隐藏详情封面，
+            // 否则 visible=false 的共享元素会原地留着等覆盖层移除（实测残留约 2s）。
+            coverHidden = shown?.manualCover == true
+            return@LaunchedEffect
+        }
+        if (!ref.manualCover) {
             manualActive = false
             manualStart = false
             coverHidden = false
@@ -4157,12 +4166,19 @@ private fun DetailOverlayHost(
                 return@LaunchedEffect
             }
             phase = com.shiyin.music.ui.OverlayPhase.Exiting
+            val exitingRef = shown!!
+            // 播放页入口没有共享源：退出第一帧就隐藏详情封面，且不等待
+            // isTransitionActive（没有共享转场，等它只会白等最多 1.5s）。
+            val noSourceCover = exitingRef.manualCover
+            if (noSourceCover) coverHidden = true
             vm.detailBusy = true
             launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
             kotlinx.coroutines.delay(d + 80L)
-            kotlinx.coroutines.withTimeoutOrNull(1500L) {
-                androidx.compose.runtime.snapshotFlow { sharedScope.isTransitionActive }
-                    .first { !it }
+            if (!noSourceCover) {
+                kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                    androidx.compose.runtime.snapshotFlow { sharedScope.isTransitionActive }
+                        .first { !it }
+                }
             }
             shown = null
             phase = com.shiyin.music.ui.OverlayPhase.Idle

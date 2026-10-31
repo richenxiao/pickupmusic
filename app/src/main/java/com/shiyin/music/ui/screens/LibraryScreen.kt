@@ -1552,6 +1552,11 @@ internal fun AlbumDetail(
                 Box(
                     with(sharedScope) {
                         Modifier
+                            // 必须放在最外层：放在 background 之后只盖住图片、
+                            // 槽底 barColor 仍会露成白色空框（实测退出残留）。
+                            .graphicsLayer {
+                                alpha = if (overlay?.coverHidden == true) 0f else 1f
+                            }
                             .fillMaxWidth(0.75f)
                             .then(
                                 if (slotRatio != null && slotRatio != 1f)
@@ -1587,11 +1592,7 @@ internal fun AlbumDetail(
                             // 用户要的是关掉，不是隐藏。⇒ 直接删。
                             .clip(RoundedCornerShape(16.dp))
                             .background(barColor)
-                            // 播放页跨窗口入口：飞行期间隐藏详情封面，由主窗口手写
-                            // 飞行层接管；同时回报屏幕矩形作为落点。
-                            .graphicsLayer {
-                                alpha = if (overlay?.coverHidden == true) 0f else 1f
-                            }
+                            // 播放页跨窗口入口：回报屏幕矩形作为手写飞行层落点。
                             .onGloballyPositioned { coords ->
                                 if (overlay != null) {
                                     val p = coords.positionInWindow()
