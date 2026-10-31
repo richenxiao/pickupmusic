@@ -1494,19 +1494,21 @@ internal fun AlbumDetail(
         // v4.3 so the album's edit entry sits with the action buttons, not the
         // chrome. (The old right-side ⋮ only toggled text sort.)
         item {
-            Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
-                Box(
-                    if (overlay != null && !overlay.noSourceExit)
-                        with(sharedScope) {
-                            // 飞行期间把返回键提进共享元素 overlay 的更高层，
-                            // 保证它始终压在封面之上（定稿规格第七节）。
-                            Modifier.renderInSharedTransitionScopeOverlay(
-                                zIndexInOverlay = 10f,
-                                renderInOverlay = { true },
-                            )
-                        }
-                    else Modifier
-                ) {
+            Box(
+                if (overlay != null && !overlay.noSourceExit)
+                    with(sharedScope) {
+                        // 飞行期间把返回键提进共享元素 overlay 的更高层，
+                        // 保证它始终压在封面之上（定稿规格第七节）。
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 10f,
+                            renderInOverlay = { true },
+                        )
+                    }
+                else Modifier
+            ) {
+                // ⚠️ Staggered 必须放在提层 Box 的内部：放在外面时退出淡出
+                // 作用不到被提到 overlay 的返回键，它会在详情消失后仍留一段。
+                Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

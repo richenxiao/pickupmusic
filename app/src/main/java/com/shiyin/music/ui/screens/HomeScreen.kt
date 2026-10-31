@@ -372,7 +372,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                     vm.albumArtistLabel(vm.albumOrder(key)),
                                     style = body(11f, FontWeight.Medium, artistColor),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = artistMod.then(Modifier.offset(y = (-4).dp)),
+                                    modifier = Modifier.offset(y = (-4).dp).then(artistMod),
                                 )
                             }
                         }
@@ -498,7 +498,7 @@ private fun DailyRecommendSection(vm: MainViewModel, sharedScope: androidx.compo
                         vm.albumArtistLabel(vm.albumOrder(key)),
                         style = body(11f, FontWeight.Medium, artistColor),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = artistMod.then(Modifier.offset(y = (-4).dp)),
+                        modifier = Modifier.offset(y = (-4).dp).then(artistMod),
                     )
                 }
             }

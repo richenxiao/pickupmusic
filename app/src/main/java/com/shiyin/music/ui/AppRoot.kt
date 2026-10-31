@@ -3879,12 +3879,24 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
     val target = pages.indexOf(vm.tab).coerceAtLeast(0)
     val c = LocalOrganic.current
 
-    // 2026-10-30 定稿：三张卡片一整条胶片，由同一个页码偏移量驱动。
-    // 每页 translationX = (i - offset) * 屏宽；中途重定向时 Animatable 从当前值继续。
-    val pageOffset = remember { Animatable(target.toFloat()) }
+    // 2026-10-31 用户反馈：整条胶片会把中间页也滑过屏幕（首页→音乐库会
+    // 路过搜索页，看起来有残影）。改回"只让 from/to 两页参与"：
+    // 两页同向同速整屏交接，其余页停在 ±3 屏宽外，不进入视口。
+    var from by remember { mutableIntStateOf(target) }
+    var to by remember { mutableIntStateOf(target) }
+    val t = remember { Animatable(1f) }
     LaunchedEffect(target) {
-        pageOffset.animateTo(
-            targetValue = target.toFloat(),
+        if (target == to && t.value >= 1f) return@LaunchedEffect
+        val visible = if (t.value >= 0.5f) to else from
+        if (visible == target) {
+            from = target; to = target; t.snapTo(1f)
+            return@LaunchedEffect
+        }
+        from = visible
+        to = target
+        t.snapTo(0f)
+        t.animateTo(
+            targetValue = 1f,
             animationSpec = tween(Motion.TabSwitchMs, easing = Motion.Standard),
         )
     }
@@ -3895,11 +3907,19 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
             Box(
                 Modifier
                     .fillMaxSize()
-                    // ⚠️ 必须在 layer lambda **内部**读 pageOffset.value：这样只是重绘，
+                    // ⚠️ 必须在 layer lambda **内部**读 t.value：这样只是重绘，
                     // 不会每帧重组整个页面树。
                     .graphicsLayer {
-                        translationX = (i - pageOffset.value) * w
+                        val d = if (to >= from) 1f else -1f
+                        translationX = when {
+                            i == to && i == from -> 0f
+                            i == to -> d * w * (1f - t.value)
+                            i == from -> -d * w * t.value
+                            // 中间页/其余页停在屏幕外，不经过视口。
+                            else -> d * w * 3f
+                        }
                     }
+                    .zIndex(if (i == to) 2f else if (i == from) 1f else 0f)
             ) {
                 // 每页自带不透明底：两页并排滑动时，底下那页不能透出来。
                 Box(Modifier.fillMaxSize().background(c.bg)) {
@@ -4313,7 +4333,9 @@ private fun DetailOverlayHost(
                         phase = visualPhase,
                         noSourceExit = noSourceExiting,
                         titleHidden = detailSideTextHidden,
-                        artistHidden = detailSideTextHidden,
+                        // 音乐库入口歌手名不飞：不要跟着标题一起隐藏，
+                        // 否则要等标题飞完才出现（用户实测"渲染很慢/卡卡的"）。
+                        artistHidden = detailSideTextHidden && current.artistFlies,
                         artistFlies = current.artistFlies,
                         coverTrackId = current.coverTrackId,
                         coverHidden = coverHidden,
