@@ -3958,6 +3958,8 @@ private fun DetailOverlayHost(
     val open = vm.openedDetail
     var shown by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     var phase by remember { mutableStateOf(com.shiyin.music.ui.OverlayPhase.Idle) }
+    // 歌手页→专辑的详情栈：专辑退出后把底层歌手页提升为前台，但不重播进入动画。
+    var promotedRef by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     val colorProgress = remember { androidx.compose.animation.core.Animatable(0f) }
     // 独立文字飞行层：终点字号渲染 + scale 缩放 + 颜色插值（sharedElement 对文字会重排）。
     var tgtTitle by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
@@ -3989,6 +3991,7 @@ private fun DetailOverlayHost(
     var hostOriginRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var manualBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var manualActive by remember { mutableStateOf(false) }
+    var manualReversed by remember { mutableStateOf(false) }
     var manualLandedRef by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     var manualStart by remember { mutableStateOf(false) }
     // 用 composable 动画而不是 LaunchedEffect 里的 Animatable：前者会跟随系统
@@ -4043,9 +4046,12 @@ private fun DetailOverlayHost(
         val ref = open
         android.util.Log.d("FlyDebug", "manualEffect ref=${ref?.flightKey} manual=${ref?.manualCover} coverTrack=${ref?.coverTrackId}")
         if (ref == null) {
-            manualActive = false
-            manualStart = false
-            manualBmp = null
+            // 专辑→歌手页的返回飞行也复用这套 Canvas；不要在关详情时把它清掉。
+            if (!vm.artistReturnFlight && !vm.detailPromoteBehind) {
+                manualActive = false
+                manualStart = false
+                manualBmp = null
+            }
             // 无起点退出由整层淡出接管，这里不要单独隐藏封面。
             return@LaunchedEffect
         }
@@ -4136,13 +4142,43 @@ private fun DetailOverlayHost(
         android.util.Log.d("FlyDebug", "reverse START src=$src tgt=$tgt")
     }
 
+    // 专辑→歌手页：从专辑大封面飞回歌手页那张专辑卡（目标矩形在打开时已存）。
+    LaunchedEffect(vm.artistReturnFlight) {
+        if (!vm.artistReturnFlight) return@LaunchedEffect
+        val srcAlbum = tgtCover
+        val dstCard = vm.playerCoverRectScreen
+        val track = vm.playerCoverTrackId?.let { vm.trackById(it) }
+        var bmp = track?.let { com.shiyin.music.ui.components.ArtCache.getCachedAnySize(it) }
+        if (bmp == null && track != null) {
+            bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.shiyin.music.ui.components.ArtCache.load(context, track, 1024)
+            }
+        }
+        if (srcAlbum == null || dstCard == null || bmp == null) {
+            vm.artistReturnFlight = false
+            return@LaunchedEffect
+        }
+        manualBmp = bmp
+        manualReversed = true
+        manualActive = true
+        manualStart = false
+        androidx.compose.runtime.withFrameNanos { }
+        vm.detailCoverHiddenByPlayer = true
+        manualStart = true
+        android.util.Log.d("FlyDebug", "artistReturn START $srcAlbum -> $dstCard")
+    }
+
     // 飞行到落点：显示详情封面、撤掉手写飞行层。
     LaunchedEffect(manualProgress, manualStart) {
         if (manualStart && manualProgress >= 0.999f) {
-            android.util.Log.d("FlyDebug", "manualEffect LAND shown=${shown?.flightKey} refEq=${manualLandedRef === shown} reverse=${vm.playerReturnToExistingDetail}")
+            android.util.Log.d("FlyDebug", "manualEffect LAND shown=${shown?.flightKey} refEq=${manualLandedRef === shown} reverse=${vm.playerReturnToExistingDetail} artistReturn=${vm.artistReturnFlight}")
             manualActive = false
             manualStart = false
-            if (vm.playerReturnToExistingDetail) {
+            if (vm.artistReturnFlight) {
+                vm.artistReturnFlight = false
+                manualReversed = false
+                // 详情即将被移除；保持封面隐藏直到提升歌手页，避免大封面又闪一下。
+            } else if (vm.playerReturnToExistingDetail) {
                 vm.detailCoverHiddenByPlayer = false
                 vm.playerReturnToExistingDetail = false
             } else {
@@ -4228,7 +4264,7 @@ private fun DetailOverlayHost(
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
             // 播放页入口没有文字飞行：不隐藏详情文字，交给整层淡出。
-            detailSideTextHidden = !closing.manualCover
+            detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = closing.flightKey
@@ -4261,6 +4297,14 @@ private fun DetailOverlayHost(
         val d = Motion.FlightMs
         val target = open
         if (target != null) {
+            if (promotedRef != null && promotedRef!!.flightKey == target.flightKey) {
+                promotedRef = null
+                shown = target
+                phase = com.shiyin.music.ui.OverlayPhase.Idle
+                vm.detailSurfaceActive = true
+                vm.detailBusy = false
+                return@LaunchedEffect
+            }
             if (vm.detailInstantClose) {
                 vm.detailInstantClose = false
                 shown = null
@@ -4309,7 +4353,9 @@ private fun DetailOverlayHost(
             artistExitStarted = exitingRef.type == com.shiyin.music.ui.DetailType.Artist
             // 播放页入口没有共享源：整层淡出（延迟 0.2d + 0.5d），不飞封面、
             // 不逐元素退场；也不等待不存在的 isTransitionActive。
-            val noSourceCover = exitingRef.manualCover
+            // 播放页入口没有共享源：整层淡出。歌手页返回虽然也是手写封面，
+            // 但专辑要等封面飞回卡片后再移除，走正常退场时长。
+            val noSourceCover = exitingRef.manualCover && !vm.detailPromoteBehind
             android.util.Log.d("FlyDebug", "exit open=null shown=${exitingRef.flightKey} manual=${exitingRef.manualCover} noSource=$noSourceCover")
             vm.detailBusy = true
             launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
@@ -4339,12 +4385,26 @@ private fun DetailOverlayHost(
             vm.detailFlightKey = null
             vm.detailArtistTextHiddenKey = null
             detailSideTextHidden = false
+            // 详情栈底层：专辑退场完成后把歌手页提升为前台（同一份页面，不再播进入动画）。
+            val behind = vm.detailBehind
+            if (behind != null && vm.detailPromoteBehind) {
+                vm.detailPromoteBehind = false
+                vm.detailBehind = null
+                promotedRef = behind
+                shown = behind
+                phase = com.shiyin.music.ui.OverlayPhase.Idle
+                vm.openedDetail = behind
+                vm.detailSurfaceActive = true
+                vm.detailBusy = false
+                vm.detailFlightKey = null
+                vm.detailArtistColorKey = behind.id
+            }
         }
     }
 
     val current = shown ?: return
     // 无起点退出时不要逐元素/scrim 各自退场，统一由 wholeExitAlpha 整层淡出。
-    val noSourceExiting = open == null && current.manualCover
+    val noSourceExiting = open == null && current.manualCover && !vm.detailPromoteBehind
     val visualPhase = if (noSourceExiting)
         com.shiyin.music.ui.OverlayPhase.Idle else phase
     val scrim = remember {
@@ -4391,6 +4451,26 @@ private fun DetailOverlayHost(
             hostOriginRoot = androidx.compose.ui.geometry.Offset(rb.left, rb.top)
         }
     ) {
+        // 详情栈底层歌手页：专辑覆盖层在其上方，scrim 淡入/淡出时露出的就是歌手页本身。
+        val behindDetail = vm.detailBehind
+        if (behindDetail != null && behindDetail.type == com.shiyin.music.ui.DetailType.Artist) {
+            com.shiyin.music.ui.screens.ArtistDetail(
+                vm,
+                behindDetail.id,
+                sharedScope,
+                overlay = com.shiyin.music.ui.ArtistOverlaySpec(
+                    heroKey = com.shiyin.music.ui.homeCoverKey(behindDetail.flightKey),
+                    visible = true,
+                    phase = com.shiyin.music.ui.OverlayPhase.Idle,
+                    titleHidden = false,
+                    startWidthPx = behindDetail.startWidthPx,
+                    startRadiusDp = behindDetail.startRadiusDp,
+                    contentAlpha = 1f,
+                    onTitleAnchor = {},
+                    onBack = {},
+                ),
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()
@@ -4497,10 +4577,12 @@ private fun DetailOverlayHost(
                 }
             ) {
                 Canvas(Modifier.fillMaxSize()) {
-                    val l = srcRect.left + (tgt.left - srcRect.left) * p - origin.x
-                    val t = srcRect.top + (tgt.top - srcRect.top) * p - origin.y
-                    val r = srcRect.right + (tgt.right - srcRect.right) * p - origin.x
-                    val b = srcRect.bottom + (tgt.bottom - srcRect.bottom) * p - origin.y
+                    val fromRect = if (manualReversed) tgt else srcRect
+                    val toRect = if (manualReversed) srcRect else tgt
+                    val l = fromRect.left + (toRect.left - fromRect.left) * p - origin.x
+                    val t = fromRect.top + (toRect.top - fromRect.top) * p - origin.y
+                    val r = fromRect.right + (toRect.right - fromRect.right) * p - origin.x
+                    val b = fromRect.bottom + (toRect.bottom - fromRect.bottom) * p - origin.y
                     val radius = 16.dp.toPx()
                     val path = androidx.compose.ui.graphics.Path().apply {
                         addRoundRect(

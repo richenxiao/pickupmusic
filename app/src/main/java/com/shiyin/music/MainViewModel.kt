@@ -1153,6 +1153,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // 与 albumKey/plId/artistKey 的路由语义严格分开：覆盖层不切 tab、不写这些 key。
     /** 当前要显示的详情；null = 关闭（退出动画期间由 AppRoot 的本地 shown 保留）。 */
     var openedDetail by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+    /** 详情栈底层：歌手页 → 专辑时保留歌手页，专辑退出后再提升为前台。 */
+    var detailBehind by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+    var detailPromoteBehind by mutableStateOf(false)
+    /** 专辑→歌手页返回：封面从专辑大图飞回歌手页那张专辑卡。 */
+    var artistReturnFlight by mutableStateOf(false)
     /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。 */
     var detailBusy by mutableStateOf(false)
     /** 覆盖层"占据详情面"的整个生命周期（含退出动画），音乐库据此不再组合第二份详情。 */
@@ -1200,12 +1205,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         manualCover: Boolean = false,
         artistFlies: Boolean = false,
         manualNoSheet: Boolean = false,
+        behind: com.shiyin.music.ui.DetailRef? = null,
     ) {
         if (detailBusy || openedDetail != null) {
             android.util.Log.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
             return
         }
         android.util.Log.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
+        detailBehind = behind
+        detailPromoteBehind = false
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
         albumEdit = false
         albumEditText = false
@@ -1358,6 +1366,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             coverTrackId = first.id,
             manualCover = true,
             manualNoSheet = true,
+            behind = artist,
         )
         // openDetailInternal 会清掉上一轮的锚点，这里再写回本卡片。
         homeTitleAnchor = titleAnchor
@@ -1380,6 +1389,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画（有返回栈先回栈）。 */
     fun requestCloseDetail() {
         if (detailBusy) return
+        if (detailBehind != null) {
+            detailPromoteBehind = true
+            artistReturnFlight = true
+            openedDetail = null
+            return
+        }
         val back = detailReturnTo
         if (back != null) {
             detailReturnTo = null

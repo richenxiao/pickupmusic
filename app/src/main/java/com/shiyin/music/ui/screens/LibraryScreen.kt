@@ -2440,7 +2440,18 @@ internal fun ArtistDetail(
         //    不再因歌手名高低导致短名按钮错位); 热门 c.bg 顶部留 52dp 给按钮下半(一半写真一半内容) ──
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(
+                // 写真在共享 overlay 里（z=0）；按钮/歌曲列表/专辑卡必须压在写真上，
+                // 不能反过来被写真盖住。整列内容提到 z=2。
+                if (overlay != null && sharedScope != null)
+                    with(sharedScope) {
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 2f,
+                            renderInOverlay = { true },
+                        )
+                    }
+                else Modifier
+            ),
             contentPadding = PaddingValues(top = artistHeroH, bottom = 130.dp),
         ) {
             item {
@@ -2506,6 +2517,15 @@ internal fun ArtistDetail(
                             Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).clickable {
                                 // 歌手页 → 专辑：手写封面从这张卡飞到专辑详情顶部，返回栈仍回歌手页。
                                 if (overlay != null) {
+                                    // 详情栈底层会用同一份歌手页，先把滚动位置写回快照。
+                                    vm.saveArtistUiState(
+                                        name,
+                                        com.shiyin.music.ui.ArtistUiState(
+                                            showAllAlbums, songCap,
+                                            listState.firstVisibleItemIndex,
+                                            listState.firstVisibleItemScrollOffset,
+                                        ),
+                                    )
                                     val r = cardCoverRect
                                     val a = cardTitleAnchor
                                     if (r != null && a != null) {
@@ -2518,6 +2538,12 @@ internal fun ArtistDetail(
                                 CoverArt(
                                     firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38,
                                     modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
+                                        // 专辑开着时这张卡在底层，封面/标题由飞行层承载，避免双份。
+                                        .graphicsLayer {
+                                            alpha = if (vm.detailFlightKey == "artist-album-$albKey" &&
+                                                vm.openedDetail != null
+                                            ) 0f else 1f
+                                        }
                                         .onGloballyPositioned { coords ->
                                             val p = coords.positionInWindow()
                                             val loc = IntArray(2)
@@ -2534,12 +2560,16 @@ internal fun ArtistDetail(
                                     style = body(12.5f, FontWeight.Bold, c.text),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.onGloballyPositioned { coords ->
-                                        val b = coords.boundsInRoot()
-                                        cardTitleAnchor = com.shiyin.music.ui.TextAnchor(
-                                            b.left, b.top, b.width, b.height, 12.5f,
-                                        )
-                                    },
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            alpha = if (vm.detailTextHiddenKey == "artist-album-$albKey") 0f else 1f
+                                        }
+                                        .onGloballyPositioned { coords ->
+                                            val b = coords.boundsInRoot()
+                                            cardTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                                b.left, b.top, b.width, b.height, 12.5f,
+                                            )
+                                        },
                                 )
                                 Text("${ts.size} 首", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.offset(y = (-4).dp))
                             }
@@ -2558,7 +2588,12 @@ internal fun ArtistDetail(
                 .padding(end = 10.dp)
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
-                        Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f)
+                        // 写真在 overlay 里且默认 z=0；按钮必须始终同层且更高，
+                        // 否则过渡结束后回到普通层，会被写真盖住（用户多次反馈）。
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 10f,
+                            renderInOverlay = { true },
+                        )
                     } else Modifier
                 )
                 .graphicsLayer {
@@ -2591,7 +2626,10 @@ internal fun ArtistDetail(
                 .offset(y = with(density) { (sbTopPx - 12.dp.toPx()).toDp() })
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
-                        Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f)
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 10f,
+                            renderInOverlay = { true },
+                        )
                     } else Modifier
                 ),
         ) {
