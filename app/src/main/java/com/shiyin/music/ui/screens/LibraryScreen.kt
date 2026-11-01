@@ -1880,22 +1880,6 @@ internal fun AlbumDetail(
             }
         }
     }
-    // 顶栏渐隐：滚动时播放/收藏按钮不会硬顶在状态栏上，而是淡出到背景里；
-    // 封面同样在顶部柔和淡出（不是被某个列表项切一条硬边）。
-    Box(
-        Modifier
-            .align(Alignment.TopCenter)
-            .fillMaxWidth()
-            .height(overlayStatusTop + 56.dp)
-            .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }
-            .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    0f to c.bg,
-                    0.62f to c.bg,
-                    1f to c.bg.copy(alpha = 0f),
-                )
-            )
-    )
     // 顶栏返回键浮层：滚动时固定，内容从它下方经过。
     Box(
         Modifier
