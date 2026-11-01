@@ -2440,22 +2440,38 @@ internal fun ArtistDetail(
         //    不再因歌手名高低导致短名按钮错位); 热门 c.bg 顶部留 52dp 给按钮下半(一半写真一半内容) ──
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().then(
-                // 写真在共享 overlay 里（z=0）；按钮/歌曲列表/专辑卡必须压在写真上，
-                // 不能反过来被写真盖住。整列内容提到 z=2。
-                if (overlay != null && sharedScope != null)
-                    with(sharedScope) {
-                        Modifier.renderInSharedTransitionScopeOverlay(
-                            zIndexInOverlay = 2f,
-                            renderInOverlay = { true },
-                        )
-                    }
-                else Modifier
-            ),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = artistHeroH, bottom = 130.dp),
         ) {
             item {
-                Column(Modifier.fillMaxWidth().background(c.bg).padding(top = 52.dp, bottom = 4.dp)) {
+                Column(Modifier.fillMaxWidth().background(c.bg).padding(top = if (overlay != null) 16.dp else 52.dp, bottom = 4.dp)) {
+                    // 覆盖层模式仿播放页：写真在上，歌手名/操作按钮/列表在写真下面，
+                    // 不再把名字和按钮叠在写真上。
+                    if (overlay != null) {
+                        Text(
+                            name,
+                            style = body(28f, FontWeight.SemiBold, c.text),
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .graphicsLayer { alpha = if (overlay.titleHidden) 0f else 1f }
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInRoot()
+                                    overlay.onTitleAnchor(
+                                        com.shiyin.music.ui.TextAnchor(
+                                            b.left, b.top, b.width, b.height, 28f,
+                                        )
+                                    )
+                                },
+                        )
+                        Text(
+                            "${artistTracks.size} 首 · ${albums.size} 张专辑",
+                            style = body(13f, FontWeight.Normal, c.n600),
+                            modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+                        )
+                        Box(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 8.dp)) {
+                            ArtistActionBar(vm = vm, name = name, tracks = artistTracks)
+                        }
+                    }
                     Staggered(
                         overlay?.phase, index = 2,
                         total = minOf(4 + artistTracks.size, 12), enabled = overlay != null,
@@ -2580,6 +2596,7 @@ internal fun ArtistDetail(
             item { Spacer(Modifier.height(80.dp)) }
         }
 
+        if (overlay == null) {
         // ── Button: overlay 交界(中心 heroH, 一半写真一半内容); translationY=-progress*heroH 跟内容纸同步滚; 淡出 ──
         // (写真半的 scrim/过渡带已移除——用户不希望看到阴影线)
         Box(
@@ -2598,7 +2615,7 @@ internal fun ArtistDetail(
                 )
                 .graphicsLayer {
                     val f = collapseProgress
-                    alpha = (1f - f).coerceIn(0f, 1f)
+                    alpha = (1f - f).coerceIn(0f, 1f) * (overlay?.contentAlpha ?: 1f)
                     translationY = -f * heroMaxPx
                 },
         ) {
@@ -2612,6 +2629,7 @@ internal fun ArtistDetail(
                 val actionBarTracks = remember(artistTracks) { vm.artistQueue(name) }
                 ArtistActionBar(vm = vm, name = name, tracks = actionBarTracks)
             }
+        }
         }
 
         // ── 4 Toolbar bg(状态栏+toolbar 同步变色淡入) ──
@@ -2631,7 +2649,8 @@ internal fun ArtistDetail(
                             renderInOverlay = { true },
                         )
                     } else Modifier
-                ),
+                )
+                .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f },
         ) {
             Staggered(
                 overlay?.phase, index = 0, total = minOf(4 + artistTracks.size, 12),
@@ -2664,6 +2683,7 @@ internal fun ArtistDetail(
         }
         }
 
+        if (overlay == null) {
         // ── 5 Single Title: 单 Text overlay, graphicsLayer 一镜到底 ──
         // 布局位置=展开(写真左下, Box 中心 heroH-36); graphicsLayer deferred 读 collapseProgress:
         // translationY→顶栏中心, translationX→屏幕水平中心, scale→折叠字号; 全程 alpha=1 无交叉淡入。
@@ -2706,7 +2726,8 @@ internal fun ArtistDetail(
                         }
                     }
                     .graphicsLayer {
-                        alpha = if (overlay?.titleHidden == true) 0f else 1f
+                        alpha = (if (overlay?.titleHidden == true) 0f else 1f) *
+                            (overlay?.contentAlpha ?: 1f)
                         val p = collapseProgress
                         translationY = (titleCollapsedCenterY - titleExpandedCenterY) * p
                         // v1.2.1: titleExpandedCenterX 未测量(≤0,首帧/onGloballyPositioned 未触发)时
@@ -2719,6 +2740,7 @@ internal fun ArtistDetail(
                         scaleY = s
                     },
             )
+        }
         }
     }
     // v1.2.0 #6: 管理归属改 AlertDialog（参考专辑编辑样式，完成键恒显）

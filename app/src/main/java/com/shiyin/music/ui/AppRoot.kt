@@ -4550,7 +4550,8 @@ private fun DetailOverlayHost(
                         // 退出时不再逐元素快淡：整页 alpha 淡出，写真继续飞回。
                         phase = if (phase == com.shiyin.music.ui.OverlayPhase.Exiting)
                             com.shiyin.music.ui.OverlayPhase.Idle else phase,
-                        titleHidden = detailSideTextHidden,
+                        titleHidden = detailSideTextHidden ||
+                            vm.detailTextHiddenKey == current.flightKey,
                         startWidthPx = current.startWidthPx,
                         startRadiusDp = current.startRadiusDp,
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
@@ -4626,17 +4627,24 @@ private fun DetailOverlayHost(
         // 详情标题的可用宽度（LazyColumn 左右各 20dp）：文字飞行按终点约束布局一次。
         val titleContentWidthPx = with(flyerDensity) { (flyerScreenWDp - 40).dp.toPx() }
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
-            // 文字飞行层留在普通内容层：共享封面在 overlay 上层，
-            // 会从文字上方掠过，字体不会盖住封面（用户："字体不要掠过封面"）。
-            Box {
+            // 歌手页的歌曲列表/按钮被提到了共享 overlay（z=2）；文字飞行层若留在
+            // 普通层会被它们盖住（用户看到“只有图片在动”）。歌手名提到 z=6。
+            val flyerLayer = if (current.type == com.shiyin.music.ui.DetailType.Artist)
+                with(sharedScope) {
+                    Modifier.renderInSharedTransitionScopeOverlay(
+                        zIndexInOverlay = 6f,
+                        renderInOverlay = { true },
+                    )
+                }
+            else Modifier
+            Box(flyerLayer) {
                 TextFlyer(
                     label = "title",
                     src = vm.homeTitleAnchor!!,
                     tgt = tgtTitle!!,
                     text = titleText,
                     srcColor = c.text,
-                    tgtColor = if (current.type == com.shiyin.music.ui.DetailType.Artist)
-                        androidx.compose.ui.graphics.Color.White else c.text,
+                    tgtColor = c.text,
                     progress = titleProgress.value,
                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     maxLines = 2,
