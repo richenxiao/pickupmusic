@@ -1115,7 +1115,12 @@ internal fun PlaylistDetail(
     // (showCover=true,歌单跨专辑);大封面为用户手选 or 4 拼 mosaic(跨专辑拼各自封面)。
     LazyColumn(
         modifier = Modifier.fillMaxSize().clipToBounds(),
-        contentPadding = screenPadding,
+        contentPadding = if (overlay != null) PaddingValues(
+            start = 20.dp, end = 20.dp,
+            top = 22.dp + androidx.compose.foundation.layout.WindowInsets.statusBars
+                .asPaddingValues().calculateTopPadding(),
+            bottom = 130.dp,
+        ) else screenPadding,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 顶栏:返回
@@ -1147,14 +1152,16 @@ internal fun PlaylistDetail(
                         Modifier.fillMaxWidth(0.75f).aspectRatio(1f)
                             .then(
                                 if (overlay != null)
-                                    Modifier.sharedElementWithCallerManagedVisibility(
-                                        rememberSharedContentState(key = overlay.coverKey),
-                                        visible = overlay.visible,
-                                        boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                            tween(Motion.FlightMs, easing = Motion.Standard)
-                                        },
-                                        clipInOverlayDuringTransition = requireNotNull(overlayClip),
-                                    )
+                                    if (overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle)
+                                        Modifier.sharedElementWithCallerManagedVisibility(
+                                            rememberSharedContentState(key = overlay.coverKey),
+                                            visible = overlay.visible,
+                                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                                tween(Motion.FlightMs, easing = Motion.Standard)
+                                            },
+                                            clipInOverlayDuringTransition = requireNotNull(overlayClip),
+                                        )
+                                    else Modifier
                                 else Modifier
                             )
                             .shadowLg(RoundedCornerShape(16.dp))
@@ -1475,6 +1482,13 @@ internal fun AlbumDetail(
         }
     }
 
+    // 覆盖层模式下 host 不再加状态栏 padding；把它放进滚动内容的顶部留白，
+    // 这样滚动时留白会随内容滚走，封面可以滚到状态栏下沿（与播放页一致）。
+    val overlayStatusTop = if (overlay != null)
+        androidx.compose.foundation.layout.WindowInsets.statusBars
+            .asPaddingValues().calculateTopPadding()
+    else 0.dp
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
@@ -1487,47 +1501,11 @@ internal fun AlbumDetail(
         // v1.3.5: 顶部 46→10dp(实测反馈"上方还有一片空白行,显得不协调"——要的是
         // 收紧上抬,不是下移)。状态栏的空隙由 AppRoot 的 statusBarsPadding 提供,
         // 这里只留返回键与状态栏的小间距。
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 130.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 62.dp + overlayStatusTop, bottom = 130.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 12: top bar — back only. The ⋮ was moved down next to 播放专辑 per
-        // v4.3 so the album's edit entry sits with the action buttons, not the
-        // chrome. (The old right-side ⋮ only toggled text sort.)
-        item {
-            Box(
-                if (overlay != null && !overlay.noSourceExit)
-                    with(sharedScope) {
-                        // 飞行期间把返回键提进共享元素 overlay 的更高层，
-                        // 保证它始终压在封面之上（定稿规格第七节）。
-                        Modifier.renderInSharedTransitionScopeOverlay(
-                            zIndexInOverlay = 10f,
-                            renderInOverlay = { true },
-                        )
-                    }
-                else Modifier
-            ) {
-                // ⚠️ Staggered 必须放在提层 Box 的内部：放在外面时退出淡出
-                // 作用不到被提到 overlay 的返回键，它会在详情消失后仍留一段。
-                Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BackButton {
-                            if (overlay != null) {
-                                overlay.onBack()
-                            } else {
-                                if (vm.albumEdit) vm.restoreAlbumOrderIfUncommitted(key)
-                                vm.albumKey = null; vm.albumEdit = false
-                                // v1.3.3 返回恢复:下钻层全清则回原 tab;完整退出歌手层则清歌手快照
-                                if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // 12: 顶栏返回键已改为 LazyColumn 外的浮层（见本函数末尾）：
+        // 滚动时它不动，封面/按钮从它下方经过，不会被首项切一条硬边界。
         // 12: large centered cover (~75% width)
         // v1.5.0 封面比例（拍板）：开关关 → 方形槽 + 非方形图 Fit +
         // **固定黑/白**填充（随主题；需求方明确不要取色填充——"取色反而不好看"）；
@@ -1571,14 +1549,16 @@ internal fun AlbumDetail(
                             // 可见性；圆角由自定义 OverlayClip 按当前 Rect 插值。
                             .then(
                                 if (overlay != null)
-                                    Modifier.sharedElementWithCallerManagedVisibility(
-                                        rememberSharedContentState(key = overlay.coverKey),
-                                        visible = overlay.visible,
-                                        boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                            tween(Motion.FlightMs, easing = Motion.Standard)
-                                        },
-                                        clipInOverlayDuringTransition = requireNotNull(overlayClip),
-                                    )
+                                    if (overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle)
+                                        Modifier.sharedElementWithCallerManagedVisibility(
+                                            rememberSharedContentState(key = overlay.coverKey),
+                                            visible = overlay.visible,
+                                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                                tween(Motion.FlightMs, easing = Motion.Standard)
+                                            },
+                                            clipInOverlayDuringTransition = requireNotNull(overlayClip),
+                                        )
+                                    else Modifier
                                 else
                                     Modifier.sharedBounds(
                                         rememberSharedContentState(key = coverSharedKey("alb:$key")),
@@ -1900,6 +1880,53 @@ internal fun AlbumDetail(
             }
         }
     }
+    // 顶栏渐隐：滚动时播放/收藏按钮不会硬顶在状态栏上，而是淡出到背景里；
+    // 封面同样在顶部柔和淡出（不是被某个列表项切一条硬边）。
+    Box(
+        Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(overlayStatusTop + 56.dp)
+            .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to c.bg,
+                    0.62f to c.bg,
+                    1f to c.bg.copy(alpha = 0f),
+                )
+            )
+    )
+    // 顶栏返回键浮层：滚动时固定，内容从它下方经过。
+    Box(
+        Modifier
+            .align(Alignment.TopStart)
+            .statusBarsPadding()
+            .padding(start = 20.dp, top = 10.dp)
+            .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }
+            .then(
+                if (overlay != null && !overlay.noSourceExit)
+                    with(sharedScope) {
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 10f,
+                            renderInOverlay = { true },
+                        )
+                    }
+                else Modifier
+            )
+    ) {
+        Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
+            BackButton {
+                if (overlay != null) {
+                    overlay.onBack()
+                } else {
+                    if (vm.albumEdit) vm.restoreAlbumOrderIfUncommitted(key)
+                    vm.albumKey = null; vm.albumEdit = false
+                    if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
+                }
+            }
+        }
+    }
+    }
 
     // ── 7-D: 文本排序对话框 ────────────────────────────────────────────────
     if (vm.albumEditText) {
@@ -2004,6 +2031,9 @@ private fun Staggered(
     total: Int,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    // 歌手页退出时写真要飞 1d；内容提前 0.3d 淡完会只剩一张写真在空页上。
+    // 歌手页传 0.75，其余页面沿用定稿的 0.3。
+    exitDurF: Float = Motion.ExitStaggerDurF,
     content: @Composable () -> Unit,
 ) {
     if (!enabled || phase == null) {
@@ -2032,7 +2062,7 @@ private fun Staggered(
             }
             com.shiyin.music.ui.OverlayPhase.Exiting -> {
                 val rev = (total - 1 - index).coerceAtLeast(0) * Motion.ExitStaggerGapMs
-                val dur = (d * Motion.ExitStaggerDurF).toInt()
+                val dur = (d * exitDurF).toInt()
                 scope.launch {
                     kotlinx.coroutines.delay(rev)
                     alpha.animateTo(0f, tween(dur, easing = Motion.EmphasizedAccelerate))
@@ -2324,7 +2354,13 @@ internal fun ArtistDetail(
     // 3 Button(overlay 交界, 跟内容纸同步滚 translationY=-progress*heroH, 淡出)
     // 4 Toolbar bg(渐变淡入) + Back button(黑圆淡出)
     // 5 Single Title(overlay, graphicsLayer 一镜到底)
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).clipToBounds()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }
+            .background(c.bg)
+            .clipToBounds()
+    ) {
         val screenW = with(density) { maxWidth.toPx() }
         // 阶段 3c：写真整体从源头像形变；圆角 28/12 → 0 由 OverlayClip 插值。
         val overlayClip = remember(overlay, screenW) {
@@ -2381,19 +2417,23 @@ internal fun ArtistDetail(
                     } else Modifier
                 ),
         ) {
-            if (avatarBmp != null) {
-                Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - collapseProgress * 0.3f }, contentScale = ContentScale.Crop)
-            } else {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.6f))))) {}
+            // 退出时写真内容跟着整页 alpha 淡出：源列表头像（无写真时是首字母圆）
+            // 与详情写真不是同一张图，硬交接会在落点闪一下；淡出变成交叉过渡。
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }) {
+                if (avatarBmp != null) {
+                    Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - collapseProgress * 0.3f }, contentScale = ContentScale.Crop)
+                } else {
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.6f))))) {}
+                }
+                Box(Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.5f to Color.Transparent,
+                        0.75f to Color.Black.copy(alpha = 0.35f * scrimA),
+                        1f to Color.Black.copy(alpha = 0.55f * scrimA),
+                    )
+                )) {}
             }
-            Box(Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.5f to Color.Transparent,
-                    0.75f to Color.Black.copy(alpha = 0.35f * scrimA),
-                    1f to Color.Black.copy(alpha = 0.55f * scrimA),
-                )
-            )) {}
         }
 
         // ── 2 Content: LazyColumn(透明; contentPadding top=heroH→内容恒从 heroH 交界处开始,

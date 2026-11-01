@@ -59,6 +59,8 @@ internal data class ArtistOverlaySpec(
     val titleHidden: Boolean,
     val startWidthPx: Float,
     val startRadiusDp: Float,
+    /** 退出时整页（含背景）淡出到 0；写真在共享 overlay 里继续飞回。 */
+    val contentAlpha: Float = 1f,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )

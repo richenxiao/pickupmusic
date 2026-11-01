@@ -1184,6 +1184,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var playerSheetFaded by mutableStateOf(false)
     /** C：主窗口飞行层已在原位放好，sheet 里的封面可以同帧隐藏了。 */
     var playerCoverHidden by mutableStateOf(false)
+    /** 专辑页→播放页→再点封面：直接飞回**已经开着**的专辑详情，不重建详情。 */
+    var playerReturnToExistingDetail by mutableStateOf(false)
+    /** 上面那条反向飞行期间隐藏详情封面，落定后恢复。 */
+    var detailCoverHiddenByPlayer by mutableStateOf(false)
 
     private fun openDetailInternal(
         type: com.shiyin.music.ui.DetailType,
@@ -1196,7 +1200,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         manualCover: Boolean = false,
         artistFlies: Boolean = false,
     ) {
-        if (detailBusy || openedDetail != null) return
+        if (detailBusy || openedDetail != null) {
+            android.util.Log.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
+            return
+        }
+        android.util.Log.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
         albumEdit = false
         albumEditText = false
@@ -1226,11 +1234,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 开关关闭时完全退回旧的「等 sheet 收起再直显」。
      */
     fun startPlayerCoverFlight(trackId: Long, albumKey: String) {
+        android.util.Log.d(
+            "FlyDebug",
+            "startPlayerCoverFlight track=$trackId album=$albumKey enabled=${com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled} busy=$detailBusy opened=$openedDetail rect=$playerCoverRectScreen trackFound=${trackById(trackId) != null}",
+        )
         if (!com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled) {
             openAlbumAfterPlayerExit(albumKey)
             return
         }
-        if (detailBusy) return
+        // 播放页是从专辑详情里打开的：详情仍在 sheet 后面，别再重开一份。
+        // 重开会在同帧把旧详情抽掉（用户看到的“默认返回/封面消失”就是这条竞态）。
+        val existing = openedDetail
+        if (existing != null &&
+            existing.type == com.shiyin.music.ui.DetailType.Album &&
+            existing.id == albumKey
+        ) {
+            android.util.Log.d("FlyDebug", "player reverse to existing detail id=$albumKey track=$trackId")
+            playerCoverTrackId = trackId
+            playerReturnToExistingDetail = true
+            detailCoverHiddenByPlayer = false
+            playerFlightFading = true
+            playerCoverHidden = false
+            playerSheetFade = 1f
+            playerSheetFaded = false
+            return
+        }
+        if (detailBusy) {
+            android.util.Log.d("FlyDebug", "startPlayerCoverFlight IGNORED busy")
+            return
+        }
         if (openedDetail != null) openedDetail = null
         playerCoverTrackId = trackId
         openDetailInternal(
@@ -1241,6 +1273,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             coverTrackId = trackId,
             manualCover = true,
         )
+        android.util.Log.d("FlyDebug", "startPlayerCoverFlight opened manual=${openedDetail?.manualCover} detail=${openedDetail?.id}")
         if (openedDetail?.manualCover == true) {
             playerFlightFading = true
             playerCoverHidden = false

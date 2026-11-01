@@ -260,6 +260,7 @@ fun PlayerScreen(vm: MainViewModel) {
                                 }
                                 .clickable {
                                     val key = com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId)
+                                    android.util.Log.d("FlyDebug", "player cover click track=${track.id} album=$key enabled=${com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled}")
                                     if (com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled) {
                                         vm.startPlayerCoverFlight(track.id, key)
                                     } else {
