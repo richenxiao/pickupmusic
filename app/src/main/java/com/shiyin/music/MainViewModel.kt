@@ -1199,6 +1199,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         coverTrackId: Long? = null,
         manualCover: Boolean = false,
         artistFlies: Boolean = false,
+        manualNoSheet: Boolean = false,
     ) {
         if (detailBusy || openedDetail != null) {
             android.util.Log.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
@@ -1224,7 +1225,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailFlightKey = flightKey
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
-            coverTrackId, manualCover, artistFlies,
+            coverTrackId, manualCover, artistFlies, manualNoSheet,
         )
     }
 
@@ -1331,6 +1332,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist }
         if (artist != null) detailReturnTo = artist
         openAlbumDetailDirect(albumKey)
+    }
+
+    /**
+     * 歌手页专辑卡 → 专辑详情：用手写封面飞行（歌手页在打开专辑时会被替换，
+     * 没有共享元素源），源矩形/标题锚点由专辑卡点击时给出。
+     */
+    fun openAlbumFromArtistFlight(
+        albumKey: String,
+        coverRect: androidx.compose.ui.geometry.Rect,
+        titleAnchor: com.shiyin.music.ui.TextAnchor,
+    ) {
+        val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist } ?: return
+        val first = albumOrder(albumKey).firstOrNull() ?: return
+        detailReturnTo = artist
+        playerCoverRectScreen = coverRect
+        playerCoverTrackId = first.id
+        // 旧歌手详情先让位；手写飞行用刚抓到的卡片矩形，不依赖它继续组合。
+        openedDetail = null
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album,
+            albumKey,
+            "artist-album-$albumKey",
+            Tab.Library,
+            coverTrackId = first.id,
+            manualCover = true,
+            manualNoSheet = true,
+        )
+        // openDetailInternal 会清掉上一轮的锚点，这里再写回本卡片。
+        homeTitleAnchor = titleAnchor
+        homeArtistAnchor = null
     }
 
     /** 音乐库列表/网格 → 歌手（写真页）。startWidth/radius 由源布局给出。 */

@@ -49,6 +49,8 @@ data class DetailRef(
     val manualCover: Boolean = false,
     /** 本入口的歌手名参与文字飞行（home 卡片）：此时详情歌手名不能套错开位移。 */
     val artistFlies: Boolean = false,
+    /** 手写封面来自歌手页专辑卡（不是播放页 sheet）：不隐藏/关闭播放页。 */
+    val manualNoSheet: Boolean = false,
 )
 
 /** 歌手详情（写真页）在覆盖层模式下的参数。 */

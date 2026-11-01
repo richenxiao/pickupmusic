@@ -4088,10 +4088,12 @@ private fun DetailOverlayHost(
             return@LaunchedEffect
         }
         androidx.compose.runtime.withFrameNanos { }
-        vm.playerCoverHidden = true
-        android.util.Log.d("FlyDebug", "manualEffect HIDE SHEET tgtCover=$tgtCover")
-        if (Motion.PlayerSheetHoldF > 0f) {
-            kotlinx.coroutines.delay((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
+        if (!ref.manualNoSheet) {
+            vm.playerCoverHidden = true
+            android.util.Log.d("FlyDebug", "manualEffect HIDE SHEET tgtCover=$tgtCover")
+            if (Motion.PlayerSheetHoldF > 0f) {
+                kotlinx.coroutines.delay((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
+            }
         }
         manualStart = true
         android.util.Log.d("FlyDebug", "manualEffect START progress=${manualProgress}")
@@ -4167,7 +4169,7 @@ private fun DetailOverlayHost(
             // 覆盖层一打开就隐藏详情端两行字：不能等锚点稳定后才隐藏，
             // 否则封面还在飞时目的地已经显示真实标题（进入"错乱/半路渲染"）。
             // 播放页入口没有文字飞行，不要隐藏（由整层淡出处理）。
-            if (open?.manualCover != true) detailSideTextHidden = true
+            if (open?.manualCover != true || open.manualNoSheet) detailSideTextHidden = true
             kotlinx.coroutines.withTimeoutOrNull(400L) {
                 androidx.compose.runtime.snapshotFlow {
                     tgtTitle != null && vm.homeTitleAnchor != null
@@ -4195,7 +4197,7 @@ private fun DetailOverlayHost(
                     if (stableFrames >= 3) break
                 }
             }
-            if (open?.manualCover != true) detailSideTextHidden = true
+            if (open?.manualCover != true || open.manualNoSheet) detailSideTextHidden = true
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = open.flightKey

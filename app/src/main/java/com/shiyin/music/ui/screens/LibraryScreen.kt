@@ -2500,14 +2500,47 @@ internal fun ArtistDetail(
                     ) {
                         for ((albKey, ts) in albums) {
                             val firstT = ts.first()
+                            var cardCoverRect by remember(albKey) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                            var cardTitleAnchor by remember(albKey) { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
+                            val cardView = androidx.compose.ui.platform.LocalView.current
                             Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).clickable {
-                                // 覆盖层里点专辑：进专辑覆盖层，返回时回歌手页（第 7 类
-                                // 允许的直显降级：不做飞行，用返回栈保住层级）。
-                                if (overlay != null) vm.openAlbumFromArtist(albKey)
-                                else vm.openAlbum(albKey)
+                                // 歌手页 → 专辑：手写封面从这张卡飞到专辑详情顶部，返回栈仍回歌手页。
+                                if (overlay != null) {
+                                    val r = cardCoverRect
+                                    val a = cardTitleAnchor
+                                    if (r != null && a != null) {
+                                        vm.openAlbumFromArtistFlight(albKey, r, a)
+                                    } else {
+                                        vm.openAlbumFromArtist(albKey)
+                                    }
+                                } else vm.openAlbum(albKey)
                             }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                CoverArt(firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
-                                Text(firstT.album, style = body(12.5f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                CoverArt(
+                                    firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38,
+                                    modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
+                                        .onGloballyPositioned { coords ->
+                                            val p = coords.positionInWindow()
+                                            val loc = IntArray(2)
+                                            cardView.getLocationOnScreen(loc)
+                                            cardCoverRect = androidx.compose.ui.geometry.Rect(
+                                                loc[0] + p.x, loc[1] + p.y,
+                                                loc[0] + p.x + coords.size.width,
+                                                loc[1] + p.y + coords.size.height,
+                                            )
+                                        },
+                                )
+                                Text(
+                                    firstT.album,
+                                    style = body(12.5f, FontWeight.Bold, c.text),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.onGloballyPositioned { coords ->
+                                        val b = coords.boundsInRoot()
+                                        cardTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                            b.left, b.top, b.width, b.height, 12.5f,
+                                        )
+                                    },
+                                )
                                 Text("${ts.size} 首", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.offset(y = (-4).dp))
                             }
                         }
