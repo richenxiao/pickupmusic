@@ -4627,9 +4627,10 @@ private fun DetailOverlayHost(
         // 详情标题的可用宽度（LazyColumn 左右各 20dp）：文字飞行按终点约束布局一次。
         val titleContentWidthPx = with(flyerDensity) { (flyerScreenWDp - 40).dp.toPx() }
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
+            val isArtist = current.type == com.shiyin.music.ui.DetailType.Artist
             // 歌手页的歌曲列表/按钮被提到了共享 overlay（z=2）；文字飞行层若留在
             // 普通层会被它们盖住（用户看到“只有图片在动”）。歌手名提到 z=6。
-            val flyerLayer = if (current.type == com.shiyin.music.ui.DetailType.Artist)
+            val flyerLayer = if (isArtist)
                 with(sharedScope) {
                     Modifier.renderInSharedTransitionScopeOverlay(
                         zIndexInOverlay = 6f,
@@ -4644,12 +4645,14 @@ private fun DetailOverlayHost(
                     tgt = tgtTitle!!,
                     text = titleText,
                     srcColor = c.text,
-                    tgtColor = c.text,
+                    // 歌手名落点是写真左下角的白色大字（§4.3/§5.2），颜色要连续渐变到白。
+                    tgtColor = if (isArtist) androidx.compose.ui.graphics.Color.White else c.text,
                     progress = titleProgress.value,
                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    maxLines = 2,
-                    widthPx = titleContentWidthPx,
-                    lineHeightSp = tgtTitle!!.fontSizeSp * 1.15f,
+                    // 歌手名在写真上是单行不换行；专辑/歌单标题最多 2 行（3 行规则见 §6，待迁移）。
+                    maxLines = if (isArtist) 1 else 2,
+                    widthPx = if (isArtist) tgtTitle!!.width else titleContentWidthPx,
+                    lineHeightSp = tgtTitle!!.fontSizeSp * if (isArtist) 1.1f else 1.15f,
                     origin = hostOriginRoot,
                 )
             }
