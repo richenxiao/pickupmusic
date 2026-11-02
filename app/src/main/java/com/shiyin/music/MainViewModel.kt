@@ -1041,6 +1041,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var libViewGrid by mutableStateOf(false)
     var libSortAz by mutableStateOf(false)
     var albumKey by mutableStateOf<String?>(null)
+
+    /** 覆盖层模式不写 albumKey；专辑编辑菜单/弹窗认当前详情里的专辑。 */
+    val activeAlbumKey: String?
+        get() = albumKey ?: openedDetail?.takeIf {
+            it.type == com.shiyin.music.ui.DetailType.Album
+        }?.id
     var albumEdit by mutableStateOf(false)
     var albumEditSnapshot: List<Long>? = null
         private set
