@@ -1320,6 +1320,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openDetailInternal(com.shiyin.music.ui.DetailType.Playlist, pid, flightKey, Tab.Library)
     }
 
+    /** 搜索页 → 专辑：源在搜索页，详情打开后搜索词/结果/滚动位置保持不变（§9.6）。 */
+    fun openSearchAlbumDetail(key: String, flightKey: String) {
+        openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Search)
+    }
+
+    /** 搜索页 → 歌手（写真页）。startWidth/radius 由源布局给出（行 56/28、色块卡 64 圆形）。 */
+    fun openSearchArtistDetail(
+        name: String,
+        flightKey: String,
+        startWidthPx: Float,
+        startRadiusDp: Float,
+    ) {
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Artist, name, flightKey, Tab.Search,
+            startWidthPx, startRadiusDp,
+        )
+    }
+
     /** 首页「我的喜欢」快捷块：没有封面级源元素，覆盖层直显（不伪造飞行）。 */
     fun openHomePlaylistDetail(pid: String) {
         openDetailInternal(

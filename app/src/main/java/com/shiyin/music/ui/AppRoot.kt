@@ -3931,7 +3931,7 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
                         // LibraryScreen 历来自己处理 statusBarsPadding（歌手详情写真要贴 y=0），
                         // 这里只补背景，不加 padding。
                         Tab.Home -> Box(Modifier.fillMaxSize().statusBarsPadding()) { HomeScreen(vm, sharedScope) }
-                        Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding()) { SearchScreen(vm) }
+                        Tab.Search -> Box(Modifier.fillMaxSize().statusBarsPadding()) { SearchScreen(vm, sharedScope) }
                         Tab.Library -> LibraryScreen(vm, sharedScope)
                     }
                 }

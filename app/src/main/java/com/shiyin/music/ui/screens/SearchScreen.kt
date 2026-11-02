@@ -27,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.SpanStyle
@@ -57,10 +60,21 @@ private data class TopAlbumHit(
     val plays: Int,
 )
 
+@androidx.compose.animation.ExperimentalSharedTransitionApi
 @Composable
-fun SearchScreen(vm: MainViewModel) {
+fun SearchScreen(
+    vm: MainViewModel,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+) {
     val c = LocalOrganic.current
     val query = vm.q
+    val searchDensity = androidx.compose.ui.platform.LocalDensity.current
+    val searchScreenWpx = with(searchDensity) {
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx()
+    }
+    // 搜索入口的共享 key：按入口实例区分（同一专辑可能同时出现在"歌手热专"和结果列表）。
+    fun searchFlight(startWidth: Float, startRadius: Float) =
+        com.shiyin.music.ui.coverOverlayClip(startWidth, searchScreenWpx, startRadius, 0f)
     // v4.3: fuzzy search — 繁简互通 / 空格灵活 / 编辑距离容错，结果按相关度排序。
     // lib() 带缓存，列表实例不变时 remember 直接命中缓存，输入过程零重复计算。
     val lib = vm.lib()
@@ -155,14 +169,44 @@ fun SearchScreen(vm: MainViewModel) {
             if (artistMatch != null) {
                 item(key = "artist-top") {
                     val (bg, fg) = coverPalette((artistMatch.hashCode() and 0x7fffffff) % 8 + 1)
+                    val topArtistFlight = "search-top-artist-$artistMatch"
+                    val topArtistParticipates = vm.detailFlightKey == topArtistFlight
+                    val topArtistVisible = vm.openedDetail?.flightKey != topArtistFlight
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.commitSearch(); vm.openArtist(artistMatch) }
+                            .clickable {
+                                vm.commitSearch()
+                                vm.openSearchArtistDetail(
+                                    artistMatch, topArtistFlight,
+                                    56f * searchDensity.density, 28f,
+                                )
+                            }
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(56.dp).shadowSm(CircleShape).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.size(56.dp).shadowSm(CircleShape).clip(CircleShape).background(bg)
+                                .then(
+                                    if (topArtistParticipates) with(sharedScope) {
+                                        Modifier.sharedElementWithCallerManagedVisibility(
+                                            rememberSharedContentState(
+                                                key = com.shiyin.music.ui.homeCoverKey(topArtistFlight),
+                                            ),
+                                            visible = topArtistVisible,
+                                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                                androidx.compose.animation.core.tween(
+                                                    com.shiyin.music.ui.theme.Motion.FlightMs,
+                                                    easing = com.shiyin.music.ui.theme.Motion.Standard,
+                                                )
+                                            },
+                                            clipInOverlayDuringTransition =
+                                                searchFlight(56f * searchDensity.density, 28f),
+                                        )
+                                    } else Modifier
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             ArtistAvatarContent(vm, artistMatch, artistMatch.first().uppercase(), fg, 22f)
                         }
                         Column(Modifier.weight(1f)) {
@@ -179,7 +223,23 @@ fun SearchScreen(vm: MainViewModel) {
                                         }
                                 }
                             }
-                            Text(artistAnnotated, style = body(15f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                artistAnnotated,
+                                style = body(15f, FontWeight.Bold, c.text),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (topArtistParticipates) Modifier
+                                    .graphicsLayer {
+                                        alpha = if (vm.detailTextHiddenKey == topArtistFlight) 0f else 1f
+                                    }
+                                    .onGloballyPositioned { coords ->
+                                        val b = coords.boundsInRoot()
+                                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                            b.left, b.top, b.width, b.height, 15f,
+                                        )
+                                    }
+                                else Modifier,
+                            )
                             Text("歌手", style = body(12.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp))
                         }
                         OIcon(Lucide.ChevronRight, 17.dp, c.n400)
@@ -221,22 +281,62 @@ fun SearchScreen(vm: MainViewModel) {
                         .take(3)
                     Column(Modifier.padding(top = 2.dp)) {
                         for (h in artistAlbums) {
+                            val albumFlight = "search-artist-album-${h.key}"
+                            val albumParticipates = vm.detailFlightKey == albumFlight
+                            val albumVisible = vm.openedDetail?.flightKey != albumFlight
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    // 走 openAlbum(记 prevTab)——从搜索页进专辑,返回时回搜索。
-                                    .clickable { vm.commitSearch(); vm.openAlbum(h.key) }
+                                    // P8：搜索入口只提供来源描述符，其余走统一覆盖层（不再切 tab）。
+                                    .clickable {
+                                        vm.commitSearch()
+                                        vm.openSearchAlbumDetail(h.key, albumFlight)
+                                    }
                                     .padding(horizontal = 4.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 com.shiyin.music.ui.components.CoverArt(
                                     h.first, 46.dp, RoundedCornerShape(8.dp), fontSize = 18,
-                                    modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)),
+                                    modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
+                                        .then(
+                                            if (albumParticipates) with(sharedScope) {
+                                                Modifier.sharedElementWithCallerManagedVisibility(
+                                                    rememberSharedContentState(
+                                                        key = com.shiyin.music.ui.homeCoverKey(albumFlight),
+                                                    ),
+                                                    visible = albumVisible,
+                                                    boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                                        androidx.compose.animation.core.tween(
+                                                            com.shiyin.music.ui.theme.Motion.FlightMs,
+                                                            easing = com.shiyin.music.ui.theme.Motion.Standard,
+                                                        )
+                                                    },
+                                                    clipInOverlayDuringTransition =
+                                                        searchFlight(46f * searchDensity.density, 8f),
+                                                )
+                                            } else Modifier
+                                        ),
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    Text(h.first.album, style = body(14f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        h.first.album,
+                                        style = body(14f, FontWeight.Bold, c.text),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = if (albumParticipates) Modifier
+                                            .graphicsLayer {
+                                                alpha = if (vm.detailTextHiddenKey == albumFlight) 0f else 1f
+                                            }
+                                            .onGloballyPositioned { coords ->
+                                                val b = coords.boundsInRoot()
+                                                vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                                    b.left, b.top, b.width, b.height, 14f,
+                                                )
+                                            }
+                                        else Modifier,
+                                    )
                                     Text(
                                         "${h.typeZh} · ${h.first.artist}",
                                         style = body(11.5f, FontWeight.Normal, c.n600),
@@ -274,19 +374,61 @@ fun SearchScreen(vm: MainViewModel) {
                             }
                         }
                     }
+                    val resultAlbumKey =
+                        com.shiyin.music.data.albumKeyOf(t.album, t.artist, t.albumId)
+                    val resultAlbumFlight = "search-result-album-$resultAlbumKey"
+                    val resultAlbumParticipates = vm.detailFlightKey == resultAlbumFlight
+                    val resultAlbumVisible = vm.openedDetail?.flightKey != resultAlbumFlight
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 vm.commitSearch()
-                                vm.openAlbum(com.shiyin.music.data.albumKeyOf(t.album, t.artist, t.albumId))
+                                vm.openSearchAlbumDetail(resultAlbumKey, resultAlbumFlight)
                             }
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CoverArt(t, 56.dp, RoundedCornerShape(8.dp), fontSize = 22, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
+                        CoverArt(
+                            t, 56.dp, RoundedCornerShape(8.dp), fontSize = 22,
+                            modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
+                                .then(
+                                    if (resultAlbumParticipates) with(sharedScope) {
+                                        Modifier.sharedElementWithCallerManagedVisibility(
+                                            rememberSharedContentState(
+                                                key = com.shiyin.music.ui.homeCoverKey(resultAlbumFlight),
+                                            ),
+                                            visible = resultAlbumVisible,
+                                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                                androidx.compose.animation.core.tween(
+                                                    com.shiyin.music.ui.theme.Motion.FlightMs,
+                                                    easing = com.shiyin.music.ui.theme.Motion.Standard,
+                                                )
+                                            },
+                                            clipInOverlayDuringTransition =
+                                                searchFlight(56f * searchDensity.density, 8f),
+                                        )
+                                    } else Modifier
+                                ),
+                        )
                         Column(Modifier.weight(1f)) {
-                            Text(albumAnnotated, style = body(15f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                albumAnnotated,
+                                style = body(15f, FontWeight.Bold, c.text),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (resultAlbumParticipates) Modifier
+                                    .graphicsLayer {
+                                        alpha = if (vm.detailTextHiddenKey == resultAlbumFlight) 0f else 1f
+                                    }
+                                    .onGloballyPositioned { coords ->
+                                        val b = coords.boundsInRoot()
+                                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                            b.left, b.top, b.width, b.height, 15f,
+                                        )
+                                    }
+                                else Modifier,
+                            )
                             Text("$typeCn · $artistDisplay", style = body(12.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OIcon(Lucide.ChevronRight, 17.dp, c.n400)
