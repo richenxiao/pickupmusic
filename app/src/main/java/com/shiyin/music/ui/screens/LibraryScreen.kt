@@ -2512,9 +2512,11 @@ internal fun ArtistDetail(
                                     firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38,
                                     modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
                                         // 专辑开着时这张卡在底层，封面/标题由飞行层承载，避免双份。
+                                        // 返回飞行期间（artistReturnFlight）也保持隐藏：飞行层正飞回这里，
+                                        // 若卡片同时显示就是同帧两张封面（§9.3 残影）。
                                         .graphicsLayer {
-                                            alpha = if (vm.detailFlightKey == "artist-album-$albKey" &&
-                                                vm.openedDetail != null
+                                            alpha = if ((vm.detailFlightKey == "artist-album-$albKey" &&
+                                                vm.openedDetail != null) || vm.artistReturnFlight
                                             ) 0f else 1f
                                         }
                                         .onGloballyPositioned { coords ->
