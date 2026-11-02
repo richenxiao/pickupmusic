@@ -346,7 +346,7 @@ fun LibraryScreen(
     // 2026-10-30（阶段 2）：覆盖层占据详情面时，音乐库页在屏外，**绝不组合第二份详情**
     // （否则编辑态/菜单/高亮等全局状态会串）。rootListState 在 return 之前 remember，
     // 占位期间仍然存活，覆盖层关闭后列表滚动位置不丢。
-    if (vm.detailSurfaceActive && vm.detailSourceTab != com.shiyin.music.Tab.Library) {
+    if (vm.detailSurfaceByTab[com.shiyin.music.Tab.Library] == true) {
         Box(androidx.compose.ui.Modifier.fillMaxSize().background(c.bg))
         return
     }
@@ -1447,8 +1447,20 @@ internal fun AlbumDetail(
     // v1.1: arriving from the player's title tap scrolls to and highlights the track
     // §11.5: 滚动位置必须跟专辑 id 走。rememberLazyListState() 在同一个覆盖层
     // 槽位里换专辑时会被复用，导致新专辑沿用上一张的滚动位置（封面落点被裁一半）。
+    val restoreScroll = if (vm.restoreAlbumScrollKey == key) vm.albumScrollMemo[key] else null
     val listState = androidx.compose.runtime.remember(key) {
-        androidx.compose.foundation.lazy.LazyListState()
+        androidx.compose.foundation.lazy.LazyListState(
+            restoreScroll?.first ?: 0,
+            restoreScroll?.second ?: 0,
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(key) {
+        if (vm.restoreAlbumScrollKey == key) vm.restoreAlbumScrollKey = null
+        androidx.compose.runtime.snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collect { pos ->
+            vm.albumScrollMemo = vm.albumScrollMemo + (key to pos)
+        }
     }
     val focusTopOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) {
         150.dp.roundToPx()
@@ -1935,6 +1947,8 @@ internal fun AlbumDetail(
             )
     ) {
         Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
+            // P7：所属页不在前台时不组合控制层（共享 overlay 会把节点钉在屏幕上）。
+            if (overlay?.pageActive != false) {
             BackButton {
                 if (overlay != null) {
                     overlay.onBack()
@@ -1943,6 +1957,7 @@ internal fun AlbumDetail(
                     vm.albumKey = null; vm.albumEdit = false
                     if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
                 }
+            }
             }
         }
     }
@@ -2056,7 +2071,9 @@ private fun Staggered(
     exitDurF: Float = Motion.ExitStaggerDurF,
     content: @Composable () -> Unit,
 ) {
-    if (!enabled || phase == null) {
+    // 静止态直接渲染：错开动画层在 Idle 时若沿用入场 Animatable，元素被移出再
+    // 组合（如切页后控制层恢复）会继承 0 alpha，表现为"按钮存在但看不见"。
+    if (!enabled || phase == null || phase == com.shiyin.music.ui.OverlayPhase.Idle) {
         Box(modifier) { content() }
         return
     }
@@ -2636,8 +2653,7 @@ internal fun ArtistDetail(
                 .padding(end = 10.dp)
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
-                        // 写真在 overlay 里且默认 z=0；按钮必须始终同层且更高，
-                        // 否则过渡结束后回到普通层，会被写真盖住（用户多次反馈）。
+                        // 写真在共享 overlay 里（静止态也在），控制层必须始终更高。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
                             renderInOverlay = { true },
@@ -2650,7 +2666,10 @@ internal fun ArtistDetail(
                     translationY = -f * heroMaxPx
                 },
         ) {
-            // 错开动画要放在 overlay 内容内部，否则会被提层动作绕过。
+            // P7：整块（含 Staggered）随所属页显隐——只把 if 放进 Staggered 内容时，
+            // 切页返回后 Staggered 参数未变被跳过，内容不会重新组合（操作栏消失）。
+            if (overlay?.pageActive != false) {
+            androidx.compose.runtime.key(overlay?.pageActive) {
             Staggered(
                 overlay?.phase, index = 1, total = minOf(4 + artistTracks.size, 12),
                 enabled = overlay != null,
@@ -2659,6 +2678,8 @@ internal fun ArtistDetail(
                 // 之前直接写在组合里,播放/重组时反复重算,歌手页滑动动画明显掉帧。
                 val actionBarTracks = remember(artistTracks) { vm.artistQueue(name) }
                 ArtistActionBar(vm = vm, name = name, tracks = actionBarTracks)
+            }
+            }
             }
         }
 
@@ -2687,6 +2708,7 @@ internal fun ArtistDetail(
                 enabled = overlay != null,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
+            if (overlay?.pageActive != false) {
             Box(
                 Modifier.align(Alignment.CenterStart).padding(start = 12.dp)
                     .size(40.dp)
@@ -2710,6 +2732,7 @@ internal fun ArtistDetail(
                 ) {}
                 OIcon(Lucide.ChevronLeft, 24.dp, androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress))
             }
+            }
         }
         }
 
@@ -2722,7 +2745,7 @@ internal fun ArtistDetail(
                 .padding(start = 16.dp, end = 12.dp)
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
-                        // 写真在共享 overlay 里；标题必须同层且 z 更高，否则会被写真盖住。
+                        // 写真在共享 overlay 里；标题必须同层且 z 更高。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 5f,
                             renderInOverlay = { true },
@@ -2731,6 +2754,7 @@ internal fun ArtistDetail(
                 ),
             contentAlignment = Alignment.CenterStart,
         ) {
+            if (overlay?.pageActive != false) {
             Text(
                 name,
                 color = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress),
@@ -2769,6 +2793,7 @@ internal fun ArtistDetail(
                         scaleY = s
                     },
             )
+            }
         }
     }
     // v1.2.0 #6: 管理归属改 AlertDialog（参考专辑编辑样式，完成键恒显）

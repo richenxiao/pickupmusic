@@ -416,7 +416,7 @@ fun AppRoot(vm: MainViewModel) {
                         }
                     }
                     // 统一详情覆盖层：在舞台之上、底栏/迷你条之下（二者是 Column 后续兄弟）。
-                    DetailOverlayHost(vm, sharedScope)
+                    DetailOverlayHost(vm, sharedScope, vm.tab)
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
                 }       // ← SharedTransitionLayout
             }
@@ -1641,13 +1641,21 @@ private fun BottomNav(vm: MainViewModel) {
                             },
                             indication = null,
                         ) {
-                            // 2026-10-30：详情飞行中忽略切 tab；有覆盖层时先立即移除
-                            // （源卡片已不在视野，不伪造飞行），再切页。
+                            // 2026-10-30：详情飞行中忽略切 tab。
                             if (vm.detailBusy) return@clickable
-                            if (vm.openedDetail != null) vm.closeDetailInstant()
+                            // P7：详情随所属页面保留；点当前页标签 = 返回（有详情时）。
+                            // 点别的标签只切页，不销毁该页详情。
+                            if (tab == vm.tab && vm.detailFor(tab) != null) {
+                                vm.requestCloseDetail()
+                                return@clickable
+                            }
+                            // P7：离开的页把详情暂存（立即收起），切回的页静默恢复。
+                            val prevTabNow = vm.tab
+                            if (tab != prevTabNow) vm.parkCurrentDetail()
                             // v1.2.0 #6 修复：从歌手/专辑等下钻页点底部导航应回该 tab 根，
                             // 不能只切 tab（artistKey/albumKey 仍在 → 歌手页不退 → "没反应"）。
                             vm.tab = tab
+                            if (tab != prevTabNow) vm.restoreParkedDetail(tab)
                             vm.settingsOpen = false
                             // v1.3.3 返回恢复:用户主动切 tab → 作废记录的下钻来源 tab,
                             // 且主动离开歌手页也要清其快照(不残留)。
@@ -3952,10 +3960,12 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
 private fun DetailOverlayHost(
     vm: com.shiyin.music.MainViewModel,
     sharedScope: androidx.compose.animation.SharedTransitionScope,
+    tab: com.shiyin.music.Tab,
+    pageActive: Boolean = true,
 ) {
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
-    val open = vm.openedDetail
+    val open = vm.detailFor(tab)
     var shown by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     var phase by remember { mutableStateOf(com.shiyin.music.ui.OverlayPhase.Idle) }
     // 歌手页→专辑的详情栈：专辑退出后把底层歌手页提升为前台，但不重播进入动画。
@@ -4111,6 +4121,8 @@ private fun DetailOverlayHost(
     // 这里不碰 openedDetail，避免重开详情造成的默认返回动画/封面消失竞态。
     LaunchedEffect(vm.playerReturnToExistingDetail) {
         if (!vm.playerReturnToExistingDetail) return@LaunchedEffect
+        // P7：每页都有一个 host；只有详情所属页处理这条反向飞行。
+        if (tab != vm.detailSourceTab) return@LaunchedEffect
         android.util.Log.d(
             "FlyDebug",
             "reverse effect start track=${vm.playerCoverTrackId} src=${vm.playerCoverRectScreen} tgt=$tgtCover",
@@ -4153,6 +4165,8 @@ private fun DetailOverlayHost(
     // 专辑→歌手页：从专辑大封面飞回歌手页那张专辑卡（目标矩形在打开时已存）。
     LaunchedEffect(vm.artistReturnFlight) {
         if (!vm.artistReturnFlight) return@LaunchedEffect
+        // P7：只有详情所属页的 host 处理返回飞行。
+        if (tab != vm.detailSourceTab) return@LaunchedEffect
         val srcAlbum = tgtCover
         val dstCard = vm.playerCoverRectScreen
         val track = vm.playerCoverTrackId?.let { vm.trackById(it) }
@@ -4314,7 +4328,7 @@ private fun DetailOverlayHost(
                 promotedRef = null
                 shown = target
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
-                vm.detailSurfaceActive = true
+                vm.setDetailSurface(tab, true)
                 vm.detailBusy = false
                 return@LaunchedEffect
             }
@@ -4322,7 +4336,7 @@ private fun DetailOverlayHost(
                 vm.detailInstantClose = false
                 shown = null
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
-                vm.detailSurfaceActive = false
+                vm.setDetailSurface(tab, false)
                 vm.detailBusy = false
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
@@ -4335,7 +4349,7 @@ private fun DetailOverlayHost(
             phase = com.shiyin.music.ui.OverlayPhase.Entering
             artistExitStarted = false
             vm.detailCoverHiddenByPlayer = false
-            vm.detailSurfaceActive = true
+            vm.setDetailSurface(tab, true)
             vm.detailSourceTab = target.sourceTab
             vm.detailBusy = true
             launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
@@ -4352,7 +4366,7 @@ private fun DetailOverlayHost(
                 vm.detailInstantClose = false
                 shown = null
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
-                vm.detailSurfaceActive = false
+                vm.setDetailSurface(tab, false)
                 vm.detailBusy = false
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
@@ -4392,7 +4406,7 @@ private fun DetailOverlayHost(
             android.util.Log.d("FlyDebug", "exit REMOVE shown=null wholeAlpha=$wholeExitAlpha")
             vm.detailCoverHiddenByPlayer = false
             phase = com.shiyin.music.ui.OverlayPhase.Idle
-            vm.detailSurfaceActive = false
+            vm.setDetailSurface(tab, false)
             vm.detailBusy = false
             vm.detailArtistColorKey = null
             vm.detailFlightKey = null
@@ -4406,8 +4420,8 @@ private fun DetailOverlayHost(
                 promotedRef = behind
                 shown = behind
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
-                vm.openedDetail = behind
-                vm.detailSurfaceActive = true
+                vm.setDetail(tab, behind)
+                vm.setDetailSurface(tab, true)
                 vm.detailBusy = false
                 vm.detailFlightKey = null
                 vm.detailArtistColorKey = behind.id
@@ -4479,6 +4493,7 @@ private fun DetailOverlayHost(
                     startWidthPx = behindDetail.startWidthPx,
                     startRadiusDp = behindDetail.startRadiusDp,
                     contentAlpha = 1f,
+                    pageActive = pageActive,
                     onTitleAnchor = {},
                     onBack = {},
                 ),
@@ -4522,6 +4537,7 @@ private fun DetailOverlayHost(
                         visible = open?.flightKey == current.flightKey,
                         phase = visualPhase,
                         noSourceExit = noSourceExiting,
+                        pageActive = pageActive,
                         titleHidden = detailSideTextHidden,
                         // 音乐库入口歌手名不飞：不要跟着标题一起隐藏，
                         // 否则要等标题飞完才出现（用户实测"渲染很慢/卡卡的"）。
@@ -4549,6 +4565,7 @@ private fun DetailOverlayHost(
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
                         titleHidden = detailSideTextHidden,
+                        pageActive = pageActive,
                         onTitleAnchor = { tgtTitle = it },
                         onBack = { vm.requestCloseDetail() },
                     ),
@@ -4568,6 +4585,7 @@ private fun DetailOverlayHost(
                         startWidthPx = current.startWidthPx,
                         startRadiusDp = current.startRadiusDp,
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
+                        pageActive = pageActive,
                         onTitleAnchor = { tgtTitle = it },
                         onBack = { vm.requestCloseDetail() },
                     ),
@@ -4647,7 +4665,7 @@ private fun DetailOverlayHost(
                 with(sharedScope) {
                     Modifier.renderInSharedTransitionScopeOverlay(
                         zIndexInOverlay = 6f,
-                        renderInOverlay = { true },
+                        renderInOverlay = { pageActive },
                     )
                 }
             else Modifier

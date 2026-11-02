@@ -1152,7 +1152,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ── 2026-10-30 统一详情覆盖层（阶段 2 只接「首页 → 专辑」）──────────────
     // 与 albumKey/plId/artistKey 的路由语义严格分开：覆盖层不切 tab、不写这些 key。
     /** 当前要显示的详情；null = 关闭（退出动画期间由 AppRoot 的本地 shown 保留）。 */
-    var openedDetail by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+    // P7：详情归属其底栏页面——三页各保留自己的详情，切页不销毁。读写仍按当前 tab，
+    // 覆盖层实例用 detailFor(tab)/setDetail(tab, ref) 精确到页。
+    var detailByTab by mutableStateOf<Map<Tab, com.shiyin.music.ui.DetailRef?>>(emptyMap())
+    var openedDetail: com.shiyin.music.ui.DetailRef?
+        get() = detailByTab[tab]
+        set(value) { detailByTab = detailByTab + (tab to value) }
+
+    /** P7：切页时暂存该页的详情，切回时静默恢复。 */
+    var parkedDetails by mutableStateOf<Map<Tab, com.shiyin.music.ui.DetailRef?>>(emptyMap())
+    var detailSilentRestore by mutableStateOf(false)
+    /** 专辑详情的滚动位置（切页暂存/恢复用）。 */
+    var albumScrollMemo by mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap())
+    var restoreAlbumScrollKey by mutableStateOf<String?>(null)
+
+    fun parkCurrentDetail() {
+        val cur = openedDetail ?: return
+        parkedDetails = parkedDetails + (tab to cur)
+        detailInstantClose = true
+        openedDetail = null
+    }
+
+    fun restoreParkedDetail(t: Tab) {
+        val p = parkedDetails[t] ?: return
+        parkedDetails = parkedDetails - t
+        detailSilentRestore = true
+        if (p.type == com.shiyin.music.ui.DetailType.Album) restoreAlbumScrollKey = p.id
+        // 恢复时当前 tab 已切到 t，accessor 写入的就是该页。
+        openedDetail = p
+    }
+
+    fun detailFor(t: Tab): com.shiyin.music.ui.DetailRef? = detailByTab[t]
+    fun setDetail(t: Tab, ref: com.shiyin.music.ui.DetailRef?) {
+        detailByTab = detailByTab + (t to ref)
+    }
     /** 详情栈底层：歌手页 → 专辑时保留歌手页，专辑退出后再提升为前台。 */
     var detailBehind by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
     var detailPromoteBehind by mutableStateOf(false)
@@ -1160,8 +1193,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var artistReturnFlight by mutableStateOf(false)
     /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。 */
     var detailBusy by mutableStateOf(false)
-    /** 覆盖层"占据详情面"的整个生命周期（含退出动画），音乐库据此不再组合第二份详情。 */
-    var detailSurfaceActive by mutableStateOf(false)
+    /** 覆盖层"占据详情面"（含退出动画）按页记录，音乐库据此不再组合第二份详情。 */
+    var detailSurfaceByTab by mutableStateOf<Map<Tab, Boolean>>(emptyMap())
+    fun setDetailSurface(t: Tab, active: Boolean) {
+        detailSurfaceByTab = detailSurfaceByTab + (t to active)
+    }
+    val detailSurfaceActive: Boolean
+        get() = detailSurfaceByTab[detailSourceTab ?: tab] == true
     var detailSourceTab by mutableStateOf<Tab?>(null)
     /** 底栏切 tab 时用：立即移除覆盖层，不播飞行。 */
     var detailInstantClose by mutableStateOf(false)
@@ -1231,7 +1269,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailTextHiddenKey = null
         detailArtistTextHiddenKey = null
         detailSourceTab = sourceTab
-        detailSurfaceActive = true
+        setDetailSurface(sourceTab, true)
         detailArtistColorKey = id
         detailArtistColorProgress = 0f
         detailFlightKey = flightKey

@@ -63,6 +63,9 @@ internal data class ArtistOverlaySpec(
     val startRadiusDp: Float,
     /** 退出时整页（含背景）淡出到 0；写真在共享 overlay 里继续飞回。 */
     val contentAlpha: Float = 1f,
+    /** P7：所属底栏页是否在前台且切页动画已停。为 false 时控制层不提到共享
+     *  overlay（否则会钉在屏幕上，不随页面平移）。 */
+    val pageActive: Boolean = true,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )
@@ -82,6 +85,7 @@ internal data class PlaylistOverlaySpec(
     val visible: Boolean,
     val phase: OverlayPhase,
     val titleHidden: Boolean,
+    val pageActive: Boolean = true,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )
@@ -104,6 +108,9 @@ internal data class AlbumOverlaySpec(
     val coverHidden: Boolean = false,
     /** 无起点退出：详情内容整体 alpha（与 scrim 同步），直接作用在 LazyColumn 上。 */
     val contentAlpha: Float = 1f,
+    /** P7：所属底栏页是否在前台且切页已停。 */
+    val pageActive: Boolean = true,
+    /** P7：所属页在切页动画中的横向位移（绘制/布局期读取）。 */
     /** 详情封面在屏幕坐标下的矩形（主窗口手写飞行层的落点）。 */
     val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     val onTitleAnchor: (TextAnchor) -> Unit,
