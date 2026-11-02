@@ -3024,7 +3024,7 @@ private fun SidebarItemRow(icon: @Composable () -> Unit, label: String, onClick:
 @Composable
 private fun BoxScope.AlbumMenuSheet(vm: MainViewModel) {
     val c = LocalOrganic.current
-    val albumId = vm.albumKey?.removePrefix("aid:")?.toLongOrNull()
+    val albumId = vm.activeAlbumKey?.removePrefix("aid:")?.toLongOrNull()
     SheetOverlay(
         visible = vm.albumMenuOpen && albumId != null,
         onDismiss = { vm.albumMenuOpen = false },
@@ -3041,7 +3041,7 @@ private fun BoxScope.AlbumMenuSheet(vm: MainViewModel) {
             // ── v22 修补: 拆分专辑禁用「调整歌曲顺序」(实测反馈③——专辑页排序
             // 与拆分编辑页的顺序是两套真源,专辑页改动会导致移动错乱;拆分后一切
             // 顺序以编辑页为准,想调顺序回编辑页拖)。
-            if (!vm.albumIsSplit(vm.albumKey ?: "")) {
+            if (!vm.albumIsSplit(vm.activeAlbumKey ?: "")) {
                 SheetActionRow(Lucide.ArrowUpDown, "调整歌曲顺序") {
                     vm.albumMenuOpen = false
                     vm.albumEdit = true
@@ -3049,7 +3049,7 @@ private fun BoxScope.AlbumMenuSheet(vm: MainViewModel) {
                 }
             }
             // v22 修补: 文本排序同禁——与拖拽排序同一错乱源(拆分顺序以编辑页为准)。
-            if (!vm.albumIsSplit(vm.albumKey ?: "")) {
+            if (!vm.albumIsSplit(vm.activeAlbumKey ?: "")) {
                 SheetActionRow(Lucide.ListRows, "文本调整顺序") {
                     vm.albumMenuOpen = false
                     vm.albumEditText = true
@@ -3059,7 +3059,7 @@ private fun BoxScope.AlbumMenuSheet(vm: MainViewModel) {
             SheetActionRow(Lucide.SquarePen, "修改专辑信息") {
                 vm.albumMenuOpen = false
                 // v1.2.2 diag: 确认对话框是否被打开、albumKey 长什么样(是 aid: 还是 album|artist)
-                android.util.Log.d("ArtistEdit", "dialog OPEN albumKey=${vm.albumKey}")
+                android.util.Log.d("ArtistEdit", "dialog OPEN albumKey=${vm.activeAlbumKey}")
                 vm.albumEditInfo = true
             }
             SheetActionRow(Lucide.Disc, "更换专辑封面") {
@@ -3075,9 +3075,9 @@ private fun BoxScope.AlbumMenuSheet(vm: MainViewModel) {
             // ── v22: 专辑整轨拆分为单曲（放在 Agent 上面，用户指定位置）─────────
             // 显示条件：专辑类型为「单曲」即可，不设时长门槛 —— 8 分钟串烧、45 分钟
             // 全长整轨专辑都能用（后者只有 1 个文件，本身就被分类为单曲）。
-            if (vm.canSplitAlbum(vm.albumKey ?: "")) {
-                val src = vm.splitSourceOfAlbum(vm.albumKey ?: "")
-                val already = vm.albumIsSplit(vm.albumKey ?: "")
+            if (vm.canSplitAlbum(vm.activeAlbumKey ?: "")) {
+                val src = vm.splitSourceOfAlbum(vm.activeAlbumKey ?: "")
+                val already = vm.albumIsSplit(vm.activeAlbumKey ?: "")
                 SheetActionRow(
                     // 2026-10-21 图标审查：未拆分时原为 `ListMusic`（歌单，不是"拆"）→ `split`。
                     // 已拆分态的 `Pencil`（编辑）保留 —— 那说的是"编辑"，本来就对。
@@ -3101,7 +3101,7 @@ private fun BoxScope.AlbumMenuSheet(vm: MainViewModel) {
                 "拾光Agent",
             ) {
                 vm.albumMenuOpen = false
-                vm.openAgentForAlbum(vm.albumKey ?: return@SheetActionRow)
+                vm.openAgentForAlbum(vm.activeAlbumKey ?: return@SheetActionRow)
             }
         }
     }
@@ -3239,14 +3239,14 @@ private fun daysInMonth(y: Int, m: Int): Int = when (m) {
 @Composable
 private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEditDismiss: () -> Unit) {
     val c = LocalOrganic.current
-    val albumId = vm.albumKey?.removePrefix("aid:")?.toLongOrNull()
+    val albumId = vm.activeAlbumKey?.removePrefix("aid:")?.toLongOrNull()
     // v1.2.2: 改支持所有专辑(含无共享 albumId 的合集)——不要求 albumId 非空,
     // 合集(albumKey 形如 "$album|$artist")也能改歌手。albumId 可能为 null。
     // 2026-10-22：name-keyed 专辑的**封面**覆盖也要能用 —— 走合成负 id
     // （overrideIdForAlbumKey，读写两侧同一函数）。此前 effAlbumId=0，
     // 三个封面入口全都静默 return，用户看到"换封面一点反应都没有"。
     val effAlbumId = albumId?.takeIf { it > 0 }
-        ?: com.shiyin.music.data.overrideIdForAlbumKey(vm.albumKey ?: "")
+        ?: com.shiyin.music.data.overrideIdForAlbumKey(vm.activeAlbumKey ?: "")
     // ⚠️ 选图 launcher **必须注册在条件块之外**（2026-10-22 真机报障"本地图片换封面没反应"）：
     // 原实现声明在 `if (vm.albumCoverEdit)` 里，而「选相册」按钮先 albumCoverEdit=false
     // 再 picker.launch() —— 对话框先销毁、launcher 随之注销，选图结果回调**永远不回来**。
@@ -3254,21 +3254,21 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null && effAlbumId != 0L) {
             // v22: 先落盘再存 file://（系统给 content:// 的读权限只到重启为止）
-            vm.setAlbumCoverFromFile(effAlbumId, uri, vm.albumKey)
+            vm.setAlbumCoverFromFile(effAlbumId, uri, vm.activeAlbumKey)
             vm.albumCoverEdit = false
         }
     }
-    if (vm.albumKey != null) {
+    if (vm.activeAlbumKey != null) {
         // v4.3: 修改专辑信息 (album name / artist → album_info_override)
         if (vm.albumEditInfo) {
-            val editTracks = vm.albumOrder(vm.albumKey!!)
+            val editTracks = vm.albumOrder(vm.activeAlbumKey!!)
             val first = editTracks.firstOrNull()
             if (first != null) {
-                var name by rememberSaveable(vm.albumKey) { mutableStateOf(first.album) }
+                var name by rememberSaveable(vm.activeAlbumKey) { mutableStateOf(first.album) }
                 // 2026-10-28：预填**专辑歌手**（走唯一入口 albumArtistLabel），不再是
                 // `first.artist`。用户实测「专辑信息里都还有客串的名字」就是这一行造成的：
                 // 第 1 首是「发不了了 (feat. Ijapa)」，预填出来就带着 Ijapa。
-                var artist by rememberSaveable(vm.albumKey) {
+                var artist by rememberSaveable(vm.activeAlbumKey) {
                     mutableStateOf(vm.albumArtistLabel(editTracks))
                 }
                 // v9: pre-select the album's CURRENT effective category (manual
@@ -3276,21 +3276,21 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                 // reflect reality, not a blank default. "" = 自动 (no override).
                 val effAlbumId = albumId ?: (if (first.albumId > 0) first.albumId else 0L)
                 val currentType = remember(effAlbumId) { vm.albumTypeFor(effAlbumId) }
-                var type by rememberSaveable(vm.albumKey) { mutableStateOf(currentType) }
+                var type by rememberSaveable(vm.activeAlbumKey) { mutableStateOf(currentType) }
                 // v1.3.6: 发布日期编辑——年/月/日三个**下拉单选框**(旧版滑杆 0..2030
                 // 拉到崩,大跨度数值滑杆根本不可用——定调)。未识别日期默认"未设
                 // 置";选了年月日后按年月 clamp 天数;把"未设置"选回去即清空日期。
                 // v1.3.6 崩溃修复:旧版 savedDate.substring(5,7) 在空串日期(未识别)
                 // 上直接 StringIndexOutOfBounds 闪退——全部改 takeIf+长度守卫。
-                val savedDate = remember(vm.albumKey, vm.albumDateRevision) {
+                val savedDate = remember(vm.activeAlbumKey, vm.albumDateRevision) {
                     if (effAlbumId > 0) vm.albumDateOf(effAlbumId) else ""
                 }
                 val initY = if (savedDate.length >= 4) savedDate.take(4).toIntOrNull() ?: 0 else 0
                 val initM = if (savedDate.length >= 7) savedDate.substring(5, 7).toIntOrNull() ?: 0 else 0
                 val initD = if (savedDate.length >= 10) savedDate.substring(8, 10).toIntOrNull() ?: 0 else 0
-                var dateY by rememberSaveable(vm.albumKey) { mutableIntStateOf(initY) }
-                var dateM by rememberSaveable(vm.albumKey) { mutableIntStateOf(initM) }
-                var dateD by rememberSaveable(vm.albumKey) { mutableIntStateOf(initD) }
+                var dateY by rememberSaveable(vm.activeAlbumKey) { mutableIntStateOf(initY) }
+                var dateM by rememberSaveable(vm.activeAlbumKey) { mutableIntStateOf(initM) }
+                var dateD by rememberSaveable(vm.activeAlbumKey) { mutableIntStateOf(initD) }
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { vm.albumEditInfo = false },
                     containerColor = c.surface,
@@ -3372,7 +3372,7 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                                     vm.albumEditInfo = false
                                     // v1.2.2: 有共享 albumId → 走专辑级保存(含类型/重匹配);
                                     // 无(合集 albumKey 非 aid:) → 只改歌手(整组单曲级)。
-                                    android.util.Log.d("ArtistEdit", "dialog save: albumKey=${vm.albumKey} albumId=$albumId effAlbumId=$effAlbumId name=${name.trim()} artist=${artist.trim()}")
+                                    android.util.Log.d("ArtistEdit", "dialog save: albumKey=${vm.activeAlbumKey} albumId=$albumId effAlbumId=$effAlbumId name=${name.trim()} artist=${artist.trim()}")
                                     if (albumId != null) {
                                         vm.saveAlbumInfo(albumId, name.trim(), artist.trim(), type)
                                         vm.rematchPromptFor = "album:$albumId"
@@ -3383,7 +3383,7 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                                             if (iso != savedDate) vm.saveAlbumReleaseDate(effAlbumId, iso)
                                         }
                                     } else {
-                                        vm.setAlbumArtist(vm.albumKey!!, artist.trim())
+                                        vm.setAlbumArtist(vm.activeAlbumKey!!, artist.trim())
                                     }
                                 },
                             )
@@ -3398,7 +3398,7 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
         // content:// picker uri and an https:// iTunes url; ArtCache.decodeUri
         // handles both, so pinning a remote candidate needs no new storage path.
         if (vm.albumCoverEdit) {
-            val first = vm.albumOrder(vm.albumKey!!).firstOrNull()
+            val first = vm.albumOrder(vm.activeAlbumKey!!).firstOrNull()
             // launcher 已上移到 AlbumEditDialogs 顶部（见上方注释），这里直接用。
             val picker = coverPicker
             // Fetch iTunes candidates once per dialog open (keyed on the album's
@@ -3444,7 +3444,7 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                                     ) {
                                         candidates.forEach { cand ->
                                             CandidateCover(cand) {
-                                                vm.saveAlbumCover(effAlbumId, cand.artUrl, vm.albumKey)
+                                                vm.saveAlbumCover(effAlbumId, cand.artUrl, vm.activeAlbumKey)
                                                 vm.albumCoverEdit = false
                                             }
                                         }
@@ -3461,7 +3461,7 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 onSaveUrl = {
-                                    vm.saveAlbumCover(effAlbumId, it, vm.albumKey)
+                                    vm.saveAlbumCover(effAlbumId, it, vm.activeAlbumKey)
                                     vm.albumCoverEdit = false
                                 },
                             )
@@ -3475,7 +3475,7 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                     val acts = mutableListOf(
                         DialogAction("恢复默认") {
                             vm.albumCoverEdit = false
-                            vm.clearAlbumCover(effAlbumId, vm.albumKey)
+                            vm.clearAlbumCover(effAlbumId, vm.activeAlbumKey)
                         },
                         DialogAction("取消") { vm.albumCoverEdit = false },
                     )
