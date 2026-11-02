@@ -576,9 +576,9 @@ fun AppRoot(vm: MainViewModel) {
                 label = "playerSheetFade",
             )
             LaunchedEffect(sheetFade) {
-                android.util.Log.d("FlyDebug", "sheetFade=$sheetFade coverHidden=${vm.playerCoverHidden}")
+                com.shiyin.music.ui.Diag.d("FlyDebug", "sheetFade=$sheetFade coverHidden=${vm.playerCoverHidden}")
                 if (vm.playerCoverHidden && sheetFade <= 0.001f) {
-                    android.util.Log.d("FlyDebug", "sheet CLOSE")
+                    com.shiyin.music.ui.Diag.d("FlyDebug", "sheet CLOSE")
                     vm.playerOpen = false
                     vm.playerFlightFading = false
                     vm.playerCoverHidden = false
@@ -4037,24 +4037,24 @@ private fun DetailOverlayHost(
     LaunchedEffect(shown?.flightKey, open?.flightKey) {
         val s = shown
         if (s != null && open == null && s.manualCover) {
-            android.util.Log.d("FlyDebug", "wholeExit begin")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "wholeExit begin")
             wholeExitStarted = false
             kotlinx.coroutines.delay((Motion.FlightMs * 0.2f * motionScale).toLong())
             wholeExitStarted = true
-            android.util.Log.d("FlyDebug", "wholeExit fade start")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "wholeExit fade start")
         } else {
             wholeExitStarted = false
         }
     }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.snapshotFlow { manualProgress }.collect { p ->
-            if (manualActive) android.util.Log.d("FlyDebug", "manualProgress=$p")
+            if (manualActive) com.shiyin.music.ui.Diag.d("FlyDebug", "manualProgress=$p")
         }
     }
 
     LaunchedEffect(open?.flightKey, open?.manualCover) {
         val ref = open
-        android.util.Log.d("FlyDebug", "manualEffect ref=${ref?.flightKey} manual=${ref?.manualCover} coverTrack=${ref?.coverTrackId}")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect ref=${ref?.flightKey} manual=${ref?.manualCover} coverTrack=${ref?.coverTrackId}")
         if (ref == null) {
             // 专辑→歌手页的返回飞行也复用这套 Canvas；不要在关详情时把它清掉。
             if (!vm.artistReturnFlight && !vm.detailPromoteBehind) {
@@ -4082,13 +4082,13 @@ private fun DetailOverlayHost(
                     com.shiyin.music.ui.components.ArtCache.load(context, track, 1024)
                 }
         }
-        android.util.Log.d(
+        com.shiyin.music.ui.Diag.d(
             "FlyDebug",
             "manualEffect track=${track?.id} bmp=${manualBmp?.width}x${manualBmp?.height} srcRect=${vm.playerCoverRectScreen}",
         )
         if (manualBmp == null || vm.playerCoverRectScreen == null) {
             // 没法手写飞行：直接显示详情封面。
-            android.util.Log.d("FlyDebug", "manualEffect FALLBACK bmpNull=${manualBmp == null} rectNull=${vm.playerCoverRectScreen == null}")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect FALLBACK bmpNull=${manualBmp == null} rectNull=${vm.playerCoverRectScreen == null}")
             manualLandedRef = ref
             vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
@@ -4099,7 +4099,7 @@ private fun DetailOverlayHost(
             androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
         }
         if (tgtCover == null) {
-            android.util.Log.d("FlyDebug", "manualEffect FALLBACK tgtCover timeout")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect FALLBACK tgtCover timeout")
             manualActive = false
             manualLandedRef = ref
             vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
@@ -4108,13 +4108,13 @@ private fun DetailOverlayHost(
         androidx.compose.runtime.withFrameNanos { }
         if (!ref.manualNoSheet) {
             vm.playerCoverHidden = true
-            android.util.Log.d("FlyDebug", "manualEffect HIDE SHEET tgtCover=$tgtCover")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect HIDE SHEET tgtCover=$tgtCover")
             if (Motion.PlayerSheetHoldF > 0f) {
                 kotlinx.coroutines.delay((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
             }
         }
         manualStart = true
-        android.util.Log.d("FlyDebug", "manualEffect START progress=${manualProgress}")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect START progress=${manualProgress}")
     }
 
     // 专辑页→播放页→再点封面：详情已经开着，直接把 sheet 封面飞回详情封面。
@@ -4123,7 +4123,7 @@ private fun DetailOverlayHost(
         if (!vm.playerReturnToExistingDetail) return@LaunchedEffect
         // P7：每页都有一个 host；只有详情所属页处理这条反向飞行。
         if (tab != vm.detailSourceTab) return@LaunchedEffect
-        android.util.Log.d(
+        com.shiyin.music.ui.Diag.d(
             "FlyDebug",
             "reverse effect start track=${vm.playerCoverTrackId} src=${vm.playerCoverRectScreen} tgt=$tgtCover",
         )
@@ -4144,7 +4144,7 @@ private fun DetailOverlayHost(
         val src = vm.playerCoverRectScreen
         val tgt = tgtCover
         if (bmp == null || src == null || tgt == null) {
-            android.util.Log.d("FlyDebug", "reverse FALLBACK bmp=${bmp != null} src=${src != null} tgt=${tgt != null}")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "reverse FALLBACK bmp=${bmp != null} src=${src != null} tgt=${tgt != null}")
             vm.playerReturnToExistingDetail = false
             vm.playerReverseScrollTop = false
             vm.playerCoverHidden = true
@@ -4159,7 +4159,7 @@ private fun DetailOverlayHost(
         vm.playerCoverHidden = true
         vm.detailCoverHiddenByPlayer = true
         manualStart = true
-        android.util.Log.d("FlyDebug", "reverse START src=$src tgt=$tgt")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "reverse START src=$src tgt=$tgt")
     }
 
     // 专辑→歌手页：从专辑大封面飞回歌手页那张专辑卡（目标矩形在打开时已存）。
@@ -4187,13 +4187,13 @@ private fun DetailOverlayHost(
         androidx.compose.runtime.withFrameNanos { }
         vm.detailCoverHiddenByPlayer = true
         manualStart = true
-        android.util.Log.d("FlyDebug", "artistReturn START $srcAlbum -> $dstCard")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "artistReturn START $srcAlbum -> $dstCard")
     }
 
     // 飞行到落点：显示详情封面、撤掉手写飞行层。
     LaunchedEffect(manualProgress, manualStart) {
         if (manualStart && manualProgress >= 0.999f) {
-            android.util.Log.d("FlyDebug", "manualEffect LAND shown=${shown?.flightKey} refEq=${manualLandedRef === shown} reverse=${vm.playerReturnToExistingDetail} artistReturn=${vm.artistReturnFlight}")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect LAND shown=${shown?.flightKey} refEq=${manualLandedRef === shown} reverse=${vm.playerReturnToExistingDetail} artistReturn=${vm.artistReturnFlight}")
             manualActive = false
             manualStart = false
             if (vm.artistReturnFlight) {
@@ -4383,7 +4383,7 @@ private fun DetailOverlayHost(
             // 播放页入口没有共享源：整层淡出。歌手页返回虽然也是手写封面，
             // 但专辑要等封面飞回卡片后再移除，走正常退场时长。
             val noSourceCover = exitingRef.manualCover && !vm.detailPromoteBehind
-            android.util.Log.d("FlyDebug", "exit open=null shown=${exitingRef.flightKey} manual=${exitingRef.manualCover} noSource=$noSourceCover")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "exit open=null shown=${exitingRef.flightKey} manual=${exitingRef.manualCover} noSource=$noSourceCover")
             vm.detailBusy = true
             launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
             if (noSourceCover) {
@@ -4403,7 +4403,7 @@ private fun DetailOverlayHost(
                 }
             }
             shown = null
-            android.util.Log.d("FlyDebug", "exit REMOVE shown=null wholeAlpha=$wholeExitAlpha")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "exit REMOVE shown=null wholeAlpha=$wholeExitAlpha")
             vm.detailCoverHiddenByPlayer = false
             phase = com.shiyin.music.ui.OverlayPhase.Idle
             vm.setDetailSurface(tab, false)
@@ -4735,7 +4735,7 @@ private fun TextFlyer(
     val y = src.y + (tgt.y - src.y) * progress - origin.y
     val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, progress)
     // B：逐帧导出路径，供 8% 跳变检测（阶段：开始/中段/落定/返回）。
-    android.util.Log.d(
+    com.shiyin.music.ui.Diag.d(
         "TextFlyer",
         "$label t=${System.nanoTime()} p=$progress " +
             "src=(${src.x.toInt()},${src.y.toInt()},${src.width.toInt()}x${src.height.toInt()}) " +

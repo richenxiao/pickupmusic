@@ -1250,10 +1250,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         behind: com.shiyin.music.ui.DetailRef? = null,
     ) {
         if (detailBusy || openedDetail != null) {
-            android.util.Log.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
             return
         }
-        android.util.Log.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         detailBehind = behind
         detailPromoteBehind = false
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
@@ -1289,7 +1289,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         albumKey: String,
         focusTrack: Boolean = false,
     ) {
-        android.util.Log.d(
+        com.shiyin.music.ui.Diag.d(
             "FlyDebug",
             "startPlayerCoverFlight track=$trackId album=$albumKey enabled=${com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled} busy=$detailBusy opened=$openedDetail rect=$playerCoverRectScreen trackFound=${trackById(trackId) != null}",
         )
@@ -1304,7 +1304,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             existing.type == com.shiyin.music.ui.DetailType.Album &&
             existing.id == albumKey
         ) {
-            android.util.Log.d("FlyDebug", "player reverse to existing detail id=$albumKey track=$trackId")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "player reverse to existing detail id=$albumKey track=$trackId")
             playerCoverTrackId = trackId
             playerReturnToExistingDetail = true
             // 点歌名进来的要落到当前曲目，不能先回顶部再被定位滚动覆盖。
@@ -1318,7 +1318,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (detailBusy) {
-            android.util.Log.d("FlyDebug", "startPlayerCoverFlight IGNORED busy")
+            com.shiyin.music.ui.Diag.d("FlyDebug", "startPlayerCoverFlight IGNORED busy")
             return
         }
         if (openedDetail != null) openedDetail = null
@@ -1332,7 +1332,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             coverTrackId = trackId,
             manualCover = true,
         )
-        android.util.Log.d("FlyDebug", "startPlayerCoverFlight opened manual=${openedDetail?.manualCover} detail=${openedDetail?.id}")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "startPlayerCoverFlight opened manual=${openedDetail?.manualCover} detail=${openedDetail?.id}")
         if (openedDetail?.manualCover == true) {
             playerFlightFading = true
             playerCoverHidden = false
