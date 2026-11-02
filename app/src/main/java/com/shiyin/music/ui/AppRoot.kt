@@ -4244,12 +4244,12 @@ private fun DetailOverlayHost(
             }
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
-            // B：详情文字布局可能在飞行早期沉降；等终点锚点连续 3 帧不变再起飞，
-            // 避免飞行层每帧跟随移动中的终点（实测歌手名终点 y 从 907 漂到 891）。
+            // §11.9：等终点锚点稳定最多 2 帧 / 50ms，超时按实时锚点起飞。
+            // 旧实现等 3 帧（最长 600ms），文字比封面晚约 50ms 才动。
             var stableFrames = 0
             var lastT: com.shiyin.music.ui.TextAnchor? = null
             var lastA: com.shiyin.music.ui.TextAnchor? = null
-            kotlinx.coroutines.withTimeoutOrNull(600L) {
+            kotlinx.coroutines.withTimeoutOrNull(50L) {
                 while (true) {
                     androidx.compose.runtime.withFrameNanos { }
                     val t = tgtTitle
@@ -4257,7 +4257,7 @@ private fun DetailOverlayHost(
                     if (t == lastT && a == lastA) stableFrames++ else stableFrames = 0
                     lastT = t
                     lastA = a
-                    if (stableFrames >= 3) break
+                    if (stableFrames >= 2) break
                 }
             }
             if (open?.manualCover != true || open.manualNoSheet) detailSideTextHidden = true
