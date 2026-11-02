@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
@@ -1449,14 +1450,45 @@ internal fun AlbumDetail(
     val listState = androidx.compose.runtime.remember(key) {
         androidx.compose.foundation.lazy.LazyListState()
     }
-    androidx.compose.runtime.LaunchedEffect(vm.hlId) {
+    val focusTopOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        150.dp.roundToPx()
+    }
+    androidx.compose.runtime.LaunchedEffect(vm.hlId, overlay?.phase) {
         val hl = vm.hlId ?: return@LaunchedEffect
-        val idx = tracks.indexOfFirst { it.id == hl }
-        if (idx >= 0) {
-            val headerCount = 5
-            listState.animateScrollToItem(headerCount + idx)
-            kotlinx.coroutines.delay(2600)
+        // §8.4：定位期间按返回立即打断滚动与脉冲并退出。
+        if (overlay != null && overlay.phase == com.shiyin.music.ui.OverlayPhase.Exiting) {
             vm.hlId = null
+            return@LaunchedEffect
+        }
+        // 等详情落定再滚，避免滚动与封面飞行互相抢帧。
+        if (overlay != null && overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle) {
+            return@LaunchedEffect
+        }
+        val idx = tracks.indexOfFirst { it.id == hl }
+        if (idx < 0) return@LaunchedEffect
+        val headerCount = 5
+        val target = headerCount + idx
+        // §8：650ms easeOutCubic，目标行在屏上约 150dp，到底为止。
+        val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+        if (visible != null) {
+            animateScrollByMs(
+                listState,
+                (visible.offset - focusTopOffsetPx).toFloat(),
+                650,
+                androidx.compose.animation.core.CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f),
+            )
+        } else {
+            listState.animateScrollToItem(target, -focusTopOffsetPx)
+        }
+        // 脉冲 1000ms（行内按 0→30%→0 播放），结束后清除高亮状态。
+        kotlinx.coroutines.delay(1000)
+        vm.hlId = null
+    }
+    // §8.2：播放页已开着同一张专辑时，要在 sheet 遮挡下先回顶部，再飞封面进来。
+    androidx.compose.runtime.LaunchedEffect(vm.playerReverseScrollTop) {
+        if (vm.playerReverseScrollTop) {
+            listState.scrollToItem(0)
+            vm.playerReverseScrollTop = false
         }
     }
 
@@ -2071,6 +2103,30 @@ private fun Staggered(
     ) { content() }
 }
 
+/** 精确时长/缓动的列表滚动（LazyListState 没有公开的 animateScrollBy 指定动画版）。 */
+private suspend fun animateScrollByMs(
+    state: androidx.compose.foundation.lazy.LazyListState,
+    delta: Float,
+    durationMs: Int,
+    easing: androidx.compose.animation.core.Easing,
+) {
+    if (kotlin.math.abs(delta) < 0.5f) return
+    var prev = 0L
+    androidx.compose.runtime.withFrameNanos { prev = it }
+    var elapsed = 0f
+    var last = 0f
+    while (elapsed < durationMs) {
+        androidx.compose.runtime.withFrameNanos { now ->
+            elapsed += (now - prev) / 1_000_000f
+            prev = now
+        }
+        val t = (elapsed / durationMs).coerceIn(0f, 1f)
+        val p = easing.transform(t)
+        state.scrollBy(delta * (p - last))
+        last = p
+    }
+}
+
 @Composable
 private fun NumberedTrackRow(
     vm: MainViewModel,
@@ -2094,11 +2150,24 @@ private fun NumberedTrackRow(
     // v5.2 隐藏曲:当前正在播的那首要保持满亮(跟 TrackRow 一致),只灰掉没在
     // 播的 hidden 曲。否则正在播的隐藏曲在专辑页会比 songs 列表里暗一截。
     val rowAlpha = if (hidden && !isCur) 0.45f else 1f
-    val rowBg = androidx.compose.animation.animateColorAsState(
-        if (highlighted) c.a100 else Color.Transparent,
-        androidx.compose.animation.core.tween(if (highlighted) 100 else 900),
-        label = "hl",
-    ).value
+    // §8：定位脉冲 = 橙色背景 0→30%→0，1000ms（0→0.5 上升、0.5→1 回落）。
+    val pulse = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(highlighted) {
+        if (highlighted) {
+            pulse.snapTo(0f)
+            pulse.animateTo(
+                1f,
+                androidx.compose.animation.core.tween(
+                    1000,
+                    easing = androidx.compose.animation.core.LinearEasing,
+                ),
+            )
+        } else {
+            pulse.snapTo(0f)
+        }
+    }
+    val pulseTriangle = if (pulse.value <= 0.5f) pulse.value * 2f else (1f - pulse.value) * 2f
+    val rowBg = if (highlighted) c.a300.copy(alpha = 0.30f * pulseTriangle) else Color.Transparent
     Column {
         Row(
             Modifier

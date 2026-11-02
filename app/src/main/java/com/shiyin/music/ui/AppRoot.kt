@@ -4080,6 +4080,7 @@ private fun DetailOverlayHost(
             // 没法手写飞行：直接显示详情封面。
             android.util.Log.d("FlyDebug", "manualEffect FALLBACK bmpNull=${manualBmp == null} rectNull=${vm.playerCoverRectScreen == null}")
             manualLandedRef = ref
+            vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
         }
         // 先把飞行层放在起点；等一帧让它在主窗口就位，再同帧隐藏 sheet 封面并立即起飞。
@@ -4091,6 +4092,7 @@ private fun DetailOverlayHost(
             android.util.Log.d("FlyDebug", "manualEffect FALLBACK tgtCover timeout")
             manualActive = false
             manualLandedRef = ref
+            vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
         }
         androidx.compose.runtime.withFrameNanos { }
@@ -4123,13 +4125,19 @@ private fun DetailOverlayHost(
         kotlinx.coroutines.withTimeoutOrNull(800L) {
             androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
         }
+        // §8.2：等专辑在 sheet 遮挡下滚回顶部，再起飞。
+        kotlinx.coroutines.withTimeoutOrNull(600L) {
+            androidx.compose.runtime.snapshotFlow { !vm.playerReverseScrollTop }.first { it }
+        }
         val src = vm.playerCoverRectScreen
         val tgt = tgtCover
         if (bmp == null || src == null || tgt == null) {
             android.util.Log.d("FlyDebug", "reverse FALLBACK bmp=${bmp != null} src=${src != null} tgt=${tgt != null}")
             vm.playerReturnToExistingDetail = false
+            vm.playerReverseScrollTop = false
             vm.playerCoverHidden = true
             vm.detailCoverHiddenByPlayer = false
+            vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
         }
         manualBmp = bmp
@@ -4183,6 +4191,11 @@ private fun DetailOverlayHost(
                 vm.playerReturnToExistingDetail = false
             } else {
                 manualLandedRef = shown
+            }
+            // §8：点歌名入口——封面落定后再滚动到当前曲目并脉冲。
+            vm.playerFocusTrackId?.let {
+                vm.hlId = it
+                vm.playerFocusTrackId = null
             }
         }
     }

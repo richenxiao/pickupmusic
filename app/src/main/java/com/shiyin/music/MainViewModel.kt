@@ -1191,6 +1191,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var playerCoverHidden by mutableStateOf(false)
     /** 专辑页→播放页→再点封面：直接飞回**已经开着**的专辑详情，不重建详情。 */
     var playerReturnToExistingDetail by mutableStateOf(false)
+    /** §8.2：反向飞行前先把专辑滚回顶部（在 sheet 遮挡下完成）；true=待回顶。 */
+    var playerReverseScrollTop by mutableStateOf(false)
+    /** §8：播放页点歌名入口——封面落定后再滚动到这首曲目并脉冲。 */
+    var playerFocusTrackId by mutableStateOf<Long?>(null)
     /** 上面那条反向飞行期间隐藏详情封面，落定后恢复。 */
     var detailCoverHiddenByPlayer by mutableStateOf(false)
 
@@ -1242,7 +1246,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 同位置的手写飞行层由 DetailOverlayHost 接管，sheet 先在 0.2d 内淡出。
      * 开关关闭时完全退回旧的「等 sheet 收起再直显」。
      */
-    fun startPlayerCoverFlight(trackId: Long, albumKey: String) {
+    fun startPlayerCoverFlight(
+        trackId: Long,
+        albumKey: String,
+        focusTrack: Boolean = false,
+    ) {
         android.util.Log.d(
             "FlyDebug",
             "startPlayerCoverFlight track=$trackId album=$albumKey enabled=${com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled} busy=$detailBusy opened=$openedDetail rect=$playerCoverRectScreen trackFound=${trackById(trackId) != null}",
@@ -1261,6 +1269,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             android.util.Log.d("FlyDebug", "player reverse to existing detail id=$albumKey track=$trackId")
             playerCoverTrackId = trackId
             playerReturnToExistingDetail = true
+            // 点歌名进来的要落到当前曲目，不能先回顶部再被定位滚动覆盖。
+            playerReverseScrollTop = !focusTrack
+            playerFocusTrackId = if (focusTrack) trackId else null
             detailCoverHiddenByPlayer = false
             playerFlightFading = true
             playerCoverHidden = false
@@ -1274,6 +1285,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (openedDetail != null) openedDetail = null
         playerCoverTrackId = trackId
+        playerFocusTrackId = if (focusTrack) trackId else null
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Album,
             albumKey,

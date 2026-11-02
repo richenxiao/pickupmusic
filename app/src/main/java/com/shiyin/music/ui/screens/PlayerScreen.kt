@@ -335,7 +335,17 @@ fun PlayerScreen(vm: MainViewModel) {
                         // v5.2 #66: 长歌名跑马灯——停 6s 后循环滚出未显示部分（火车过隧道）。
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { vm.goAlbumOf(track.id, highlight = true) }
+                            .clickable {
+                                // §8：点歌名与点封面同样飞进专辑，落定后再滚动到当前曲目。
+                                val key = com.shiyin.music.data.albumKeyOf(
+                                    track.album, track.artist, track.albumId,
+                                )
+                                if (com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled) {
+                                    vm.startPlayerCoverFlight(track.id, key, focusTrack = true)
+                                } else {
+                                    vm.goAlbumOf(track.id, highlight = true)
+                                }
+                            }
                             .basicMarquee(initialDelayMillis = 6000, repeatDelayMillis = 6000),
                     )
                     Text(
