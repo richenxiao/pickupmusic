@@ -1444,7 +1444,11 @@ internal fun AlbumDetail(
     // dragVel/dragKeyId 状态机 + 自动滚屏协程。状态由下方 reorderState + ReorderableItem 接管。
 
     // v1.1: arriving from the player's title tap scrolls to and highlights the track
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // §11.5: 滚动位置必须跟专辑 id 走。rememberLazyListState() 在同一个覆盖层
+    // 槽位里换专辑时会被复用，导致新专辑沿用上一张的滚动位置（封面落点被裁一半）。
+    val listState = androidx.compose.runtime.remember(key) {
+        androidx.compose.foundation.lazy.LazyListState()
+    }
     androidx.compose.runtime.LaunchedEffect(vm.hlId) {
         val hl = vm.hlId ?: return@LaunchedEffect
         val idx = tracks.indexOfFirst { it.id == hl }
