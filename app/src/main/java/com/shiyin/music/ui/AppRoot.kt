@@ -322,6 +322,19 @@ fun AppRoot(vm: MainViewModel) {
                     // (这里),换路由销毁子页时不跟着销毁;SettingsRoot 用它做
                     // verticalScroll——返回后停在进入子页前的位置。按 view 分键,不共享。
                     val settingsScrollStates = remember { LinkedHashMap<String, ScrollState>() }
+                    // P7 切页随动：pager 写"浮点页码"，详情层按它平移。
+                    val pagerOffset = androidx.compose.runtime.remember {
+                        androidx.compose.runtime.mutableFloatStateOf(
+                            when (vm.tab) {
+                                Tab.Home -> 0f
+                                Tab.Search -> 1f
+                                Tab.Library -> 2f
+                            },
+                        )
+                    }
+                    // 详情层当前渲染的是哪一页：切页期间仍是旧页（随页面滑出），
+                    // 动画结束后才切到新页。
+                    var detailTab by remember { mutableStateOf(vm.tab) }
                     val contentKey = when {
                         vm.agentOpen -> "agent"
                         vm.splitEditFor != null -> "split"
@@ -411,12 +424,46 @@ fun AppRoot(vm: MainViewModel) {
                             key == "stats" -> Box(pad) { com.shiyin.music.ui.screens.ListeningStatsScreen(vm) }
                             key == "updates" -> Box(pad) { com.shiyin.music.ui.screens.YourUpdatesScreen(vm) }
                             // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
-                            key == "tabs" -> TabPager(vm, sharedScope)
+                            key == "tabs" -> TabPager(vm, sharedScope, pagerOffset) { fromIdx ->
+                                // 切页动画结束：除当前页外全部收起进暂存，旧详情层随之下线。
+                                vm.parkOthers(vm.tab)
+                                detailTab = vm.tab
+                                Diag.d("FlyDebug", "tabSettled from=$fromIdx to=${vm.tab}")
+                            }
                             else -> LibraryScreen(vm, sharedScope)
                         }
                     }
                     // 统一详情覆盖层：在舞台之上、底栏/迷你条之下（二者是 Column 后续兄弟）。
-                    DetailOverlayHost(vm, sharedScope, vm.tab)
+                    // P7 切页随动：详情层不在 pager 里，靠 pagerOffset 自己平移——
+                    // 旧页的详情在动画期间**仍然渲染**（随页面滑出），动画结束才下线；
+                    // 新页的详情从一开始就按"目标页 - 浮点页码"的偏移滑入。
+                    val idxOf = { tb: Tab ->
+                        when (tb) {
+                            Tab.Home -> 0f
+                            Tab.Search -> 1f
+                            Tab.Library -> 2f
+                        }
+                    }
+                    if (detailTab != vm.tab) {
+                        androidx.compose.runtime.key(0) {
+                            Box(
+                                Modifier.fillMaxSize().graphicsLayer {
+                                    translationX = (idxOf(detailTab) - pagerOffset.floatValue) * size.width
+                                },
+                            ) {
+                                DetailOverlayHost(vm, sharedScope, detailTab, pageActive = false)
+                            }
+                        }
+                    }
+                    androidx.compose.runtime.key(1) {
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                translationX = (idxOf(vm.tab) - pagerOffset.floatValue) * size.width
+                            },
+                        ) {
+                            DetailOverlayHost(vm, sharedScope, vm.tab)
+                        }
+                    }
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
                 }       // ← SharedTransitionLayout
             }
@@ -1649,11 +1696,12 @@ private fun BottomNav(vm: MainViewModel) {
                                 vm.requestCloseDetail()
                                 return@clickable
                             }
-                            // P7：离开的页把详情暂存（立即收起），切回的页静默恢复。
-                            val prevTabNow = vm.tab
-                            if (tab != prevTabNow) vm.parkCurrentDetail()
+                            // P7：离开的页把详情暂存——**延后到切页动画结束**再收起，
+                            // 这样旧详情能随页面一起滑出（原型 parkCur 的做法），
+                            // 不会在按下的瞬间凭空消失。见 TabPager 的 onSettled。
                             // v1.2.0 #6 修复：从歌手/专辑等下钻页点底部导航应回该 tab 根，
                             // 不能只切 tab（artistKey/albumKey 仍在 → 歌手页不退 → "没反应"）。
+                            val prevTabNow = vm.tab
                             vm.tab = tab
                             if (tab != prevTabNow) vm.restoreParkedDetail(tab)
                             vm.settingsOpen = false
@@ -3885,7 +3933,14 @@ private fun KaraokeSpinRing(diameter: androidx.compose.ui.unit.Dp, color: Color)
  */
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.compose.animation.SharedTransitionScope) {
+private fun TabPager(
+    vm: com.shiyin.music.MainViewModel,
+    sharedScope: androidx.compose.animation.SharedTransitionScope,
+    /** 当前"浮点页码"（0=首页 1=搜索 2=音乐库），详情层据此跟着页面平移。 */
+    pagerOffset: androidx.compose.runtime.MutableFloatState,
+    /** 切页动画结束：旧页详情这时才收起。 */
+    onSettled: (fromIndex: Int) -> Unit,
+) {
     val pages = remember { listOf(Tab.Home, Tab.Search, Tab.Library) }
     val target = pages.indexOf(vm.tab).coerceAtLeast(0)
     val c = LocalOrganic.current
@@ -3896,13 +3951,23 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
     var from by remember { mutableIntStateOf(target) }
     var to by remember { mutableIntStateOf(target) }
     val t = remember { Animatable(1f) }
+    // 浮点页码：切页期间 from + (to-from)*t，静止时等于 to。
+    // 只在动画里写，避免在 draw 阶段写状态。
+    LaunchedEffect(from, to) {
+        pagerOffset.floatValue = from.toFloat()
+        androidx.compose.runtime.snapshotFlow { t.value }.collect { v ->
+            pagerOffset.floatValue = from + (to - from) * v
+        }
+    }
     LaunchedEffect(target) {
         if (target == to && t.value >= 1f) return@LaunchedEffect
         val visible = if (t.value >= 0.5f) to else from
         if (visible == target) {
             from = target; to = target; t.snapTo(1f)
+            pagerOffset.floatValue = target.toFloat()
             return@LaunchedEffect
         }
+        val fromIdx = visible
         from = visible
         to = target
         t.snapTo(0f)
@@ -3910,6 +3975,8 @@ private fun TabPager(vm: com.shiyin.music.MainViewModel, sharedScope: androidx.c
             targetValue = 1f,
             animationSpec = tween(Motion.TabSwitchMs, easing = Motion.Standard),
         )
+        pagerOffset.floatValue = target.toFloat()
+        onSettled(fromIdx)
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
