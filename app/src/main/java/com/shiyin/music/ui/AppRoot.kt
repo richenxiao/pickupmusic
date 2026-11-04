@@ -4354,15 +4354,19 @@ private fun DetailOverlayHost(
             vm.detailBusy = true
             launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
             // 其余元素最后一个（可见项约到 index 8）开始 + 0.55d 后再解除锁。
-            kotlinx.coroutines.delay(
-                ((d * Motion.EnterStaggerStartF +
-                    8 * Motion.StaggerMs +
-                    d * Motion.EnterStaggerDurF + 60f) * motionScale).toLong()
-            )
-            phase = com.shiyin.music.ui.OverlayPhase.Idle
-            // 进入落定后才占位（避免源端在转场注册前被卸载）
-            vm.setDetailSurface(tab, true)
-            vm.detailBusy = false
+            // try/finally：中途被取消（切页/关详情）也必须释放 busy，否则之后所有点击都会被静默拒绝。
+            try {
+                kotlinx.coroutines.delay(
+                    ((d * Motion.EnterStaggerStartF +
+                        8 * Motion.StaggerMs +
+                        d * Motion.EnterStaggerDurF + 60f) * motionScale).toLong()
+                )
+                phase = com.shiyin.music.ui.OverlayPhase.Idle
+                // 进入落定后才占位（避免源端在转场注册前被卸载）
+                vm.setDetailSurface(tab, true)
+            } finally {
+                vm.detailBusy = false
+            }
         } else if (shown != null) {
             if (vm.detailInstantClose) {
                 vm.detailInstantClose = false

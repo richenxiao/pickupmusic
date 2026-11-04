@@ -1155,9 +1155,12 @@ internal fun PlaylistDetail(
                                 if (overlay != null)
                                     Modifier.sharedElementWithCallerManagedVisibility(
                                             rememberSharedContentState(key = overlay.coverKey),
-                                            visible = overlay.visible && !overlay.scrolling,
+                                            // 始终挂载：滚动只把 bounds 动画变为瞬时（不再靠卸载躲形变，
+                                            // 否则滚动开始/结束会来回触发转场，封面有概率消失）。
+                                            visible = overlay.visible,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                                tween(Motion.FlightMs, easing = Motion.Standard)
+                                                if (overlay.scrolling) tween(0)
+                                                else tween(Motion.FlightMs, easing = Motion.Standard)
                                             },
                                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                                         )
@@ -1602,9 +1605,12 @@ internal fun AlbumDetail(
                                 if (overlay != null)
                                     Modifier.sharedElementWithCallerManagedVisibility(
                                             rememberSharedContentState(key = overlay.coverKey),
-                                            visible = overlay.visible && !overlay.scrolling,
+                                            // 始终挂载：滚动只把 bounds 动画变为瞬时（不再靠卸载躲形变，
+                                            // 否则滚动开始/结束会来回触发转场，封面有概率消失）。
+                                            visible = overlay.visible,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                                tween(Motion.FlightMs, easing = Motion.Standard)
+                                                if (overlay.scrolling) tween(0)
+                                                else tween(Motion.FlightMs, easing = Motion.Standard)
                                             },
                                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                                         )
@@ -2311,10 +2317,7 @@ internal fun ArtistDetail(
         // 合作专辑首曲 "A, B" split 后两者都算;周杰伦专辑首曲=周杰伦,feat 曲不影响归属。
         // 2026-10-28：归属判据改为 vm.albumArtistSet —— 原先拿**第 1 首**的原始作者串
         // 拆分去判，只客串一首的 feat 歌手会被算成这张专辑的"作品"（用户实测）。
-        vm.albumArtistSet(entry.value).contains(name) &&
-            // v1.2.0 #3: 合集（多歌手杂烩单曲文件夹误判为专辑）不在歌手页展示——
-            // 它不属于任一歌手，留在音乐库「合集」分类即可。
-            classifyAlbum(entry.value) != AlbumCategory.Compilation
+        vm.albumArtistSet(entry.value).contains(name)
     }
     // v1.3.3 返回恢复:局部状态改 VM 快照初值 + onDispose 写回——下钻专辑再返回时
     // 恢复展开/滚动位;完整退出歌手页由 RootBackHandler 清快照(clearArtistUiState),

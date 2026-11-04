@@ -97,7 +97,31 @@ object ArtistRole {
         return listOf(head.first())
     }
 
-    /** [albumArtists] 的 Track 版。 */
-    fun albumArtists(tracks: List<Track>): List<String> =
-        albumArtists(tracks.asSequence().map { it.artist })
+    /** [albumArtists] 的 Track 版。
+     *
+     * 2026-11-04 用户实测（九维《趣味小常识》）：客串歌手（Ijapa/Krazyman）在每首歌都出现，
+     * 交集算法把他也算成了专辑作者 → 他的歌手页出现了整张专辑。
+     * ⇒ **专辑作者优先用专辑级标签 ALBUM_ARTIST**；没有标签时，取每首的**第一顺位**作者交集
+     * （feat. 极少出现在第一顺位），再退化为第一首的第一顺位。
+     */
+    fun albumArtists(tracks: List<Track>): List<String> {
+        // 1) 专辑级标签
+        val tags = tracks.map { it.albumArtist.trim() }
+            .filter { it.isNotBlank() && it != UNKNOWN_ARTIST }
+        if (tags.isNotEmpty()) {
+            val names = MediaScanner.splitArtists(tags.first())
+                .map { it.trim() }.filter { it.isNotBlank() && it != UNKNOWN_ARTIST }
+            if (names.isNotEmpty()) return names
+        }
+        // 2) 每首的第一顺位作者交集
+        val primaries = tracks.map { t ->
+            MediaScanner.splitArtists(t.artist).map { it.trim() }
+                .firstOrNull { it.isNotBlank() && it != UNKNOWN_ARTIST }
+        }
+        val first = primaries.firstOrNull { it != null } ?: return emptyList()
+        val common = primaries.filterNotNull().toMutableSet()
+        common.retainAll(setOf(first))
+        if (common.isNotEmpty()) return listOf(first)
+        return listOf(first)
+    }
 }
