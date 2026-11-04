@@ -2782,9 +2782,15 @@ internal fun ArtistDetail(
                         if (cx > 0f) titleExpandedCenterX = cx
                         if (overlay != null) {
                             val b = coords.boundsInRoot()
+                            // 标题的「视觉位置」= 布局位 + 折叠位移。滚动到顶部栏时若仍旧报展开位,
+                            // 返回飞行会落到页面中部、再瞬移到顶栏（半透明大字残影）。
+                            val p = collapseProgress
+                            val dx = if (titleExpandedCenterX > 0f)
+                                (screenW / 2f - titleExpandedCenterX) * p else 0f
+                            val dy = (titleCollapsedCenterY - titleExpandedCenterY) * p
                             overlay.onTitleAnchor(
                                 com.shiyin.music.ui.TextAnchor(
-                                    b.left, b.top, b.width, b.height, expandedFontSize,
+                                    b.left + dx, b.top + dy, b.width, b.height, expandedFontSize,
                                 )
                             )
                         }

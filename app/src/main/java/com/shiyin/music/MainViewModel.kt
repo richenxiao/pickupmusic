@@ -1240,6 +1240,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detailFlightKey by mutableStateOf<String?>(null)
     /** 手写飞行层已经就位（可见）的 flightKey；置位前源卡片保持显示，避免空白断档。 */
     var detailManualFlyerKey by mutableStateOf<String?>(null)
+    /** 歌手页→专辑：底色要几乎立刻盖住歌手页（照原型的「底色 0→1」），
+     *  否则飞行途中两层页面透叠。 */
+    var detailFastScrim by mutableStateOf(false)
     /** 文字飞行期间隐藏两端文字（key=本专辑）。 */
     var detailTextHiddenKey by mutableStateOf<String?>(null)
     /** 歌手名单独飞行（音乐库专辑行的副标题不是歌手名，只有标题飞）。 */
@@ -1279,6 +1282,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         manualCover: Boolean = false,
         artistFlies: Boolean = false,
         manualNoSheet: Boolean = false,
+        fastScrim: Boolean = false,
         behind: com.shiyin.music.ui.DetailRef? = null,
     ) {
         if (detailBusy || openedDetail != null) {
@@ -1288,6 +1292,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         detailBehind = behind
         detailPromoteBehind = false
+        detailFastScrim = fastScrim
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
         albumEdit = false
         albumEditText = false
@@ -1466,6 +1471,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             coverTrackId = first.id,
             manualCover = true,
             manualNoSheet = true,
+            fastScrim = true,
             behind = artist,
         )
         // openDetailInternal 会清掉上一轮的锚点，这里再写回本卡片。

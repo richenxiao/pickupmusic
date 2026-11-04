@@ -4532,7 +4532,7 @@ private fun DetailOverlayHost(
                 scrim.animateTo(
                     1f,
                     tween(
-                        (d * Motion.EnterBgDurF).toInt(),
+                        (d * if (vm.detailFastScrim) Motion.ArtistEnterBgDurF else Motion.EnterBgDurF).toInt(),
                         easing = androidx.compose.animation.core.LinearEasing,
                     ),
                 )

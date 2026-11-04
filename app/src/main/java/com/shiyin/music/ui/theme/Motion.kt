@@ -87,6 +87,12 @@ object Motion {
     /** 进入：详情背景在前 0.5d 内线性淡入。 */
     const val EnterBgDurF = 0.5f
 
+    /**
+     * 歌手页→专辑：底色要立刻盖住歌手页（原型里源页是直接换掉的），
+     * 否则飞行途中会看到歌手页列表与专辑详情两层透叠。
+     */
+    const val ArtistEnterBgDurF = 0.2f
+
     /** 退出：其余元素从 t=0 开始，每个最多错开 15ms，时长 0.3d。 */
     const val ExitStaggerGapMs = 15L
     const val ExitStaggerDurF = 0.3f
