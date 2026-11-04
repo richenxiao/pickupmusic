@@ -4416,7 +4416,9 @@ private fun DetailOverlayHost(
             phase = com.shiyin.music.ui.OverlayPhase.Entering
             artistExitStarted = false
             vm.detailCoverHiddenByPlayer = false
-            vm.setDetailSurface(tab, true)
+            // 进入飞行期间源页必须继续组合：共享元素的起点就在源页列表行里，
+            // 提前把 detailSurface 置 true 会把整页换成空白 Box，起点同帧消失，
+            // 封面只能瞬移到目标位（"音乐库没飞"）。落定后再占位（见下）。
             vm.detailSourceTab = target.sourceTab
             vm.detailBusy = true
             launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
@@ -4449,6 +4451,14 @@ private fun DetailOverlayHost(
                 return@LaunchedEffect
             }
             phase = com.shiyin.music.ui.OverlayPhase.Exiting
+            // 退出飞行同样需要源页在场（封面要飞回列表行）。先撤占位，并等一帧
+            // 让音乐库页真正组合出列表行——否则目标和可见性在同一帧翻转，
+            // 共享元素找不到目标，观感就是"内容淡出后封面瞬移回列表"。
+            if (vm.detailSurfaceByTab[tab] == true) {
+                vm.setDetailSurface(tab, false)
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { }
+            }
             val exitingRef = shown!!
             artistExitStarted = exitingRef.type == com.shiyin.music.ui.DetailType.Artist
             // 播放页入口没有共享源：整层淡出（延迟 0.2d + 0.5d），不飞封面、
