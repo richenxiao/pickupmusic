@@ -4360,6 +4360,8 @@ private fun DetailOverlayHost(
                     d * Motion.EnterStaggerDurF + 60f) * motionScale).toLong()
             )
             phase = com.shiyin.music.ui.OverlayPhase.Idle
+            // 进入落定后才占位（避免源端在转场注册前被卸载）
+            vm.setDetailSurface(tab, true)
             vm.detailBusy = false
         } else if (shown != null) {
             if (vm.detailInstantClose) {
@@ -4548,6 +4550,7 @@ private fun DetailOverlayHost(
                         // 落定引用相同才显示。播放页反向飞回时用独立 flag 隐藏。
                         coverHidden = (current.manualCover && manualLandedRef !== current) ||
                             vm.detailCoverHiddenByPlayer,
+                        scrolling = vm.detailScrolling,
                         contentAlpha = if (noSourceExiting) wholeExitAlpha else 1f,
                         onCoverAnchor = { tgtCover = it },
                         onTitleAnchor = { tgtTitle = it },
@@ -4565,6 +4568,7 @@ private fun DetailOverlayHost(
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
                         titleHidden = detailSideTextHidden,
+                        scrolling = vm.detailScrolling,
                         pageActive = pageActive,
                         onTitleAnchor = { tgtTitle = it },
                         onBack = { vm.requestCloseDetail() },

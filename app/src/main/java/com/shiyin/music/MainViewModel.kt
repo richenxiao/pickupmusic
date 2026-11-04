@@ -1194,6 +1194,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。 */
     var detailBusy by mutableStateOf(false)
     /** 覆盖层"占据详情面"（含退出动画）按页记录，音乐库据此不再组合第二份详情。 */
+    /** 详情列表是否正在滚动（滚动中共享元素不参与转场，避免反复形变）。 */
+    var detailScrolling by mutableStateOf(false)
+
     var detailSurfaceByTab by mutableStateOf<Map<Tab, Boolean>>(emptyMap())
     fun setDetailSurface(t: Tab, active: Boolean) {
         detailSurfaceByTab = detailSurfaceByTab + (t to active)
@@ -1269,7 +1272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailTextHiddenKey = null
         detailArtistTextHiddenKey = null
         detailSourceTab = sourceTab
-        setDetailSurface(sourceTab, true)
+        // 占位延迟到进入转场落定（见 DetailOverlayHost）：太早会把源端在同一帧卸载
         detailArtistColorKey = id
         detailArtistColorProgress = 0f
         detailFlightKey = flightKey

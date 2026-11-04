@@ -85,6 +85,8 @@ internal data class PlaylistOverlaySpec(
     val visible: Boolean,
     val phase: OverlayPhase,
     val titleHidden: Boolean,
+    /** 详情列表正在滚动：此时两端共享元素不参与转场（避免滚动中反复形变）。 */
+    val scrolling: Boolean = false,
     val pageActive: Boolean = true,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
@@ -108,6 +110,8 @@ internal data class AlbumOverlaySpec(
     val coverHidden: Boolean = false,
     /** 无起点退出：详情内容整体 alpha（与 scrim 同步），直接作用在 LazyColumn 上。 */
     val contentAlpha: Float = 1f,
+    /** 详情列表正在滚动：共享元素不参与转场。 */
+    val scrolling: Boolean = false,
     /** P7：所属底栏页是否在前台且切页已停。 */
     val pageActive: Boolean = true,
     /** P7：所属页在切页动画中的横向位移（绘制/布局期读取）。 */

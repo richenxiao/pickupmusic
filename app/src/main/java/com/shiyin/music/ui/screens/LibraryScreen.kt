@@ -1153,16 +1153,14 @@ internal fun PlaylistDetail(
                         Modifier.fillMaxWidth(0.75f).aspectRatio(1f)
                             .then(
                                 if (overlay != null)
-                                    if (overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle)
-                                        Modifier.sharedElementWithCallerManagedVisibility(
+                                    Modifier.sharedElementWithCallerManagedVisibility(
                                             rememberSharedContentState(key = overlay.coverKey),
-                                            visible = overlay.visible,
+                                            visible = overlay.visible && !overlay.scrolling,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
                                                 tween(Motion.FlightMs, easing = Motion.Standard)
                                             },
                                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                                         )
-                                    else Modifier
                                 else Modifier
                             )
                             .shadowLg(RoundedCornerShape(16.dp))
@@ -1496,6 +1494,11 @@ internal fun AlbumDetail(
         kotlinx.coroutines.delay(1000)
         vm.hlId = null
     }
+    // 滚动状态上报：滚动中共享元素不参与转场（防止滚动时封面反复形变）。
+    androidx.compose.runtime.LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }
+            .collect { vm.detailScrolling = it }
+    }
     // §8.2：播放页已开着同一张专辑时，要在 sheet 遮挡下先回顶部，再飞封面进来。
     androidx.compose.runtime.LaunchedEffect(vm.playerReverseScrollTop) {
         if (vm.playerReverseScrollTop) {
@@ -1597,16 +1600,14 @@ internal fun AlbumDetail(
                             // 可见性；圆角由自定义 OverlayClip 按当前 Rect 插值。
                             .then(
                                 if (overlay != null)
-                                    if (overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle)
-                                        Modifier.sharedElementWithCallerManagedVisibility(
+                                    Modifier.sharedElementWithCallerManagedVisibility(
                                             rememberSharedContentState(key = overlay.coverKey),
-                                            visible = overlay.visible,
+                                            visible = overlay.visible && !overlay.scrolling,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
                                                 tween(Motion.FlightMs, easing = Motion.Standard)
                                             },
                                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                                         )
-                                    else Modifier
                                 else
                                     Modifier.sharedBounds(
                                         rememberSharedContentState(key = coverSharedKey("alb:$key")),
