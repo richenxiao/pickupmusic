@@ -36,6 +36,9 @@ object Fixtures {
     /** 第二歌手写真标记色（绿）—— A7「只飞被点那行」需要一个**不动**的参照块。 */
     const val ARTIST2 = 0xFF33FF66.toInt()
 
+    /** 第二张专辑封面标记色（橙）—— E1 用，避免首页「最近播放 + 每日推荐」同一张专辑出现两次。 */
+    const val COVER2 = 0xFFFF8800.toInt()
+
     /** 歌单封面标记色（黄）。 */
     const val PLAYLIST = 0xFFFFFF00.toInt()
 
@@ -51,6 +54,9 @@ object Fixtures {
         val trackIds: List<Long>,
         /** 歌手栏顶部两位（第一位=被点入口，第二位=A7 的参照行）。 */
         val artists: List<String> = emptyList(),
+        /** 第二张专辑（橙色封面）：首页入口用，保证不在「最近播放」里重复出现。 */
+        val album2Key: String = "",
+        val album2Title: String = "",
     )
 
     private fun solidPng(ctx: Context, name: String, color: Int, size: Int = 512): String {
@@ -87,6 +93,13 @@ object Fixtures {
         val artists = listOfNotNull(firstArtist, libArtists.firstOrNull { it != firstArtist })
         val plTracks = tracks.take(6)
 
+        // 第二张专辑：曲数第二多的另一张，给它另一种纯色封面。首页「每日推荐」用它，
+        // 这样即使「最近播放」里有夹具主力专辑，也不会同屏出现两张同色封面。
+        val album2Group = byAlbum.entries.filter { it.key != albumId }
+            .maxByOrNull { it.value.size }?.value
+        val album2First = album2Group?.first()
+        val cover2Url = solidPng(ctx, "cover2", COVER2)
+
         val coverUrl = solidPng(ctx, "cover", COVER)
         val artistUrl = solidPng(ctx, "artist", ARTIST)
         val artist2Url = solidPng(ctx, "artist2", ARTIST2)
@@ -98,6 +111,11 @@ object Fixtures {
             // 那张表是自动源/取色用的，解析链里排在"用户自定义"之后，写了也不生效——
             // 这是实测出来的：只写 album_art_cache 时详情显示的仍是内嵌真实封面）。
             dao.upsertAlbumInfoOverride(AlbumInfoOverrideEntity(albumId = albumId, coverUri = coverUrl))
+            if (album2First != null) {
+                dao.upsertAlbumInfoOverride(
+                    AlbumInfoOverrideEntity(albumId = album2First.albumId, coverUri = cover2Url)
+                )
+            }
             artists.forEachIndexed { i, name ->
                 dao.upsertArtistImageOverride(
                     ArtistImageOverrideEntity(name, if (i == 0) artistUrl else artist2Url, 1L)
@@ -122,6 +140,8 @@ object Fixtures {
             playlistId = PLAYLIST_ID,
             trackIds = plTracks.map { it.id },
             artists = artists,
+            album2Key = album2First?.let { albumKeyOf(it.album, it.artist, it.albumId) } ?: "",
+            album2Title = album2First?.album ?: "",
         )
     }
 }

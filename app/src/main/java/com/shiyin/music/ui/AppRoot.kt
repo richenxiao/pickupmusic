@@ -4708,6 +4708,20 @@ private fun DetailOverlayHost(
             val tgt = tgtCover!!
             val origin = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
             val p = manualProgress
+            if (com.shiyin.music.ui.AnimProbe.enabled) {
+                // 探针：手写飞行层**实际用于绘制**的进度与矩形（屏幕坐标）。
+                com.shiyin.music.ui.AnimProbe.record(
+                    "manual",
+                    mapOf(
+                        "p" to p,
+                        "l" to srcRect.left + (tgt.left - srcRect.left) * p,
+                        "t" to srcRect.top + (tgt.top - srcRect.top) * p,
+                        "r" to srcRect.right + (tgt.right - srcRect.right) * p,
+                        "b" to srcRect.bottom + (tgt.bottom - srcRect.bottom) * p,
+                        "tl" to tgt.left, "tt" to tgt.top, "tr" to tgt.right, "tb" to tgt.bottom,
+                    ),
+                )
+            }
             Box(
                 with(sharedScope) {
                     Modifier.fillMaxSize().renderInSharedTransitionScopeOverlay(

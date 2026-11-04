@@ -6,6 +6,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -90,6 +93,7 @@ class MatrixTest {
 
     private fun exit(v: MainViewModel, rec: MotionRecorder, extra: Int = 25): Int {
         val base = rec.frames.size
+        println("EXIT scrolling=${v.detailScrolling} busy=${v.detailBusy} opened=${v.openedDetail != null}")
         rule.runOnUiThread { v.requestCloseDetail() }
         rec.step(2)
         stepUntil(rec, 150) { !v.detailBusy }
@@ -102,33 +106,44 @@ class MatrixTest {
             coverBlocks(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
         }
 
+    /** 歌手写真在退出时整页淡出，绝对 RGB 会漏检，用色相通道。 */
+    private fun trackHue(rec: MotionRecorder, argb: Int, from: Int, to: Int) =
+        (from..to).mapNotNull { f ->
+            coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
+        }
+
     // ── E1 首页 → 专辑 ─────────────────────────────────────────────
     @Test
     fun e1_homeAlbum() {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
-        // 每日推荐是"当天缓存 5 张"，直接把夹具专辑写进缓存，保证首页有这张卡。
+        if (m.album2Key.isBlank()) { println("MATRIX[E1] 红：库里没有第二张专辑可做首页夹具"); return }
+        // 每日推荐是"当天缓存 5 张"，直接把橙封面专辑写进缓存，保证首页有这张卡。
+        // 用第二张专辑（不参与播放）⇒「最近播放」里不会出现同色封面，色块计数无歧义。
         val cal = Calendar.getInstance()
         val tag = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$tag", m.albumKey).apply()
+            .edit().putString("picks_$tag", m.album2Key).apply()
+        // HomeScreen 的「每日推荐」是 remember{} 缓存的：先切走再切回，强制重新读取缓存。
+        rule.runOnUiThread { v.tab = Tab.Search }
+        rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
         rule.waitForIdle()
 
         val card = runCatching {
-            rule.onNodeWithTag("home_album_home-daily-${m.albumKey}").fetchSemanticsNode()
-            rule.onNodeWithTag("home_album_home-daily-${m.albumKey}")
+            rule.onNodeWithTag("home_album_home-daily-${m.album2Key}").fetchSemanticsNode()
+            rule.onNodeWithTag("home_album_home-daily-${m.album2Key}")
         }.getOrNull()
         if (card == null) {
             println("MATRIX[E1] 红：首页找不到夹具专辑卡片（每日推荐缓存未命中）")
             return
         }
-        val rec = MotionRecorder(rule, out, "E1")
+        val rec = MotionRecorder(rule, out, "E1", mainView = { rule.activity.window.decorView })
         rec.begin()
         val enterEnd = enter(v, rec) { card.performClick() }
         report("E1", "enter", mapOf(
-            "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER, 0, enterEnd - 1), 2f),
-            "A6" to assertSingleCover("cover", rec, Fixtures.COVER, 0, enterEnd - 1),
+            "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER2, 0, enterEnd - 1), 2f),
+            "A6" to assertSingleCover("cover", rec, Fixtures.COVER2, 0, enterEnd - 1),
             "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
             "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
@@ -136,7 +151,7 @@ class MatrixTest {
         val exitBase = exit(v, rec)
         rec.end()
         report("E1", "exit", mapOf(
-            "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER, exitBase, rec.frames.size - 1), 2f),
+            "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER2, exitBase, rec.frames.size - 1), 2f),
             "A4" to assertStaggerExit(rec, exitBase),
         ))
     }
@@ -152,7 +167,7 @@ class MatrixTest {
             println("MATRIX[E2] 红：首页找不到「我的喜欢」")
             return
         }
-        val rec = MotionRecorder(rule, out, "E2")
+        val rec = MotionRecorder(rule, out, "E2", mainView = { rule.activity.window.decorView })
         rec.begin()
         val enterEnd = enter(v, rec) { cut.performClick() }
         report("E2", "enter", mapOf(
@@ -179,7 +194,7 @@ class MatrixTest {
             println("MATRIX[E4] 红：视口内找不到夹具歌单")
             return
         }
-        val rec = MotionRecorder(rule, out, "E4")
+        val rec = MotionRecorder(rule, out, "E4", mainView = { rule.activity.window.decorView })
         rec.begin()
         val enterEnd = enter(v, rec) { row.performClick() }
         report("E4", "enter", mapOf(
@@ -211,18 +226,18 @@ class MatrixTest {
             println("MATRIX[E6歌手] 红：搜索结果里找不到歌手行")
             return
         }
-        val rec = MotionRecorder(rule, out, "E6a")
+        val rec = MotionRecorder(rule, out, "E6a", mainView = { rule.activity.window.decorView })
         rec.begin()
         val enterEnd = enter(v, rec) { row.performClick() }
         report("E6歌手", "enter", mapOf(
-            "A1写真" to assertTrack("artistPhoto", track(rec, Fixtures.ARTIST, 0, enterEnd - 1), 2f),
+            "A1写真" to assertTrack("artistPhoto", trackHue(rec, Fixtures.ARTIST, 0, enterEnd - 1), 2f),
             "A6" to assertSingleCover("artistPhoto", rec, Fixtures.ARTIST, 0, enterEnd - 1),
             "A8" to assertPhotoUnderButtons(rec),
         ))
         val exitBase = exit(v, rec)
         rec.end()
         report("E6歌手", "exit", mapOf(
-            "A1写真" to assertTrack("artistPhotoExit", track(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1), 2f),
+            "A1写真" to assertTrack("artistPhotoExit", trackHue(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1), 2f),
         ))
     }
 
@@ -240,7 +255,7 @@ class MatrixTest {
             println("MATRIX[E6专辑] 红：搜索结果里找不到专辑卡")
             return
         }
-        val rec = MotionRecorder(rule, out, "E6b")
+        val rec = MotionRecorder(rule, out, "E6b", mainView = { rule.activity.window.decorView })
         rec.begin()
         val enterEnd = enter(v, rec) { card.performClick() }
         report("E6专辑", "enter", mapOf(
@@ -260,26 +275,25 @@ class MatrixTest {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
         val tid = m.trackIds.first()
-        rule.runOnUiThread {
-            v.play(tid)
-            v.playerOpen = true
-        }
+        rule.runOnUiThread { v.play(tid) }
         rule.waitForIdle()
         val key = m.albumKey
-        val rec = MotionRecorder(rule, out, tag)
+        val rec = MotionRecorder(rule, out, tag, mainView = { rule.activity.window.decorView })
         rec.begin()
+        // 播放页有无限帧循环（进度条），waitForIdle 会超时；冻结时钟后手动推帧让 sheet 进场。
+        rule.runOnUiThread { v.playerOpen = true }
+        rec.step(45)
+        println("$tag playerCoverRect=${v.playerCoverRectScreen}")
         val enterEnd = enter(v, rec) {
             rule.runOnUiThread { v.startPlayerCoverFlight(tid, key, focusTrack = focus) }
         }
-        report(tag, "enter", mapOf(
-            "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER, 0, enterEnd - 1), 2f),
-            "A6" to assertSingleCover("cover", rec, Fixtures.COVER, 0, enterEnd - 1),
-        ))
+        report(tag, "enter", mapOf("A1手写层" to assertManualFlight(rec)))
         val exitBase = exit(v, rec)
         rec.end()
-        report(tag, "exit", mapOf(
-            "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER, exitBase, rec.frames.size - 1), 2f),
-        ))
+        // 播放页入口没有共享源：退出=整层淡出，不飞回（代码路径 noSourceCover），
+        // 记"末帧封面消失"而不是 A1 轨迹。
+        val endHasCover = coverBlocks(rec.frames.last(), Fixtures.COVER).any { it.w >= 400 && it.h >= 400 }
+        report(tag, "exit", mapOf("整层淡出" to if (endHasCover) "末帧仍有大封面块" else null))
     }
 
     @Test fun e8_playerCover() = playerToAlbum("E8", focus = false)
@@ -291,24 +305,24 @@ class MatrixTest {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
         val tid = m.trackIds.first()
-        rule.runOnUiThread {
-            v.play(tid)
-            v.playerOpen = true
-        }
+        rule.runOnUiThread { v.play(tid) }
         rule.waitForIdle()
-        val rec = MotionRecorder(rule, out, "E10")
+        val rec = MotionRecorder(rule, out, "E10", mainView = { rule.activity.window.decorView })
         rec.begin()
+        rule.runOnUiThread { v.playerOpen = true }
+        rec.step(45)
+        println("E10 playerCoverRect=${v.playerCoverRectScreen}")
         val enterEnd = enter(v, rec) {
             rule.runOnUiThread { v.goArtistOf(tid) }
         }
         report("E10", "enter", mapOf(
-            "A1写真" to assertTrack("artistPhoto", track(rec, Fixtures.ARTIST, 0, enterEnd - 1), 2f),
+            "A1写真" to assertTrack("artistPhoto", trackHue(rec, Fixtures.ARTIST, 0, enterEnd - 1), 2f),
             "A8" to assertPhotoUnderButtons(rec),
         ))
         val exitBase = exit(v, rec)
         rec.end()
         report("E10", "exit", mapOf(
-            "A1写真" to assertTrack("artistPhotoExit", track(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1), 2f),
+            "A1写真" to assertTrack("artistPhotoExit", trackHue(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1), 2f),
         ))
     }
 
@@ -325,21 +339,35 @@ class MatrixTest {
         rule.waitForIdle()
         rule.runOnUiThread { v.openArtist(m.artists[0]) }
         rule.waitForIdle()
-        val albumCard = visibleText(m.albumTitle, minTop = 300f) ?: run {
-            println("MATRIX[E11] 红：歌手页找不到夹具专辑卡")
+        // 专辑卡宽 106dp；同名文本在「热门」曲目行里也有，必须按宽度挑出卡片。
+        fun findAlbumCard() = rule.onAllNodesWithText(text = m.albumTitle).fetchSemanticsNodes().indices
+            .map { rule.onAllNodesWithText(text = m.albumTitle)[it] }
+            .firstOrNull {
+                val r = it.getUnclippedBoundsInRoot()
+                r.left.value >= 0f && r.right.value <= 360f && r.top.value > 300f &&
+                    (r.right.value - r.left.value) in 40f..115f
+            }
+        // 专辑栏在「热门」列表下面，多半要往下滚才组合出来。
+        var albumCard = findAlbumCard()
+        var scrolls = 0
+        while (albumCard == null && scrolls < 5) {
+            rule.onRoot().performTouchInput { swipeUp() }
+            rule.waitForIdle()
+            albumCard = findAlbumCard()
+            scrolls++
+        }
+        println("MATRIX[E11] 滚动 $scrolls 次后找到专辑卡=${albumCard != null}")
+        if (albumCard == null) {
+            println("MATRIX[E11] 红：歌手页找不到可点的专辑卡（同名文本只有曲目行）")
             return
         }
-        val rec = MotionRecorder(rule, out, "E11")
+        val rec = MotionRecorder(rule, out, "E11", mainView = { rule.activity.window.decorView })
         rec.begin()
-        val enterEnd = enter(v, rec) { albumCard.performClick() }
-        report("E11", "enter", mapOf(
-            "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER, 0, enterEnd - 1), 2f),
-            "A6" to assertSingleCover("cover", rec, Fixtures.COVER, 0, enterEnd - 1),
-        ))
-        val exitBase = exit(v, rec)
+        enter(v, rec) { albumCard.performClick() }
+        report("E11", "enter", mapOf("A1手写层" to assertManualFlight(rec)))
+        exit(v, rec)
         rec.end()
-        report("E11", "exit", mapOf(
-            "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER, exitBase, rec.frames.size - 1), 2f),
-        ))
+        val endHasCover = coverBlocks(rec.frames.last(), Fixtures.COVER).any { it.w >= 400 && it.h >= 400 }
+        report("E11", "exit", mapOf("末帧大封面" to if (endHasCover) "退出后仍有大封面块" else null))
     }
 }

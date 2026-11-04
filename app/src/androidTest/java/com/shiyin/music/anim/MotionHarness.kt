@@ -34,9 +34,28 @@ class MotionRecorder(
     private val rule: AndroidComposeTestRule<*, *>,
     private val outDir: File? = null,
     private val tag: String = "rec",
+    /**
+     * 指定截图来源视图（通常是 `activity.window.decorView`）。
+     *
+     * 为什么需要：播放页是**独立窗口**，屏上同时存在两个 Compose root，
+     * `onRoot()` 会报 "Expected exactly 1 node but found 2"。直接画主窗口的
+     * DecorView 还能顺带保证"只测主窗口里的飞行层"。
+     */
+    private val mainView: (() -> android.view.View?)? = null,
 ) {
     val frames = ArrayList<Bitmap>()
     val rows get() = AnimProbe.rows()
+
+    private fun capture(): Bitmap {
+        val v = mainView?.invoke()
+        if (v != null && v.width > 0 && v.height > 0) {
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            rule.runOnUiThread { v.draw(canvas) }
+            return bmp
+        }
+        return rule.onRoot().captureToImage().asAndroidBitmap()
+    }
 
     /** 开始冻结时钟并打开探针。 */
     fun begin() {
@@ -52,7 +71,7 @@ class MotionRecorder(
             val f = frames.size
             AnimProbe.frame = f
             rule.mainClock.advanceTimeByFrame()
-            val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+            val bmp = capture()
             frames += bmp
             if (outDir != null) {
                 File(outDir, "%s_%03d.png".format(tag, f)).outputStream().use {
@@ -393,5 +412,18 @@ fun assertPhotoUnderButtons(rec: MotionRecorder): String? {
                 it.values["collapse"], it.values["alpha"],
             )
         }
+    return null
+}
+
+/** 播放页手写飞行层：进度单调、无单帧跳跃、落定 p≈1。 */
+fun assertManualFlight(rec: MotionRecorder): String? {
+    val s = rec.value("manual", "p").sortedBy { it.first }
+    if (s.size < 3) return "A1[manual] 采样不足 (${s.size})"
+    val vals = s.map { it.second }
+    vals.zipWithNext { a, b ->
+        if (b < a - 1e-3f) return "A1[manual] 进度倒退 @$a→$b"
+    }
+    vals.zipWithNext { a, b -> if (b - a > 0.35f) return "A1[manual] 单帧跳变 %.2f".format(b - a) }
+    if (vals.last() < 0.95f) return "A1[manual] 落定 p=%.2f < 0.95".format(vals.last())
     return null
 }
