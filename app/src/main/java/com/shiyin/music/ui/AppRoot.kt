@@ -4106,7 +4106,7 @@ private fun DetailOverlayHost(
         if (s != null && open == null && s.manualCover) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "wholeExit begin")
             wholeExitStarted = false
-            kotlinx.coroutines.delay((Motion.FlightMs * 0.2f * motionScale).toLong())
+            awaitMs((Motion.FlightMs * 0.2f * motionScale).toLong())
             wholeExitStarted = true
             com.shiyin.music.ui.Diag.d("FlyDebug", "wholeExit fade start")
         } else {
@@ -4179,7 +4179,7 @@ private fun DetailOverlayHost(
             vm.playerCoverHidden = true
             com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect HIDE SHEET tgtCover=$tgtCover")
             if (Motion.PlayerSheetHoldF > 0f) {
-                kotlinx.coroutines.delay((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
+                awaitMs((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
             }
         }
         manualStart = true
@@ -4441,7 +4441,10 @@ private fun DetailOverlayHost(
             // 其余元素最后一个（可见项约到 index 8）开始 + 0.55d 后再解除锁。
             // try/finally：中途被取消（切页/关详情）也必须释放 busy，否则之后所有点击都会被静默拒绝。
             try {
-                kotlinx.coroutines.delay(
+                // 任务书 §1「时钟一致性」：原为 kotlinx.coroutines.delay —— 走真实时间，
+                // 逐帧检测（冻结 mainClock）下永不前进 ⇒ detailBusy 恒 true ⇒ 之后所有
+                // 关闭请求被 openDetailInternal 静默拒绝（实测：按返回没反应）。改按帧等。
+                awaitMs(
                     ((d * Motion.EnterStaggerStartF +
                         8 * Motion.StaggerMs +
                         d * Motion.EnterStaggerDurF + 60f) * motionScale).toLong()
@@ -4495,7 +4498,7 @@ private fun DetailOverlayHost(
                         .first { it <= 0.001f }
                 }
             } else {
-                kotlinx.coroutines.delay(((d + 80L) * motionScale).toLong())
+                awaitMs(((d + 80L) * motionScale).toLong())
                 kotlinx.coroutines.withTimeoutOrNull((1500L * motionScale).toLong()) {
                     androidx.compose.runtime.snapshotFlow { sharedScope.isTransitionActive }
                         .first { !it }
@@ -4552,7 +4555,7 @@ private fun DetailOverlayHost(
                 )
             }
             com.shiyin.music.ui.OverlayPhase.Exiting -> {
-                kotlinx.coroutines.delay((d * Motion.ExitBgDelayF).toLong())
+                awaitMs((d * Motion.ExitBgDelayF).toLong())
                 scrim.animateTo(
                     0f,
                     tween(

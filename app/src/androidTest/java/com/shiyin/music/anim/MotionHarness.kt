@@ -201,3 +201,48 @@ fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to:
     }
     return null
 }
+
+/**
+ * A3 进入时详情元素不得提前出现：第 index 个元素在 `0.3d + index*45ms` 之前 alpha 应 ≤0.02。
+ * 实测依据：`Staggered` 的进入延迟就是 `(d*EnterStaggerStartF + index*StaggerMs)`。
+ * 容差 [tolFrames] 帧，用来吸收"第一个采样帧"的边界。
+ */
+fun assertStaggerEnter(rec: MotionRecorder, frameMs: Float = 16f, tolFrames: Int = 2): String? {
+    val d = com.shiyin.music.ui.theme.Motion.FlightMs.toFloat()
+    val keys = rec.rows.map { it.key }.filter { it.startsWith("detail:#") }.distinct()
+    if (keys.isEmpty()) return "A3 没有 detail:#* 探针记录 —— Staggered 没被走到或探针没挂上"
+    for (k in keys) {
+        val index = k.removePrefix("detail:#").toIntOrNull() ?: continue
+        val series = rec.value(k, "alpha").sortedBy { it.first }
+        if (series.isEmpty()) continue
+        // 允许出现的最早帧 = (0.3d + index*45ms) / 帧时长
+        val allowMs = d * com.shiyin.music.ui.theme.Motion.EnterStaggerStartF +
+            index * com.shiyin.music.ui.theme.Motion.StaggerMs
+        val allowFrame = (allowMs / frameMs).toInt() - tolFrames
+        series.forEach { (f, a) ->
+            if (f < allowFrame && a > 0.02f) {
+                return "A3[$k] 第${f}帧 alpha=%.3f 已可见，但最早应到第${allowFrame}帧".format(a)
+            }
+        }
+    }
+    return null
+}
+
+/** A4 退出时其余元素必须马上开始淡出（首 2 帧内 alpha 就要下降）。 */
+fun assertStaggerExit(rec: MotionRecorder, exitBase: Int): String? {
+    val keys = rec.rows.map { it.key }.filter { it.startsWith("detail:#") }.distinct()
+    if (keys.isEmpty()) return "A4 没有 detail:#* 探针记录"
+    var checked = 0
+    for (k in keys) {
+        val series = rec.value(k, "alpha").sortedBy { it.first }.filter { it.first >= exitBase }
+        if (series.size < 3) continue
+        checked++
+        // 退出开始时该元素应处于可见态（否则这条对它无意义）
+        if (series.first().second < 0.5f) continue
+        val dropped = series.take(4).any { it.second < series.first().second - 0.01f }
+        if (!dropped) {
+            return "A4[$k] 退出后前 4 帧 alpha 未下降（首=%s）".format(series.take(4))
+        }
+    }
+    return if (checked == 0) "A4 没有在退出时可见的 detail 元素可判" else null
+}
