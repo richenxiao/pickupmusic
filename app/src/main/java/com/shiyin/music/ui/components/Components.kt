@@ -312,6 +312,7 @@ object ArtCache {
                     // v1.3.15: 先读文件头拿宽高、再按目标尺寸降采样解码。旧实现整张解码后
                     // createScaledBitmap —— 手机拍的 8000×6000 原图同样会撞 Canvas 上限闪退。
                     decodeScaledStream({ context.contentResolver.openInputStream(uri) }, px)
+                        ?.also { memCandidates.put(artUrl, it) }
                 } catch (_: Exception) { null }
             }
         }
@@ -744,6 +745,20 @@ object ArtCache {
      *  占满 64 个 IO 线程导致某首歌取色排队数十秒（歌词本背景灰色迟迟不变色）。 */
     private val extractDispatcher = Dispatchers.IO.limitedParallelism(4)
 
+    /**
+     * 2026-11-04：候选图（歌手写真 / 候选封面）的**同步**内存缓存。
+     *
+     * 共享元素飞行的第一帧必须已经有位图，否则飞行层没内容可画 —— 真机上表现就是
+     * "点歌手只有名字在动、写真不动"：列表行按小尺寸解码过同一 URL，但详情要大尺寸，
+     * bucket 不同 → 盘缓存未命中 → 还要联网，飞行期间拿不到位图。
+     * 这里缓存"最近解码过的同一 URL 的位图"，详情首帧直接复用（低清也远好过空白），
+     * 高清到达后再自然替换。
+     */
+    private val memCandidates = object : android.util.LruCache<String, Bitmap>(24) {}
+
+    /** 同步读内存缓存（主线程安全，零 IO）。 */
+    fun peekCandidate(artUrl: String): Bitmap? = memCandidates.get(artUrl)
+
     /** Download [artUrl] at ~[px] (iTunes' 100x100 is upscaled by string-replacing
      *  the size token). Returns null on any network/decode failure.
      *  v1.2.0：先查磁盘缓存命中→直接解码；未命中联网下→落盘→解码。 */
@@ -756,6 +771,7 @@ object ArtCache {
                 //    大图(1024)永远读 1024 高清，小图(160)单独存，不互相污染分辨率。
                 diskCache.read(context, artUrl, bucket(px))?.let { bytes ->
                     decodeScaledBytes(bytes, px)?.also {
+                        memCandidates.put(artUrl, it)
                         android.util.Log.d("ArtCache", "disk hit artUrl=${artUrl.takeLast(40)} px=$px bucket=${bucket(px)}")
                     } ?: run {
                         // v1.3.10: 盘上是解不开的字节(旧版本把 403/404 错误页也落了盘)→
@@ -790,6 +806,7 @@ object ArtCache {
                         android.util.Log.d("AIM", "img decode FAIL bytes=${bytes.size} code=${resp.code} ${artUrl.take(50)}")
                         return@run null
                     }
+                    memCandidates.put(artUrl, bmp)
                     // 只对歌手写真(discogs)记成功日志，专辑封面不打扰
                     if (artUrl.contains("discogs")) android.util.Log.d("AIM", "img ok bytes=${bytes.size} ${artUrl.take(50)}")
                     diskCache.write(context, artUrl, bucket(px), bytes) // 落盘供下次冷启动命中
@@ -919,14 +936,21 @@ fun rememberCandidateArt(artUrl: String?, sizeDp: Dp, onRemoteLoadFailed: (() ->
     val context = LocalContext.current
     val px = with(LocalDensity.current) { sizeDp.roundToPx() }.coerceAtLeast(32)
     val reported = remember(artUrl) { java.util.concurrent.atomic.AtomicBoolean(false) }
-    val state = produceState<ImageBitmap?>(null, artUrl) {
-        value = artUrl?.let {
-            val bmp = ArtCache.loadCandidateBitmap(context, it, px)
-            android.util.Log.d("AIM", "rememberCandidateArt url=${it.take(55)} px=$px bmp=${bmp != null}")
-            if (bmp == null && it.startsWith("http") && reported.compareAndSet(false, true)) {
+    // 2026-11-04：首帧同步读内存缓存（列表行已解码过同一 URL）。
+    // 共享元素飞行第一帧必须有位图，否则飞行层没内容 —— 真机"只有名字动、写真不动"的根因。
+    val cached = remember(artUrl) {
+        artUrl?.takeIf { it.isNotBlank() }?.let { ArtCache.peekCandidate(it)?.asImageBitmap() }
+    }
+    val state = produceState<ImageBitmap?>(cached, artUrl) {
+        val bmp = artUrl?.let { ArtCache.loadCandidateBitmap(context, it, px) }
+        if (bmp != null) {
+            value = bmp.asImageBitmap()
+        } else {
+            android.util.Log.d("AIM", "rememberCandidateArt url=${artUrl?.take(55)} px=$px bmp=null")
+            if (artUrl != null && artUrl.startsWith("http") && reported.compareAndSet(false, true)) {
                 onRemoteLoadFailed?.invoke()
             }
-            bmp?.asImageBitmap()
+            value = cached
         }
     }
     return state.value
