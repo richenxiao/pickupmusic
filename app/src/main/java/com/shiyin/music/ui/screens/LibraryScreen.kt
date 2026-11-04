@@ -2611,8 +2611,11 @@ internal fun ArtistDetail(
                                         // 返回飞行期间（artistReturnFlight）也保持隐藏：飞行层正飞回这里，
                                         // 若卡片同时显示就是同帧两张封面（§9.3 残影）。
                                         .graphicsLayer {
+                                            // 手写飞行层就位（detailManualFlyerKey）之前保持卡片可见，
+                                            // 否则起飞前那一两帧卡片空白、屏幕上没有任何封面。
                                             alpha = if ((vm.detailFlightKey == "artist-album-$albKey" &&
-                                                vm.openedDetail != null) || vm.artistReturnFlight
+                                                vm.detailManualFlyerKey == "artist-album-$albKey") ||
+                                                vm.artistReturnFlight
                                             ) 0f else 1f
                                         }
                                         .onGloballyPositioned { coords ->
@@ -2662,7 +2665,7 @@ internal fun ArtistDetail(
                         // 写真在共享 overlay 里（静止态也在），控制层必须始终更高。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { true },
+                            renderInOverlay = { overlay?.hoist ?: true },
                         )
                     } else Modifier
                 )
@@ -2705,7 +2708,7 @@ internal fun ArtistDetail(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { true },
+                            renderInOverlay = { overlay?.hoist ?: true },
                         )
                     } else Modifier
                 )
@@ -2756,7 +2759,7 @@ internal fun ArtistDetail(
                         // 写真在共享 overlay 里；标题必须同层且 z 更高。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 5f,
-                            renderInOverlay = { true },
+                            renderInOverlay = { overlay?.hoist ?: true },
                         )
                     } else Modifier
                 ),

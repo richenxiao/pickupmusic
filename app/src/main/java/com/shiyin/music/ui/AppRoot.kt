@@ -4124,6 +4124,7 @@ private fun DetailOverlayHost(
         com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect ref=${ref?.flightKey} manual=${ref?.manualCover} coverTrack=${ref?.coverTrackId}")
         if (ref == null) {
             // 专辑→歌手页的返回飞行也复用这套 Canvas；不要在关详情时把它清掉。
+            vm.detailManualFlyerKey = null
             if (!vm.artistReturnFlight && !vm.detailPromoteBehind) {
                 manualActive = false
                 manualStart = false
@@ -4162,6 +4163,7 @@ private fun DetailOverlayHost(
         }
         // 先把飞行层放在起点；等一帧让它在主窗口就位，再同帧隐藏 sheet 封面并立即起飞。
         manualActive = true
+        vm.detailManualFlyerKey = ref.flightKey
         kotlinx.coroutines.withTimeoutOrNull(800L) {
             androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
         }
@@ -4577,6 +4579,7 @@ private fun DetailOverlayHost(
                     startRadiusDp = behindDetail.startRadiusDp,
                     contentAlpha = 1f,
                     pageActive = pageActive,
+                    hoist = false,
                     onTitleAnchor = {},
                     onBack = {},
                 ),

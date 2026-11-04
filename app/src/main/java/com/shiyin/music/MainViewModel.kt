@@ -1238,6 +1238,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detailArtistColorProgress by mutableStateOf(0f)
     /** 本次飞行的卡片实例 key，保留到退出动画结束。 */
     var detailFlightKey by mutableStateOf<String?>(null)
+    /** 手写飞行层已经就位（可见）的 flightKey；置位前源卡片保持显示，避免空白断档。 */
+    var detailManualFlyerKey by mutableStateOf<String?>(null)
     /** 文字飞行期间隐藏两端文字（key=本专辑）。 */
     var detailTextHiddenKey by mutableStateOf<String?>(null)
     /** 歌手名单独飞行（音乐库专辑行的副标题不是歌手名，只有标题飞）。 */

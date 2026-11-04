@@ -66,6 +66,8 @@ internal data class ArtistOverlaySpec(
     /** P7：所属底栏页是否在前台且切页动画已停。为 false 时控制层不提到共享
      *  overlay（否则会钉在屏幕上，不随页面平移）。 */
     val pageActive: Boolean = true,
+    /** 详情栈底层的歌手页：控制层留在页内，否则会压在专辑详情之上不消失。 */
+    val hoist: Boolean = true,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )
