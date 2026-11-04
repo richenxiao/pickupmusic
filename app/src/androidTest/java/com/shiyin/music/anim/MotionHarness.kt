@@ -87,6 +87,51 @@ fun findBlocks(bmp: Bitmap, argb: Int, tol: Int = 48, minArea: Int = 120, step: 
     val tr = argb shr 16 and 0xFF
     val tg = argb shr 8 and 0xFF
     val tb = argb and 0xFF
+    return components(bmp, minArea, step) { p ->
+        val d = abs((p shr 16 and 0xFF) - tr) + abs((p shr 8 and 0xFF) - tg) + abs((p and 0xFF) - tb)
+        d <= tol
+    }
+}
+
+/**
+ * 按**色相**找块：飞行/淡出过程中纯色会被整体 alpha 稀释（例如 0.4 的青色叠在米色上
+ * 变成浅青），绝对 RGB 距离会漏掉它，但色相不变。E5 的退出段整页淡出，必须用这套。
+ */
+fun findBlocksHue(
+    bmp: Bitmap,
+    argb: Int,
+    hueTol: Float = 22f,
+    minSat: Float = 0.30f,
+    minArea: Int = 300,
+    step: Int = 2,
+): List<Block> {
+    val targetHue = hueOf(argb shr 16 and 0xFF, argb shr 8 and 0xFF, argb and 0xFF)
+    return components(bmp, minArea, step) { p ->
+        val r = p shr 16 and 0xFF; val g = p shr 8 and 0xFF; val b = p and 0xFF
+        val max = maxOf(r, g, b); val min = minOf(r, g, b)
+        if (max < 40) return@components false
+        val sat = (max - min).toFloat() / max
+        if (sat < minSat) return@components false
+        val h = hueOf(r, g, b)
+        var d = abs(h - targetHue)
+        if (d > 180f) d = 360f - d
+        d <= hueTol
+    }
+}
+
+private fun hueOf(r: Int, g: Int, b: Int): Float {
+    val max = maxOf(r, g, b); val min = minOf(r, g, b)
+    val d = (max - min).toFloat()
+    if (d == 0f) return 0f
+    val h = when (max) {
+        r -> 60f * (((g - b) / d) % 6f)
+        g -> 60f * (((b - r) / d) + 2f)
+        else -> 60f * (((r - g) / d) + 4f)
+    }
+    return if (h < 0f) h + 360f else h
+}
+
+private fun components(bmp: Bitmap, minArea: Int, step: Int, hitAt: (Int) -> Boolean): List<Block> {
     // 一次性取整张像素：逐点 getPixel 是 JNI 调用，360x800 的网格每帧三十万次，太慢。
     val all = IntArray(bmp.width * bmp.height)
     bmp.getPixels(all, 0, bmp.width, 0, 0, bmp.width, bmp.height)
@@ -97,9 +142,7 @@ fun findBlocks(bmp: Bitmap, argb: Int, tol: Int = 48, minArea: Int = 120, step: 
         val srcRow = gy * step * bmp.width
         val dstRow = gy * w
         for (gx in 0 until w) {
-            val p = all[srcRow + gx * step]
-            val d = abs((p shr 16 and 0xFF) - tr) + abs((p shr 8 and 0xFF) - tg) + abs((p and 0xFF) - tb)
-            if (d <= tol) hit[dstRow + gx] = true
+            if (hitAt(all[srcRow + gx * step])) hit[dstRow + gx] = true
         }
     }
     val seen = BooleanArray(w * h)
@@ -129,6 +172,10 @@ fun findBlocks(bmp: Bitmap, argb: Int, tol: Int = 48, minArea: Int = 120, step: 
     }
     return out
 }
+
+/** 真正的封面块：排除画面边缘/抗锯齿留下的细条（实测 298x2 的青色细条被 A6 当成第二张封面）。 */
+fun coverBlocks(bmp: Bitmap, argb: Int): List<Block> =
+    findBlocksHue(bmp, argb).filter { it.w >= 12 && it.h >= 12 && it.area >= 900 }
 
 // ── 断言 ────────────────────────────────────────────────────────────────
 // 每条返回 null 表示通过，否则返回一句话说明失败在哪一帧、差多少。
@@ -233,7 +280,7 @@ fun trackPoints(rec: MotionRecorder, key: String): List<Pair<Float, Float>> {
 /** A6 同一封面每帧可见色块数 ≤1。 */
 fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to: Int): String? {
     for (f in from..to) {
-        val bs = rec.blocks(f, argb)
+        val bs = coverBlocks(rec.frames[f], argb)
         if (bs.size > 1) return "A6[$id] 第${f}帧出现 ${bs.size} 块封面 $bs"
     }
     return null
@@ -282,4 +329,65 @@ fun assertStaggerExit(rec: MotionRecorder, exitBase: Int): String? {
         }
     }
     return if (checked == 0) "A4 没有在退出时可见的 detail 元素可判" else null
+}
+
+/**
+ * A7 只飞被点那行：进入期间，另一行歌手行（已知标记色）必须**每帧都在**且**原地不动**。
+ *
+ * 为什么用第二块纯色：只截被点那行的话，"别的行也动了"这种坏行为在像素上根本看不出来。
+ * 隐藏/位移都会让这块色块消失或移动，两条都会命中。
+ */
+fun assertOtherRowStatic(
+    rec: MotionRecorder,
+    argb: Int,
+    from: Int,
+    to: Int,
+    density: Float,
+    maxMoveDp: Float = 2f,
+): String? {
+    if (to < from) return "A7 无可判帧"
+    var anchor: Pair<Float, Float>? = null
+    var seen = 0
+    for (f in from..to) {
+        val b = coverBlocks(rec.frames[f], argb).maxByOrNull { it.area } ?: continue
+        seen++
+        if (anchor == null) {
+            anchor = b.cx to b.cy
+        } else {
+            val (x0, y0) = anchor!!
+            val d = hypot(b.cx - x0, b.cy - y0)
+            if (d > maxMoveDp * density) {
+                return "A7 第${f}帧参照行移动 %.1fpx > %.0fdp".format(d, maxMoveDp)
+            }
+        }
+    }
+    if (seen == 0) return "A7 全程找不到参照行色块 —— 其余行被隐藏了"
+    return null
+}
+
+/**
+ * A8 写真层级与淡出：写真必须始终在按钮层之下（z 小），且折叠滚动后写真淡出。
+ *
+ * z 由绘制路径记录（ArtistDetail 写真层 / 按钮层各自的 graphicsLayer），
+ * 不是另算一份：写真层正常时画在页内（有效 z=0），按钮层在共享 overlay（z=10）。
+ */
+fun assertPhotoUnderButtons(rec: MotionRecorder): String? {
+    val photo = rec.series("artist:photo")
+    val btn = rec.series("artist:btn")
+    if (photo.isEmpty()) return "A8 没有 artist:photo 探针记录"
+    if (btn.isEmpty()) return "A8 没有 artist:btn 探针记录"
+    val btnByFrame = btn.associate { it.frame to it }
+    for (p in photo) {
+        val b = btnByFrame[p.frame] ?: continue
+        val pz = p.values["z"] ?: continue
+        val bz = b.values["z"] ?: continue
+        if (pz >= bz) return "A8 第${p.frame}帧写真 z=$pz ≥ 按钮 z=$bz（写真压住按钮）"
+    }
+    photo.firstOrNull { (it.values["collapse"] ?: 0f) > 0.9f && (it.values["alpha"] ?: 1f) > 0.2f }
+        ?.let {
+            return "A8 第${it.frame}帧写真已折叠 %.2f 但 alpha=%.2f 没淡出".format(
+                it.values["collapse"], it.values["alpha"],
+            )
+        }
+    return null
 }

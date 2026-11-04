@@ -33,6 +33,9 @@ object Fixtures {
     /** 歌手写真标记色（青）。 */
     const val ARTIST = 0xFF00FFFF.toInt()
 
+    /** 第二歌手写真标记色（绿）—— A7「只飞被点那行」需要一个**不动**的参照块。 */
+    const val ARTIST2 = 0xFF33FF66.toInt()
+
     /** 歌单封面标记色（黄）。 */
     const val PLAYLIST = 0xFFFFFF00.toInt()
 
@@ -46,6 +49,8 @@ object Fixtures {
         val artistName: String,
         val playlistId: String,
         val trackIds: List<Long>,
+        /** 歌手栏顶部两位（第一位=被点入口，第二位=A7 的参照行）。 */
+        val artists: List<String> = emptyList(),
     )
 
     private fun solidPng(ctx: Context, name: String, color: Int, size: Int = 512): String {
@@ -75,11 +80,16 @@ object Fixtures {
         val albumId = coverTracks.first().albumId
         val albumTitle = coverTracks.first().album
         val artistName = coverTracks.first().artist.ifBlank { "Unknown" }
-        // 歌手写真：挑一个在音乐库里确实存在的歌手（优先就用上面这位）。
+        // 歌手写真：取歌手栏顶部两位（必须真实存在于 libraryArtistEntries，否则
+        // 「歌手」筛选下根本找不到行）。第一位 = E5 入口，第二位 = A7 的参照行。
+        val libArtists = vm.libraryArtistEntries().map { it.key }
+        val firstArtist = if (artistName in libArtists) artistName else libArtists.firstOrNull()
+        val artists = listOfNotNull(firstArtist, libArtists.firstOrNull { it != firstArtist })
         val plTracks = tracks.take(6)
 
         val coverUrl = solidPng(ctx, "cover", COVER)
         val artistUrl = solidPng(ctx, "artist", ARTIST)
+        val artist2Url = solidPng(ctx, "artist2", ARTIST2)
         val playlistUrl = solidPng(ctx, "playlist", PLAYLIST)
 
         runBlocking {
@@ -88,7 +98,11 @@ object Fixtures {
             // 那张表是自动源/取色用的，解析链里排在"用户自定义"之后，写了也不生效——
             // 这是实测出来的：只写 album_art_cache 时详情显示的仍是内嵌真实封面）。
             dao.upsertAlbumInfoOverride(AlbumInfoOverrideEntity(albumId = albumId, coverUri = coverUrl))
-            dao.upsertArtistImageOverride(ArtistImageOverrideEntity(artistName, artistUrl, 1L))
+            artists.forEachIndexed { i, name ->
+                dao.upsertArtistImageOverride(
+                    ArtistImageOverrideEntity(name, if (i == 0) artistUrl else artist2Url, 1L)
+                )
+            }
             dao.upsertPlaylist(
                 PlaylistEntity(id = PLAYLIST_ID, name = PLAYLIST_NAME, sortIdx = 0, coverUri = playlistUrl)
             )
@@ -107,6 +121,7 @@ object Fixtures {
             artistName = artistName,
             playlistId = PLAYLIST_ID,
             trackIds = plTracks.map { it.id },
+            artists = artists,
         )
     }
 }

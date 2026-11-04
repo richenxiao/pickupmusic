@@ -768,6 +768,9 @@ private fun MixedListRow(
     // （已用看门狗抓到栈：SharedBoundsNode.measure → 无限 place/measure）。
     // 现改为详情层根部画一块同色方块（见 AlbumDetail 末尾的 INJ_DOUBLE_COVER 分支）。
     val visible = vm.openedDetail?.flightKey != flightKey
+    // M6 注入：详情打开期间，把**被点行以外**的歌手行藏掉 → A7（其余行必须原地不动）报红。
+    val hideAsOtherRow = com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_OTHER_ROW_ALPHA0) &&
+        item.photoName != null && !participates && vm.openedDetail != null
     val density = LocalDensity.current
     val screenWDp = LocalConfiguration.current.screenWidthDp
     val outerClip = remember(participates, screenWDp, density) {
@@ -785,6 +788,7 @@ private fun MixedListRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .graphicsLayer { if (hideAsOtherRow) alpha = 0f }
             .clip(RoundedCornerShape(12.dp))
             // J13（2026-10-27）：**关掉行点击的涟漪/阴影反馈**。用户："点击音乐库专辑时该行
             // 也会有阴影反馈，这个也去掉。" 三个入口（专辑/歌单/歌手）的点击**必然**触发一次
@@ -2414,6 +2418,8 @@ internal fun ArtistDetail(
     // 沉浸式: 外层已去掉 statusBarsPadding, 内容画到屏幕顶 y=0; 状态栏高度用于 overlay 定位
     val sbTopPx = WindowInsets.statusBars.asPaddingValues().calculateTopPadding().let { with(density) { it.toPx() } }
     val heroMaxPx = with(density) { artistHeroH.toPx() }
+    // M7 注入：写真提到按钮（z=10）之上 → A8 报红。正常时写真画在页内，有效 z=0。
+    val heroZ = if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_PHOTO_ABOVE_BUTTONS)) 20f else 0f
     // (listState 已在上方与快照一起声明——v1.3.3 返回恢复)
     // collapseProgress: 0=展开,1=折叠; deferred 读 listState 无重组。
     // v1.2.1: 旧实现固定除以 heroH(320dp),短内容(可滚距离<heroH)滚到底 rawProgress 到不了 1,
@@ -2530,7 +2536,29 @@ internal fun ArtistDetail(
                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                         )
                     } else Modifier
-                ),
+                )
+                // M7 注入：仅在注入时把写真提进共享 overlay 并压到按钮之上。
+                .then(
+                    if (overlay != null && heroZ > 0f) with(requireNotNull(sharedScope)) {
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = heroZ,
+                            renderInOverlay = { overlay.visible },
+                        )
+                    } else Modifier
+                )
+                .graphicsLayer {
+                    // 探针：记录**实际生效的层级**与写真当前 alpha（折叠时淡出）。
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "artist:photo",
+                            mapOf(
+                                "z" to heroZ,
+                                "alpha" to (1f - collapseProgress).coerceIn(0f, 1f),
+                                "collapse" to collapseProgress,
+                            ),
+                        )
+                    }
+                },
         ) {
             // 退出时写真内容跟着整页 alpha 淡出：源列表头像（无写真时是首字母圆）
             // 与详情写真不是同一张图，硬交接会在落点闪一下；淡出变成交叉过渡。
@@ -2710,6 +2738,10 @@ internal fun ArtistDetail(
                     val f = collapseProgress
                     alpha = (1f - f).coerceIn(0f, 1f) * (overlay?.contentAlpha ?: 1f)
                     translationY = -f * heroMaxPx
+                    // A8 探针：按钮层实际层级（与写真层比较）——写真必须始终在它下面。
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record("artist:btn", mapOf("z" to 10f, "alpha" to alpha))
+                    }
                 },
         ) {
             // P7：整块（含 Staggered）随所属页显隐——只把 if 放进 Staggered 内容时，

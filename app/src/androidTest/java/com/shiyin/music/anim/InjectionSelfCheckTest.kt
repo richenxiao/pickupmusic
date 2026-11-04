@@ -107,6 +107,72 @@ class InjectionSelfCheckTest {
     @Test fun m3_detailAlphaEarly() = bootAndOpen("M3 详情元素第0帧alpha=1", AnimProbe.INJ_DETAIL_ALPHA_EARLY)
     @Test fun m4_doubleCover() = bootAndOpen("M4 飞行期间双封面", AnimProbe.INJ_DOUBLE_COVER)
     @Test fun m5_landingJump() = bootAndOpen("M5 落地交接突变20dp", AnimProbe.INJ_LANDING_JUMP)
+    @Test fun m6_otherRowAlpha0() = bootAndOpenArtist("M6 进入时别行被隐藏", AnimProbe.INJ_OTHER_ROW_ALPHA0)
+    @Test fun m7_photoAboveButtons() = bootAndOpenArtist("M7 写真压到按钮之上", AnimProbe.INJ_PHOTO_ABOVE_BUTTONS)
+
+    /** M6/M7 走歌手栏入口：需要两行带纯色写真的歌手（青=被点、绿=参照）。 */
+    private fun bootAndOpenArtist(name: String, bit: Int) {
+        val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
+        rule.runOnUiThread {
+            v.finishScan()
+            if (!v.hasMediaPermission) v.onPermissionGranted()
+        }
+        rule.waitForIdle()
+        rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
+        val m = Fixtures.seed(ctx, v)
+        if (m.artists.size < 2) {
+            println("INJ[$name] SKIP：歌手栏不足两位（${m.artists}）")
+            return
+        }
+        rule.runOnUiThread {
+            v.libChip = "artists"
+            v.tab = Tab.Library
+        }
+        rule.waitForIdle()
+
+        fun visibleText(t: String) =
+            rule.onAllNodesWithText(text = t).fetchSemanticsNodes().indices
+                .map { rule.onAllNodesWithText(text = t)[it] }
+                .firstOrNull {
+                    val r = it.getUnclippedBoundsInRoot()
+                    r.left.value >= 0f && r.right.value <= 360f && r.top.value >= 0f && r.bottom.value <= 800f
+                }
+
+        val row = visibleText(m.artists[0])
+        if (row == null) {
+            println("INJ[$name] SKIP：视口内找不到 '${m.artists[0]}'")
+            return
+        }
+
+        val rec = MotionRecorder(rule, null, "INJ")
+        AnimProbe.injection = bit
+        AnimProbe.injectColor = 0
+        val dog = HangWatchdog(name, ctx)
+        dog.start()
+        try {
+            rec.begin()
+            row.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 150) { rec.step(1); n++ }
+            rec.step(5)
+            rec.end()
+        } finally {
+            dog.cancel()
+        }
+        AnimProbe.injection = 0
+
+        val a7 = assertOtherRowStatic(rec, Fixtures.ARTIST2, 0, rec.frames.size - 1, 2f)
+        val a8 = assertPhotoUnderButtons(rec)
+        val hits = buildList {
+            if (a7 != null) add("A7")
+            if (a8 != null) add("A8")
+        }
+        println(
+            "INJ[$name] 抓到=$hits${if (hits.isEmpty()) " **没抓到**" else ""}\n" +
+                "     A7=$a7\n     A8=$a8"
+        )
+    }
 }
 
 /**
