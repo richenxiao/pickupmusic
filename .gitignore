@@ -108,3 +108,6 @@ package-lock.json
 # README 未引用的截图（首页只挂 4 张；其余仅本地留存）
 docs/screenshots/lrcbook.jpg
 docs/screenshots/外语-日语-翻译-片假名显示.jpg
+
+# 本机逐帧检测截图（调试产物，不入库）
+tmp-animshots/
