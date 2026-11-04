@@ -175,6 +175,10 @@ private fun components(bmp: Bitmap, minArea: Int, step: Int, hitAt: (Int) -> Boo
 
 /** 真正的封面块：排除画面边缘/抗锯齿留下的细条（实测 298x2 的青色细条被 A6 当成第二张封面）。 */
 fun coverBlocks(bmp: Bitmap, argb: Int): List<Block> =
+    findBlocks(bmp, argb).filter { it.w >= 12 && it.h >= 12 && it.area >= 900 }
+
+/** 淡出/半透明场景的封面块（色相通道）——E5 退出整页淡出时必须用它。 */
+fun coverBlocksHue(bmp: Bitmap, argb: Int): List<Block> =
     findBlocksHue(bmp, argb).filter { it.w >= 12 && it.h >= 12 && it.area >= 900 }
 
 // ── 断言 ────────────────────────────────────────────────────────────────
@@ -349,7 +353,7 @@ fun assertOtherRowStatic(
     var anchor: Pair<Float, Float>? = null
     var seen = 0
     for (f in from..to) {
-        val b = coverBlocks(rec.frames[f], argb).maxByOrNull { it.area } ?: continue
+        val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area } ?: continue
         seen++
         if (anchor == null) {
             anchor = b.cx to b.cy

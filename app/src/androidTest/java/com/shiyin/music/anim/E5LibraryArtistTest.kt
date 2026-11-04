@@ -68,7 +68,7 @@ class E5LibraryArtistTest {
 
     private fun trackOf(rec: MotionRecorder, argb: Int, from: Int, to: Int) =
         (from..to).mapNotNull { f ->
-            coverBlocks(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
+            coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
         }
 
     @Test
