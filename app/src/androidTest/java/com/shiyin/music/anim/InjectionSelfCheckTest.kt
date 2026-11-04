@@ -60,13 +60,21 @@ class InjectionSelfCheckTest {
         val rec = MotionRecorder(rule, null, "INJ")
         AnimProbe.injection = bit
         AnimProbe.injectColor = if (bit == AnimProbe.INJ_DOUBLE_COVER) Fixtures.COVER else 0
-        rec.begin()
-        row.performClick()
-        rec.step(2)
-        var n = 0
-        while (v.detailBusy && n < 150) { rec.step(1); n++ }
-        rec.step(5)
-        rec.end()
+        // 卡死取证：主线程一旦被阻塞，用例永远不会往下走，只能靠旁路线程把栈掏出来。
+        // 不需要 root —— 栈由本进程内的看门狗自己读，文件落外部私有目录，adb pull 可取。
+        val dog = HangWatchdog(name, ctx)
+        dog.start()
+        try {
+            rec.begin()
+            row.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 150) { rec.step(1); n++ }
+            rec.step(5)
+            rec.end()
+        } finally {
+            dog.cancel()
+        }
         AnimProbe.injection = 0
         AnimProbe.injectColor = 0
 
@@ -99,4 +107,52 @@ class InjectionSelfCheckTest {
     @Test fun m3_detailAlphaEarly() = bootAndOpen("M3 详情元素第0帧alpha=1", AnimProbe.INJ_DETAIL_ALPHA_EARLY)
     @Test fun m4_doubleCover() = bootAndOpen("M4 飞行期间双封面", AnimProbe.INJ_DOUBLE_COVER)
     @Test fun m5_landingJump() = bootAndOpen("M5 落地交接突变20dp", AnimProbe.INJ_LANDING_JUMP)
+}
+
+/**
+ * 看门狗：超时就把 **主线程栈** 打到 logcat 和文件。
+ *
+ * 用来定位"M4 注入后用例永不返回"这类主线程阻塞 —— 没有 root 时 `kill -3` 拿不到 ANR trace，
+ * 但同进程的旁路线程可以直接读 `Looper.getMainLooper().thread.stackTrace`。
+ */
+private class HangWatchdog(
+    private val name: String,
+    private val ctx: android.content.Context,
+    private val timeoutMs: Long = 20_000,
+) {
+    @Volatile private var done = false
+    private var thread: Thread? = null
+
+    fun start() {
+        thread = Thread({
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (!done && System.currentTimeMillis() < deadline) {
+                // interrupt 是 cancel() 的常规路径：这里必须吞掉，否则未捕获异常会
+                // 直接把被测进程打崩（实测过一次：整个 instrumentation 报 Process crashed）。
+                try { Thread.sleep(100) } catch (_: InterruptedException) { return@Thread }
+            }
+            if (done) return@Thread
+            val st = android.os.Looper.getMainLooper().thread.stackTrace
+            val text = buildString {
+                appendLine("WATCHDOG[$name] ${timeoutMs}ms 未完成，主线程栈：")
+                st.forEach { appendLine("    at $it") }
+            }
+            text.lineSequence().forEach { println("WATCHDOG| $it") }
+            runCatching {
+                val dir = java.io.File(ctx.getExternalFilesDir(null), "animshots").apply { mkdirs() }
+                java.io.File(dir, "hang_${name.replace(Regex("[^A-Za-z0-9_]+"), "_")}.txt")
+                    .writeText(text)
+                println("WATCHDOG| 栈已写入 ${dir.absolutePath}")
+            }.onFailure { println("WATCHDOG| 写文件失败: $it") }
+        }, "hang-watchdog-$name").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    @Suppress("unused")
+    fun cancel() {
+        done = true
+        thread?.interrupt()
+    }
 }

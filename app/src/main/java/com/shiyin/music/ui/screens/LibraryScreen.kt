@@ -763,9 +763,11 @@ private fun MixedListRow(
     // 2026-10-30 阶段 3b：音乐库专辑行 → AppRoot 统一详情覆盖层。
     val flightKey = com.shiyin.music.ui.libFlightKey(item.key)
     val participates = vm.detailFlightKey == flightKey
-    // M4 注入：本应随飞行隐藏的源封面强制保持可见 → 飞行期间出现两张封面，应被 A6 抓到。
-    val visible = vm.openedDetail?.flightKey != flightKey ||
-        com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER)
+    // 2026-11-05：M4 旧做法（强制源行保持可见）**必须删**——那会让列表行与详情封面
+    // 同时持有一个 shared key，Compose 共享元素在 measure 里无限互推，主线程死循环
+    // （已用看门狗抓到栈：SharedBoundsNode.measure → 无限 place/measure）。
+    // 现改为详情层根部画一块同色方块（见 AlbumDetail 末尾的 INJ_DOUBLE_COVER 分支）。
+    val visible = vm.openedDetail?.flightKey != flightKey
     val density = LocalDensity.current
     val screenWDp = LocalConfiguration.current.screenWidthDp
     val outerClip = remember(participates, screenWDp, density) {
@@ -954,9 +956,8 @@ private fun MixedGridCell(
     val c = LocalOrganic.current
     val flightKey = com.shiyin.music.ui.libFlightKey(item.key)
     val participates = vm.detailFlightKey == flightKey
-    // M4 注入：本应随飞行隐藏的源封面强制保持可见 → 飞行期间出现两张封面，应被 A6 抓到。
-    val visible = vm.openedDetail?.flightKey != flightKey ||
-        com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER)
+    // 同上（M4 旧做法已删）：同一 shared key 两处同时可见 = 共享元素死循环。
+    val visible = vm.openedDetail?.flightKey != flightKey
     val density = LocalDensity.current
     val screenWDp = LocalConfiguration.current.screenWidthDp
     val outerClip = remember(participates, screenWDp, density) {
@@ -1587,21 +1588,6 @@ internal fun AlbumDetail(
                 ) else null
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                // M4 注入：飞行期间在详情层多画一块封面色的方块 → 屏上同时存在两"张"封面，
-                // 应被 A6（同一封面每帧可见色块数 ≤1）抓到。颜色由测试经
-                // AnimProbe.injectColor 传入，应用代码不知道夹具颜色。
-                if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER) &&
-                    com.shiyin.music.ui.AnimProbe.injectColor != 0 &&
-                    overlay != null && overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle
-                ) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .offset(x = 12.dp, y = 12.dp)
-                            .size(120.dp)
-                            .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))
-                    )
-                }
                 Box(
                     with(sharedScope) {
                         Modifier
@@ -1986,6 +1972,22 @@ internal fun AlbumDetail(
             }
             }
         }
+    }
+    // M4 注入：飞行期间在**详情层根部**（不是封面 Box 里）多画一块封面色的方块 → 屏上
+    // 同时存在两"张"封面，应被 A6（同一封面每帧可见色块数 ≤1）抓到。颜色由测试经
+    // AnimProbe.injectColor 传入，应用代码不知道夹具颜色。
+    // 2026-11-05：此前挂在封面 Box 内部，M4 用例必卡死；改为详情层独立 overlay Box。
+    if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER) &&
+        com.shiyin.music.ui.AnimProbe.injectColor != 0 &&
+        overlay != null && overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, bottom = 120.dp)
+                .size(120.dp)
+                .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))
+        )
     }
     }
 
