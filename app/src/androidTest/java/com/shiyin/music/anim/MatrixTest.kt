@@ -156,6 +156,61 @@ class MatrixTest {
         ))
     }
 
+    // ── X2 封面滚出视野后再返回（专辑/歌单）────────────────────────
+    private fun scrollOutThenExit(tag: String, label: String, openRow: () -> Unit, argb: Int) {
+        val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
+        val rec = MotionRecorder(rule, out, tag, mainView = { rule.activity.window.decorView })
+        rec.begin()
+        enter(v, rec, openRow)
+        // 往下滚：让大封面滚出视野（冻结时钟下每滚一次要推帧才生效）。
+        repeat(3) {
+            rule.onRoot().performTouchInput { swipeUp(startY = 1200f, endY = 300f) }
+            rec.step(12)
+        }
+        val coverGone = coverBlocks(rec.frames.last(), argb).none { it.w >= 300 && it.h >= 300 }
+        println("MATRIX[$tag] 滚动后大封面已移出视野=$coverGone")
+        val exitBase = rec.frames.size
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec.step(3)
+        var n = 0
+        while (v.detailBusy && n < 200) { rec.step(1); n++ }
+        rec.step(30)
+        rec.end()
+        val closed = v.openedDetail == null
+        val endHasCover = coverBlocks(rec.frames.last(), argb).any { it.w >= 400 && it.h >= 400 }
+        report(tag, "X2", mapOf(
+            "滚动生效" to if (coverGone) null else "滚动后仍见大封面（未滚出视野）",
+            "返回生效" to if (closed) null else "返回未关闭详情（openedDetail 仍非空）",
+            "末帧大封面" to if (endHasCover) "关闭后仍有大封面块" else null,
+            "A4" to assertStaggerExit(rec, exitBase),
+        ))
+        println("MATRIX[$tag] X2 用的是 $label 入口")
+    }
+
+    @Test
+    fun x2_libraryAlbumScrollOutExit() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.libChip = "albums"; v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(m.albumTitle) ?: run {
+            println("MATRIX[X2专辑] 红：找不到专辑行"); return
+        }
+        scrollOutThenExit("X2专辑", "音乐库→专辑", { row.performClick() }, Fixtures.COVER)
+    }
+
+    @Test
+    fun x2_libraryPlaylistScrollOutExit() {
+        val v = boot()
+        Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.libChip = "pls"; v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(Fixtures.PLAYLIST_NAME) ?: run {
+            println("MATRIX[X2歌单] 红：找不到歌单行"); return
+        }
+        scrollOutThenExit("X2歌单", "音乐库→歌单", { row.performClick() }, Fixtures.PLAYLIST)
+    }
+
     // ── E2 首页 → 歌单（我的喜欢）─────────────────────────────────
     @Test
     fun e2_homePlaylist() {

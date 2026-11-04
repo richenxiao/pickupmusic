@@ -33,6 +33,7 @@ class InjectionSelfCheckTest {
     val rule = createAndroidComposeRule<MainActivity>()
 
     private val ctx get() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+    private val out get() = java.io.File(ctx.getExternalFilesDir(null), "animshots").apply { mkdirs() }
 
     private fun bootAndOpen(name: String, bit: Int) {
         val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
@@ -57,7 +58,7 @@ class InjectionSelfCheckTest {
             return
         }
 
-        val rec = MotionRecorder(rule, null, "INJ")
+        val rec = MotionRecorder(rule, out, "INJ_${name.substringBefore(' ')}")
         AnimProbe.injection = bit
         AnimProbe.injectColor = if (bit == AnimProbe.INJ_DOUBLE_COVER) Fixtures.COVER else 0
         // 卡死取证：主线程一旦被阻塞，用例永远不会往下走，只能靠旁路线程把栈掏出来。
@@ -144,7 +145,7 @@ class InjectionSelfCheckTest {
             return
         }
 
-        val rec = MotionRecorder(rule, null, "INJ")
+        val rec = MotionRecorder(rule, out, "INJ_${name.substringBefore(' ')}")
         AnimProbe.injection = bit
         AnimProbe.injectColor = 0
         val dog = HangWatchdog(name, ctx)
