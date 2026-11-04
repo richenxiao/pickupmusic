@@ -28,6 +28,13 @@ object AnimProbe {
     @Volatile
     var injection: Int = 0
 
+    /**
+     * 注入用的纯色（ARGB）。由测试写入夹具的标记色；0 = 不画。
+     * 这样"双封面/写真压按钮"这类注入不必把测试颜色硬编码进应用代码。
+     */
+    @Volatile
+    var injectColor: Int = 0
+
     data class Row(
         val frame: Int,
         val key: String,

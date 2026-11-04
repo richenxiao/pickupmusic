@@ -763,7 +763,9 @@ private fun MixedListRow(
     // 2026-10-30 阶段 3b：音乐库专辑行 → AppRoot 统一详情覆盖层。
     val flightKey = com.shiyin.music.ui.libFlightKey(item.key)
     val participates = vm.detailFlightKey == flightKey
-    val visible = vm.openedDetail?.flightKey != flightKey
+    // M4 注入：本应随飞行隐藏的源封面强制保持可见 → 飞行期间出现两张封面，应被 A6 抓到。
+    val visible = vm.openedDetail?.flightKey != flightKey ||
+        com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER)
     val density = LocalDensity.current
     val screenWDp = LocalConfiguration.current.screenWidthDp
     val outerClip = remember(participates, screenWDp, density) {
@@ -952,7 +954,9 @@ private fun MixedGridCell(
     val c = LocalOrganic.current
     val flightKey = com.shiyin.music.ui.libFlightKey(item.key)
     val participates = vm.detailFlightKey == flightKey
-    val visible = vm.openedDetail?.flightKey != flightKey
+    // M4 注入：本应随飞行隐藏的源封面强制保持可见 → 飞行期间出现两张封面，应被 A6 抓到。
+    val visible = vm.openedDetail?.flightKey != flightKey ||
+        com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER)
     val density = LocalDensity.current
     val screenWDp = LocalConfiguration.current.screenWidthDp
     val outerClip = remember(participates, screenWDp, density) {
@@ -1583,6 +1587,21 @@ internal fun AlbumDetail(
                 ) else null
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // M4 注入：飞行期间在详情层多画一块封面色的方块 → 屏上同时存在两"张"封面，
+                // 应被 A6（同一封面每帧可见色块数 ≤1）抓到。颜色由测试经
+                // AnimProbe.injectColor 传入，应用代码不知道夹具颜色。
+                if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DOUBLE_COVER) &&
+                    com.shiyin.music.ui.AnimProbe.injectColor != 0 &&
+                    overlay != null && overlay.phase != com.shiyin.music.ui.OverlayPhase.Idle
+                ) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = 12.dp, y = 12.dp)
+                            .size(120.dp)
+                            .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))
+                    )
+                }
                 Box(
                     with(sharedScope) {
                         Modifier

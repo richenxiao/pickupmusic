@@ -187,10 +187,47 @@ fun assertText(id: String, rec: MotionRecorder, key: String): String? {
     return null
 }
 
-/** A5 落地无突变：最后一个飞行帧与交接后第一帧的位置差不超 1px。 */
-fun assertLanding(id: String, lastFly: Pair<Float, Float>, firstAfter: Pair<Float, Float>): String? {
-    val d = hypot(firstAfter.first - lastFly.first, firstAfter.second - lastFly.second)
-    return if (d > 1f) "A5[$id] 交接跳变 %.1fpx".format(d) else null
+/**
+ * A5 落地无突变：文字飞行**最后一帧**的落点，与详情端静止标题的位置（终态锚点）相差
+ * 不得超过 max(1px, 总路径×3%)。
+ *
+ * 为什么不是"必须 p≈1"：文字飞行层在 `animateTo(1f)` 返回后的同一帧就被移除，
+ * p=1.0 那一帧往往根本没被绘制，最后一帧记录到的 p 通常是 0.97~0.99。要求 p≈1
+ * 会让 A5 对**每一种**注入都报红（实测自检五条全被 A5 抓到，等于它没在分辨任何东西）。
+ * 改用"残差 ≤ 3%路径"：M5 注入的 20dp 偏移在 320dpi 上是 40px，远大于该容差。
+ */
+fun assertLanding(rec: MotionRecorder, key: String): String? {
+    val s = rec.series(key)
+    if (s.isEmpty()) return "A5[$key] 无探针记录"
+    val last = s.last()
+    val p = last.values["p"] ?: return "A5[$key] 探针缺 p"
+    val x = last.values["x"] ?: return "A5[$key] 探针缺 x"
+    val y = last.values["y"] ?: return "A5[$key] 探针缺 y"
+    val ex = last.values["ex"] ?: return "A5[$key] 探针缺 ex"
+    val ey = last.values["ey"] ?: return "A5[$key] 探针缺 ey"
+    val first = s.first()
+    val pathLen = hypot(ex - (first.values["x"] ?: ex), ey - (first.values["y"] ?: ey))
+    val d = hypot(x - ex, y - ey)
+    val tol = maxOf(1f, pathLen * 0.03f)
+    return if (d > tol) {
+        "A5[$key] 落点残差 %.1fpx > 容差 %.1fpx（p=%.3f 路径长=%.0f）".format(d, tol, p, pathLen)
+    } else {
+        null
+    }
+}
+
+/**
+ * A1（文字版）：把探针记录的 (x,y) 当作轨迹点交给 [assertTrack]。
+ * M1 注入的是**歌手名的轨迹偏离**，必须对文字序列判 A1 —— 只对封面像素判会漏掉它。
+ */
+fun trackPoints(rec: MotionRecorder, key: String): List<Pair<Float, Float>> {
+    val s = rec.series(key)
+    val xs = s.associate { it.frame to it.values["x"] }
+    return s.mapNotNull { r ->
+        val x = xs[r.frame] ?: return@mapNotNull null
+        val y = r.values["y"] ?: return@mapNotNull null
+        x to y
+    }
 }
 
 /** A6 同一封面每帧可见色块数 ≤1。 */

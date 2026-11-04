@@ -4853,9 +4853,12 @@ private fun TextFlyer(
     var y = y0
     if (inj != 0) {
         if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_DETOUR) &&
-            label == "title" && progress < 0.5f
+            label == "title"
         ) {
-            y += 60f * densityNow * (1f - progress / 0.5f)
+            // 三角形凸起：两端为 0、中点最大 60dp。**两端必须是 0** ——
+            // 若只在 p<0.5 加偏移，起点本身被挪走，A1 的"起终点连线"跟着歪，
+            // 反而看不出偏离（实测：那样注入 A1 抓不到）。
+            y += 60f * densityNow * (1f - kotlin.math.abs(2f * progress - 1f))
         }
         if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_FONT_JUMP) &&
             progress >= 0.5f
@@ -4877,6 +4880,9 @@ private fun TextFlyer(
                 "y" to y,
                 "sx" to s,
                 "sy" to sy,
+                // 期望落点（终态锚点，不含任何注入）：A5"落地无突变"拿最后一帧 x/y 对它。
+                "ex" to (tgt.x - origin.x),
+                "ey" to (tgt.y - origin.y),
                 "fontSizeSp" to tgt.fontSizeSp,
                 "color" to (
                     ((color.red * 255f).toInt() shl 16) or
