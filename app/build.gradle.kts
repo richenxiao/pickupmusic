@@ -91,7 +91,14 @@ android {
 
     // v1.2.0 阶段一：instrumented test 走 release 变体（经 R8）以验证 R8 未破坏 Kuromoji。
     // 仅影响 androidTest 的目标 buildType，不改变 release 产品 APK 本身。
-    testBuildType = "release"
+    //
+    // 2026-11-04 转场逐帧检测：默认改为 **debug**。原因（实测非推测）：
+    // release 经 R8 会把测试框架自身用到的 coroutines 内部类裁掉
+    // （`kotlinx.coroutines.DelayWithTimeoutDiagnostics` 在 coroutines-core 1.8.0
+    //  里是存在的，但 release APK 里没有）→ instrumented 进程一构造
+    // `AndroidComposeTestRule` 就 `NoClassDefFoundError`，UI 测试根本起不来。
+    // 需要跑旧的 R8 验证测试时用 `-PtestBuildType=release` 切回。
+    testBuildType = (project.findProperty("testBuildType") as String?) ?: "debug"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -228,6 +235,11 @@ dependencies {
     // androidTest 不进产品 APK，不影响现有功能。
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    // 转场动画逐帧检测：Compose 测试时钟(mainClock) + captureToImage()。
+    // BOM 只作用于声明它的配置，androidTest 需单独引入同一 BOM 才能省略版本号。
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 }
 
 // v1.2.1: 实时网络测试单独运行任务。只跑标了 @Category(NetworkTest::class) 的测试

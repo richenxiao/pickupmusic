@@ -4832,13 +4832,58 @@ private fun TextFlyer(
     if (tgt.width <= 0f || text.isEmpty()) return
     // 按终点字号/终点宽度约束渲染一次，再整体缩放：不逐帧改字号，不触发文本重排。
     val baseScale = (src.width / tgt.width).coerceIn(0f, 4f)
-    val s = baseScale + (1f - baseScale) * progress
+    val s0 = baseScale + (1f - baseScale) * progress
     // 纵向单独对齐：只按宽度缩放会让首尾高度差几像素，看起来像"跳一下"。
     val baseScaleY = if (tgt.height > 0f) (src.height / tgt.height).coerceIn(0f, 4f) else baseScale
-    val sy = baseScaleY + (1f - baseScaleY) * progress
-    val x = src.x + (tgt.x - src.x) * progress - origin.x
-    val y = src.y + (tgt.y - src.y) * progress - origin.y
+    val sy0 = baseScaleY + (1f - baseScaleY) * progress
+    val x0 = src.x + (tgt.x - src.x) * progress - origin.x
+    val y0 = src.y + (tgt.y - src.y) * progress - origin.y
     val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, progress)
+
+    // ── 探针 + 故障注入（默认全关：release 行为不变）──────────────────────
+    // 注入只用来自检"检测器抓不抓得到已知坏行为"，见 AnimProbe.INJ_*。
+    val densityNow = LocalDensity.current.density
+    val inj = com.shiyin.music.ui.AnimProbe.injection
+    var s = s0
+    var sy = sy0
+    var x = x0
+    var y = y0
+    if (inj != 0) {
+        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_DETOUR) &&
+            label == "title" && progress < 0.5f
+        ) {
+            y += 60f * densityNow * (1f - progress / 0.5f)
+        }
+        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_FONT_JUMP) &&
+            progress >= 0.5f
+        ) {
+            s = 1f; sy = 1f
+        }
+        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_LANDING_JUMP) &&
+            progress >= 0.99f
+        ) {
+            y += 20f * densityNow
+        }
+    }
+    if (com.shiyin.music.ui.AnimProbe.enabled) {
+        com.shiyin.music.ui.AnimProbe.record(
+            "text:$label",
+            mapOf(
+                "p" to progress,
+                "x" to x,
+                "y" to y,
+                "sx" to s,
+                "sy" to sy,
+                "fontSizeSp" to tgt.fontSizeSp,
+                "color" to (
+                    ((color.red * 255f).toInt() shl 16) or
+                        ((color.green * 255f).toInt() shl 8) or
+                        (color.blue * 255f).toInt()
+                    ).toFloat(),
+            ),
+            text,
+        )
+    }
     // B：逐帧导出路径，供 8% 跳变检测（阶段：开始/中段/落定/返回）。
     com.shiyin.music.ui.Diag.d(
         "TextFlyer",

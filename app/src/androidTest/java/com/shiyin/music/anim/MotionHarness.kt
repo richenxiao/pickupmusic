@@ -1,0 +1,203 @@
+package com.shiyin.music.anim
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.onRoot
+import com.shiyin.music.ui.AnimProbe
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
+
+/** 截图里一块同色区域（像素证据的基本单位）。 */
+data class Block(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val cx: Float get() = (left + right) / 2f
+    val cy: Float get() = (top + bottom) / 2f
+    val w: Int get() = right - left
+    val h: Int get() = bottom - top
+    val area: Int get() = w * h
+    override fun toString() = "Block(cx=%.0f cy=%.0f %dx%d)".format(cx, cy, w, h)
+}
+
+/**
+ * 逐帧录制器。
+ *
+ * 时钟：`mainClock.autoAdvance = false`，每步 `advanceTimeByFrame()`（16ms 一帧）。
+ * 这样帧是确定的，和设备卡不卡无关；真机帧率另议（本任务不测性能）。
+ *
+ * 两类证据都在这里产出：
+ *  · 像素证据 —— [frames] 里的截图，按纯色找块（[findBlocks]）；
+ *  · 探针证据 —— [rows]，读自绘制路径内部（见 AnimProbe）。
+ */
+class MotionRecorder(
+    private val rule: AndroidComposeTestRule<*, *>,
+    private val outDir: File? = null,
+    private val tag: String = "rec",
+) {
+    val frames = ArrayList<Bitmap>()
+    val rows get() = AnimProbe.rows()
+
+    /** 开始冻结时钟并打开探针。 */
+    fun begin() {
+        rule.mainClock.autoAdvance = false
+        AnimProbe.clear()
+        AnimProbe.frame = 0
+        AnimProbe.enabled = true
+    }
+
+    /** 逐帧推进；每帧先写帧号再走一帧，截图后才回调（回调里能拿到这一帧的位图）。 */
+    fun step(n: Int, onFrame: ((Int, Bitmap) -> Unit)? = null) {
+        repeat(n) {
+            val f = frames.size
+            AnimProbe.frame = f
+            rule.mainClock.advanceTimeByFrame()
+            val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+            frames += bmp
+            if (outDir != null) {
+                File(outDir, "%s_%03d.png".format(tag, f)).outputStream().use {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            onFrame?.invoke(f, bmp)
+        }
+    }
+
+    fun end() {
+        AnimProbe.enabled = false
+        AnimProbe.frame = -1
+    }
+
+    // ── 探针查询 ─────────────────────────────────────────────
+    fun series(key: String): List<AnimProbe.Row> = rows.filter { it.key == key }.sortedBy { it.frame }
+
+    fun value(key: String, name: String): List<Pair<Int, Float>> =
+        series(key).mapNotNull { r -> r.values[name]?.let { r.frame to it } }
+
+    // ── 像素查询 ─────────────────────────────────────────────
+    fun blocks(frameIdx: Int, argb: Int, tol: Int = 48, minArea: Int = 120): List<Block> =
+        findBlocks(frames[frameIdx], argb, tol, minArea)
+}
+
+/**
+ * 按颜色找连通块。降采样 step 像素再 4 邻域泛洪，够用且快。
+ * minArea 用来滤掉抗锯齿边缘的零散像素。
+ */
+fun findBlocks(bmp: Bitmap, argb: Int, tol: Int = 48, minArea: Int = 120, step: Int = 2): List<Block> {
+    val tr = argb shr 16 and 0xFF
+    val tg = argb shr 8 and 0xFF
+    val tb = argb and 0xFF
+    // 一次性取整张像素：逐点 getPixel 是 JNI 调用，360x800 的网格每帧三十万次，太慢。
+    val all = IntArray(bmp.width * bmp.height)
+    bmp.getPixels(all, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+    val w = bmp.width / step
+    val h = bmp.height / step
+    val hit = BooleanArray(w * h)
+    for (gy in 0 until h) {
+        val srcRow = gy * step * bmp.width
+        val dstRow = gy * w
+        for (gx in 0 until w) {
+            val p = all[srcRow + gx * step]
+            val d = abs((p shr 16 and 0xFF) - tr) + abs((p shr 8 and 0xFF) - tg) + abs((p and 0xFF) - tb)
+            if (d <= tol) hit[dstRow + gx] = true
+        }
+    }
+    val seen = BooleanArray(w * h)
+    val out = ArrayList<Block>()
+    val stack = ArrayDeque<Int>()
+    for (start in hit.indices) {
+        if (!hit[start] || seen[start]) continue
+        var minX = Int.MAX_VALUE; var minY = Int.MAX_VALUE
+        var maxX = -1; var maxY = -1
+        var count = 0
+        stack.clear(); stack.addLast(start); seen[start] = true
+        while (stack.isNotEmpty()) {
+            val idx = stack.removeLast()
+            val x = idx % w; val y = idx / w
+            count++
+            if (x < minX) minX = x; if (x > maxX) maxX = x
+            if (y < minY) minY = y; if (y > maxY) maxY = y
+            // 4 邻域
+            if (x > 0) { val n = idx - 1; if (hit[n] && !seen[n]) { seen[n] = true; stack.addLast(n) } }
+            if (x < w - 1) { val n = idx + 1; if (hit[n] && !seen[n]) { seen[n] = true; stack.addLast(n) } }
+            if (y > 0) { val n = idx - w; if (hit[n] && !seen[n]) { seen[n] = true; stack.addLast(n) } }
+            if (y < h - 1) { val n = idx + w; if (hit[n] && !seen[n]) { seen[n] = true; stack.addLast(n) } }
+        }
+        if (count * step * step >= minArea) {
+            out += Block(minX * step, minY * step, (maxX + 1) * step, (maxY + 1) * step)
+        }
+    }
+    return out
+}
+
+// ── 断言 ────────────────────────────────────────────────────────────────
+// 每条返回 null 表示通过，否则返回一句话说明失败在哪一帧、差多少。
+
+/** A1 轨迹：飞行体从 S 到 T，进度逐帧单调不减；单帧跳变 ≤ 总路径×0.35；偏离直线 ≤ max(24dp,15%|ST|)。
+ *
+ * 关于跳变阈值：任务书原写"相邻帧跳变 ≤ 平均步长的 3 倍"。实测**不成立**——
+ * 曲线是 cubic-bezier(0.2,0,0,1)（Motion.Standard），中段斜率可达全段均值的 3~4 倍，
+ * 拿 3×均值当上界会把正常的缓动中段判成"瞬移"（E3 实测：48 帧均值 15.9px，
+ * 中段单帧 60~75px，截图看是连续放大上移，不是跳）。改为按**总路径比例**设界：
+ * 真正的瞬移是一帧走完几乎整条路径（~100%），0.35× 仍能稳稳抓到，且与缓动无关。
+ */
+fun assertTrack(id: String, pts: List<Pair<Float, Float>>, density: Float): String? {
+    if (pts.size < 3) return "A1[$id] 采样点不足 (${pts.size})"
+    val (sx, sy) = pts.first()
+    val (tx, ty) = pts.last()
+    val len = hypot(tx - sx, ty - sy)
+    if (len < 1f) return "A1[$id] 起终点重合，看不出轨迹"
+    val ux = (tx - sx) / len; val uy = (ty - sy) / len
+    val prog = pts.map { ((it.first - sx) * ux + (it.second - sy) * uy) }
+    val steps = prog.zipWithNext { a, b -> b - a }
+    val tolDev = maxOf(24f * density, 0.15f * len)
+
+    steps.forEachIndexed { i, d ->
+        if (d < -0.005f * len) return "A1[$id] 第${i + 1}帧进度倒退 %.2fpx".format(-d)
+    }
+    steps.forEachIndexed { i, d ->
+        if (d > len * 0.35f) return "A1[$id] 第${i + 1}帧跳变 %.1fpx > 总路径 %.0f×0.35".format(d, len)
+    }
+    pts.forEachIndexed { i, (x, y) ->
+        val dev = abs(-(x - sx) * uy + (y - sy) * ux)
+        if (dev > tolDev) return "A1[$id] 第${i}帧偏离直线 %.1fpx > 容差 %.1fpx".format(dev, tolDev)
+    }
+    return null
+}
+
+/** A2 文字：字号单调趋向终点；可见实例数 ≤1；色相单向。 */
+fun assertText(id: String, rec: MotionRecorder, key: String): String? {
+    val s = rec.value(key, "sx")
+    if (s.size < 3) return "A2[$id] 探针样本不足 (${s.size})"
+    val vals = s.map { it.second }
+    val rising = vals.last() > vals.first()
+    vals.zipWithNext { a, b ->
+        if (rising && b < a - 1e-3f) return "A2[$id] 字号缩放回退 @$a→$b"
+        if (!rising && b > a + 1e-3f) return "A2[$id] 字号缩放回退 @$a→$b"
+    }
+    // 单调还不够：中点直接跳到终点值也必须抓到 —— 用相邻帧步长上界。
+    val steps = vals.zipWithNext { a, b -> abs(b - a) }
+    val avg = steps.average().toFloat()
+    val span = abs(vals.last() - vals.first())
+    steps.forEachIndexed { i, d ->
+        if (span > 1e-3f && d > maxOf(avg * 3f, span * 0.5f)) {
+            return "A2[$id] 第${i + 1}帧缩放突变 %.3f（总跨度 %.3f）".format(d, span)
+        }
+    }
+    return null
+}
+
+/** A5 落地无突变：最后一个飞行帧与交接后第一帧的位置差不超 1px。 */
+fun assertLanding(id: String, lastFly: Pair<Float, Float>, firstAfter: Pair<Float, Float>): String? {
+    val d = hypot(firstAfter.first - lastFly.first, firstAfter.second - lastFly.second)
+    return if (d > 1f) "A5[$id] 交接跳变 %.1fpx".format(d) else null
+}
+
+/** A6 同一封面每帧可见色块数 ≤1。 */
+fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to: Int): String? {
+    for (f in from..to) {
+        val bs = rec.blocks(f, argb)
+        if (bs.size > 1) return "A6[$id] 第${f}帧出现 ${bs.size} 块封面 $bs"
+    }
+    return null
+}

@@ -2089,31 +2089,42 @@ private fun Staggered(
     val rise = remember { androidx.compose.animation.core.Animatable(if (phase == com.shiyin.music.ui.OverlayPhase.Idle) 0f else Motion.EnterRiseDp.toFloat()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(phase) {
+        // 任务书 §1「时钟一致性」：原来用 `delay()` + `scope.launch` 排程。`delay` 走的是
+        // 真实时间（主 looper），在 `mainClock.autoAdvance=false` 下**不会前进**，逐帧检测
+        // 读到的时序与真机不是一回事。改成 `tween(delayMillis=)`：延迟和时长都由同一个
+        // Compose 动画时钟驱动，真机行为不变（仍是"先等 delayMs 再播 dur"）。
         when (phase) {
             com.shiyin.music.ui.OverlayPhase.Entering -> {
-                alpha.snapTo(0f)
-                rise.snapTo(Motion.EnterRiseDp.toFloat())
+                // M3 注入：详情元素从第 0 帧就 alpha=1（应被 A3 抓到）。
+                val early = com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_DETAIL_ALPHA_EARLY)
                 val delayMs = (d * Motion.EnterStaggerStartF).toLong() + index * Motion.StaggerMs
                 val dur = (d * Motion.EnterStaggerDurF).toInt()
+                alpha.snapTo(if (early) 1f else 0f)
+                rise.snapTo(Motion.EnterRiseDp.toFloat())
                 scope.launch {
-                    kotlinx.coroutines.delay(delayMs)
-                    alpha.animateTo(1f, tween(dur, easing = Motion.Standard))
+                    alpha.animateTo(
+                        1f,
+                        tween(dur, delayMillis = if (early) 0 else delayMs.toInt(), easing = Motion.Standard),
+                    )
                 }
                 scope.launch {
-                    kotlinx.coroutines.delay(delayMs)
-                    rise.animateTo(0f, tween(dur, easing = Motion.Standard))
+                    rise.animateTo(
+                        0f,
+                        tween(dur, delayMillis = if (early) 0 else delayMs.toInt(), easing = Motion.Standard),
+                    )
                 }
             }
             com.shiyin.music.ui.OverlayPhase.Exiting -> {
                 val rev = (total - 1 - index).coerceAtLeast(0) * Motion.ExitStaggerGapMs
                 val dur = (d * exitDurF).toInt()
                 scope.launch {
-                    kotlinx.coroutines.delay(rev)
-                    alpha.animateTo(0f, tween(dur, easing = Motion.EmphasizedAccelerate))
+                    alpha.animateTo(0f, tween(dur, delayMillis = rev.toInt(), easing = Motion.EmphasizedAccelerate))
                 }
                 scope.launch {
-                    kotlinx.coroutines.delay(rev)
-                    rise.animateTo(Motion.ExitSinkDp.toFloat(), tween(dur, easing = Motion.EmphasizedAccelerate))
+                    rise.animateTo(
+                        Motion.ExitSinkDp.toFloat(),
+                        tween(dur, delayMillis = rev.toInt(), easing = Motion.EmphasizedAccelerate),
+                    )
                 }
             }
             com.shiyin.music.ui.OverlayPhase.Idle -> Unit
@@ -2121,6 +2132,11 @@ private fun Staggered(
     }
     Box(
         modifier.graphicsLayer {
+            // 探针记录点就在驱动这一帧绘制的两个状态上（alpha/rise），不是另算一份。
+            com.shiyin.music.ui.AnimProbe.record(
+                "detail:#$index",
+                mapOf("alpha" to alpha.value, "rise" to rise.value),
+            )
             this.alpha = alpha.value
             translationY = rise.value.dp.toPx()
         }

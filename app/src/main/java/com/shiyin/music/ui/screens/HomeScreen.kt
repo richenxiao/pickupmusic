@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,6 +128,7 @@ private fun HomeAlbumEntry(
         modifier
             .width(106.dp)
             .clip(RoundedCornerShape(10.dp))
+            .testTag("home_album_$flightKey")
             .clickable { vm.openHomeAlbumDetail(key, flightKey) },
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) { content(coverMod, titleMod, artistMod, artistColor) }

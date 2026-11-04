@@ -1,0 +1,112 @@
+package com.shiyin.music.anim
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import com.shiyin.music.MainViewModel
+import com.shiyin.music.data.db.AlbumInfoOverrideEntity
+import com.shiyin.music.data.db.AppDatabase
+import com.shiyin.music.data.db.ArtistImageOverrideEntity
+import com.shiyin.music.data.db.PlaylistEntity
+import com.shiyin.music.data.db.PlaylistTrackEntity
+import com.shiyin.music.data.albumKeyOf
+import kotlinx.coroutines.runBlocking
+import java.io.File
+
+/**
+ * 逐帧检测用的测试夹具。
+ *
+ * 为什么必须用夹具：像素证据要求在截图里按**已知颜色**找色块。模拟器里真实曲目没有纯色
+ * 封面/写真，测出来的位置无从判定。所以给少数几条数据打上纯色标记。
+ *
+ * 最小改动：不动应用逻辑，只写应用本来就支持的三种"用户自定义"入口——
+ *  · 专辑封面 → `album_art_cache.url`（ArtCache 解析链第一优先级）
+ *  · 歌手写真 → `artist_image_override`
+ *  · 歌单封面 → `playlist.coverUri`
+ * 三者都是 file:// 本地图，离线、确定性。
+ */
+object Fixtures {
+
+    /** 专辑封面标记色（品红）。 */
+    const val COVER = 0xFFFF00FF.toInt()
+
+    /** 歌手写真标记色（青）。 */
+    const val ARTIST = 0xFF00FFFF.toInt()
+
+    /** 歌单封面标记色（黄）。 */
+    const val PLAYLIST = 0xFFFFFF00.toInt()
+
+    const val PLAYLIST_ID = "fixture_pl"
+    const val PLAYLIST_NAME = "FIXTURE 歌单"
+
+    data class Marker(
+        val albumId: Long,
+        val albumKey: String,
+        val albumTitle: String,
+        val artistName: String,
+        val playlistId: String,
+        val trackIds: List<Long>,
+    )
+
+    private fun solidPng(ctx: Context, name: String, color: Int, size: Int = 512): String {
+        val dir = File(ctx.filesDir, "fixtures")
+        dir.mkdirs()
+        val f = File(dir, "$name.png")
+        if (!f.exists()) {
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(color)
+            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        return Uri.fromFile(f).toString()
+    }
+
+    /**
+     * 需要在 Activity 起来之后调用（要先从 VM 拿真实曲目）。写完让 ArtCache 失效，
+     * 否则 UI 可能沿用已经加载过的旧图。
+     */
+    fun seed(ctx: Context, vm: MainViewModel): Marker {
+        val tracks = vm.tracksRaw.filter { it.albumId > 0 }
+        require(tracks.isNotEmpty()) { "库里没有带 albumId 的曲目，无法铺夹具" }
+
+        // 歌最多的专辑做纯色封面（也顺便能滚到封面出视野）。
+        val byAlbum = tracks.groupBy { it.albumId }
+        val coverTracks = byAlbum.maxByOrNull { it.value.size }!!.value
+        val albumId = coverTracks.first().albumId
+        val albumTitle = coverTracks.first().album
+        val artistName = coverTracks.first().artist.ifBlank { "Unknown" }
+        // 歌手写真：挑一个在音乐库里确实存在的歌手（优先就用上面这位）。
+        val plTracks = tracks.take(6)
+
+        val coverUrl = solidPng(ctx, "cover", COVER)
+        val artistUrl = solidPng(ctx, "artist", ARTIST)
+        val playlistUrl = solidPng(ctx, "playlist", PLAYLIST)
+
+        runBlocking {
+            val dao = AppDatabase.get(ctx).dao()
+            // 自定义专辑封面走 album_info_override.coverUri（**不是** album_art_cache：
+            // 那张表是自动源/取色用的，解析链里排在"用户自定义"之后，写了也不生效——
+            // 这是实测出来的：只写 album_art_cache 时详情显示的仍是内嵌真实封面）。
+            dao.upsertAlbumInfoOverride(AlbumInfoOverrideEntity(albumId = albumId, coverUri = coverUrl))
+            dao.upsertArtistImageOverride(ArtistImageOverrideEntity(artistName, artistUrl, 1L))
+            dao.upsertPlaylist(
+                PlaylistEntity(id = PLAYLIST_ID, name = PLAYLIST_NAME, sortIdx = 0, coverUri = playlistUrl)
+            )
+            dao.upsertAllPlaylistTracks(
+                plTracks.mapIndexed { i, t -> PlaylistTrackEntity(PLAYLIST_ID, t.id, i.toLong()) }
+            )
+        }
+
+        com.shiyin.music.ui.components.ArtCache.invalidateAlbum(ctx, albumId)
+        com.shiyin.music.ui.components.ArtCache.clearAll(ctx)
+
+        return Marker(
+            albumId = albumId,
+            albumKey = albumKeyOf(albumTitle, artistName, albumId),
+            albumTitle = albumTitle,
+            artistName = artistName,
+            playlistId = PLAYLIST_ID,
+            trackIds = plTracks.map { it.id },
+        )
+    }
+}
