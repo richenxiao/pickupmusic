@@ -4259,6 +4259,20 @@ private fun DetailOverlayHost(
         com.shiyin.music.ui.Diag.d("FlyDebug", "artistReturn START $srcAlbum -> $dstCard")
     }
 
+    // 保险：飞行层已撤（manualActive=false）但详情封面仍被遮住时强制显示。
+    // 落定那一帧如果因为重组/取消没跑到，会出现"详情打开了但封面是空的"。
+    LaunchedEffect(manualActive, manualStart, shown?.flightKey, phase) {
+        val cur = shown ?: return@LaunchedEffect
+        if (phase == com.shiyin.music.ui.OverlayPhase.Idle && !manualActive && !manualStart &&
+            cur.manualCover && manualLandedRef?.flightKey != cur.flightKey && !vm.artistReturnFlight
+        ) {
+            kotlinx.coroutines.delay(120)
+            if (!manualActive && !manualStart && manualLandedRef?.flightKey != cur.flightKey) {
+                manualLandedRef = cur
+            }
+        }
+    }
+
     // 飞行到落点：显示详情封面、撤掉手写飞行层。
     LaunchedEffect(manualProgress, manualStart) {
         if (manualStart && manualProgress >= 0.999f) {
@@ -4632,7 +4646,10 @@ private fun DetailOverlayHost(
                         coverTrackId = current.coverTrackId,
                         // 手写飞行未落定前从第一帧就隐藏详情封面（避免进入闪一帧）；
                         // 落定引用相同才显示。播放页反向飞回时用独立 flag 隐藏。
-                        coverHidden = (current.manualCover && manualLandedRef !== current) ||
+                        // 用 flightKey 比较（而不是引用身份）：同一详情被重新包一层
+                        // DetailRef 时引用会变，曾经导致封面永久隐藏。
+                        coverHidden = (current.manualCover &&
+                            manualLandedRef?.flightKey != current.flightKey) ||
                             vm.detailCoverHiddenByPlayer,
                         scrolling = vm.detailScrolling,
                         contentAlpha = if (noSourceExiting) wholeExitAlpha else 1f,

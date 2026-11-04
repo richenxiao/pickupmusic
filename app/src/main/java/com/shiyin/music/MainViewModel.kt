@@ -1293,6 +1293,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailBehind = behind
         detailPromoteBehind = false
         detailFastScrim = fastScrim
+        // 上一次「播放页点封面」的手写飞行可能把详情封面藏起来了；新开详情一律复位，
+        // 否则封面会一直不显示（表现为"一打开详情，封面就没了"）。
+        detailCoverHiddenByPlayer = false
         // 单详情面：复位瞬态 UI，避免与音乐库旧详情串状态（编辑/菜单/批量/高亮）。
         albumEdit = false
         albumEditText = false
