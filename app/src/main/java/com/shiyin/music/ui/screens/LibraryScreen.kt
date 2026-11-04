@@ -2499,7 +2499,9 @@ internal fun ArtistDetail(
             // 与详情写真不是同一张图，硬交接会在落点闪一下；淡出变成交叉过渡。
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }) {
                 if (avatarBmp != null) {
-                    Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - collapseProgress * 0.3f }, contentScale = ContentScale.Crop)
+                    // 折叠时写真随内容上推**完整淡出**（原来只降到 0.7，滚动中写真会从
+                    // 列表行缝里透出来，看着像两层堆在一起）。淡出后由顶栏底色接管。
+                    Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = (1f - collapseProgress).coerceIn(0f, 1f) }, contentScale = ContentScale.Crop)
                 } else {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.6f))))) {}
                 }
@@ -2690,7 +2692,9 @@ internal fun ArtistDetail(
         // ── 4 Toolbar bg(状态栏+toolbar 同步变色淡入) ──
         Box(
             Modifier.fillMaxWidth().height(with(density) { (sbTopPx + 48.dp.toPx()).toDp() })
-                .graphicsLayer { alpha = collapseProgress }
+                // 顶栏底色比折叠进度**提前**铺满（0.6 处即不透明）：写真淡出的同时
+                // 底下的列表行始终落在纯底色上，不会出现"半透明行压在写真上"的堆叠感。
+                .graphicsLayer { alpha = (collapseProgress * 1.6f).coerceIn(0f, 1f) }
                 .background(c.bg),
         ) {}
         // ── 4 Back button(左, 始终可见; 黑圆展开折叠淡出→米白背景只留箭头; 图标白→c.text) ──
