@@ -5089,6 +5089,9 @@ private fun TextFlyer(
                 // 期望落点（终态第 0 行，不含注入）：A5"落地无突变"拿最后一帧 x/y 对它。
                 "ex" to (tgt.x + term.getLineLeft(0) - origin.x),
                 "ey" to (tgt.y + term.getLineTop(0) - origin.y),
+                // 起点锚点：退出方向（p 1→0）的最后一帧落点在这里，A5 按方向取锚。
+                "sx0" to (src.x - origin.x),
+                "sy0" to (src.y - origin.y),
                 // A11：与详情真实文字探针同口径（root 坐标）。
                 "exRoot" to (tgt.x + term.getLineLeft(0)),
                 "eyRoot" to (tgt.y + term.getLineTop(0)),

@@ -273,10 +273,21 @@ fun assertLanding(rec: MotionRecorder, key: String): String? {
     val p = last.values["p"] ?: return "A5[$key] 探针缺 p"
     val x = last.values["x"] ?: return "A5[$key] 探针缺 x"
     val y = last.values["y"] ?: return "A5[$key] 探针缺 y"
-    val ex = last.values["ex"] ?: return "A5[$key] 探针缺 ex"
-    val ey = last.values["ey"] ?: return "A5[$key] 探针缺 ey"
+    // 按方向取锚：p≈1 是进入落定 → 对终态锚点；p≈0 是退出飞回 → 对起点锚点。
+    val ex: Float
+    val ey: Float
+    if (p >= 0.5f) {
+        ex = last.values["ex"] ?: return "A5[$key] 探针缺 ex"
+        ey = last.values["ey"] ?: return "A5[$key] 探针缺 ey"
+    } else {
+        ex = last.values["sx0"] ?: return "A5[$key] 探针缺 sx0"
+        ey = last.values["sy0"] ?: return "A5[$key] 探针缺 sy0"
+    }
     val first = s.first()
-    val pathLen = hypot(ex - (first.values["x"] ?: ex), ey - (first.values["y"] ?: ey))
+    val pathLen = hypot(
+        (if (p >= 0.5f) ex else first.values["ex"] ?: ex) - (first.values["x"] ?: ex),
+        (if (p >= 0.5f) ey else first.values["ey"] ?: ey) - (first.values["y"] ?: ey),
+    )
     val d = hypot(x - ex, y - ey)
     val tol = maxOf(1f, pathLen * 0.03f)
     return if (d > tol) {
