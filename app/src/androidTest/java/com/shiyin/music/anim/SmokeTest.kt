@@ -2,8 +2,10 @@ package com.shiyin.music.anim
 
 import android.Manifest
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
@@ -20,6 +22,7 @@ import com.shiyin.music.Tab
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 /**
  * 第 4 节：把用户报过的 5 个问题固化成冒烟用例。
@@ -40,6 +43,7 @@ class SmokeTest {
     val rule = createAndroidComposeRule<MainActivity>()
 
     private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val out get() = File(ctx.getExternalFilesDir(null), "animshots").apply { mkdirs() }
 
     private fun boot(): MainViewModel {
         val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
@@ -116,23 +120,98 @@ class SmokeTest {
         rule.waitUntil(30_000) { v.artistKey == artist }
         rule.waitForIdle()
         val title = comp.value.first().album
-        fun findCard() = rule.onAllNodesWithText(text = title).fetchSemanticsNodes().indices
-            .map { rule.onAllNodesWithText(text = title)[it] }
-            .firstOrNull {
-                // 专辑栏是**横向滚动**的 Row：卡片可能在屏幕右侧外，但已组合 ⇒ 语义树里存在。
-                val r = it.getUnclippedBoundsInRoot()
-                (r.right.value - r.left.value) in 40f..115f
-            }
-        // 专辑栏在「热门」列表下方；用语义树驱动的滚动把它带到视口内。
-        var card = findCard()
-        if (card == null) {
-            runCatching {
-                rule.onAllNodes(androidx.compose.ui.test.hasScrollAction()).onFirst()
-                    .performScrollToNode(androidx.compose.ui.test.hasText(title))
-            }
-            rule.waitForIdle()
-            card = findCard()
+        // 专辑卡 tag 用 albumsMap 的 key（与歌手页专辑栏共用同一套 key）。
+        val cardTag = "artist_album_${comp.key}"
+        val scrolled = runCatching {
+            rule.onNodeWithTag("artist_detail_list").performScrollToNode(hasTestTag("artist_album_rail"))
+            rule.onNodeWithTag("artist_album_rail").performScrollToNode(hasTestTag(cardTag))
+            true
+        }.getOrDefault(false)
+        val card = scrolled && runCatching {
+            rule.onNodeWithTag(cardTag).fetchSemanticsNode()
+        }.isSuccess
+        println("SMOKE[合集] 歌手页专辑栏出现该合集=$card（$title, tag=$cardTag）${if (card) "绿" else "红"}")
+    }
+
+    /** 冒烟①：歌手页专辑栏必须能找到《趣味小常识》（夹具主专辑）。 */
+    @Test
+    fun artistPageShowsFixtureAlbum() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.artists.isEmpty()) {
+            println("SMOKE[趣味小常识] 红：无歌手夹具")
+            return
         }
-        println("SMOKE[合集] 歌手页专辑栏出现该合集=${card != null} ${if (card != null) "绿" else "红"}")
+        rule.runOnUiThread {
+            v.libChip = "artists"
+            v.tab = Tab.Library
+        }
+        rule.waitForIdle()
+        val row = visibleText(m.artists[0]) ?: run {
+            println("SMOKE[趣味小常识] 红：歌手栏视口内找不到 '${m.artists[0]}'")
+            return
+        }
+        row.performClick()
+        rule.waitForIdle()
+        val scrolled = runCatching {
+            rule.onNodeWithTag("artist_detail_list").performScrollToNode(hasTestTag("artist_album_rail"))
+            rule.onNodeWithTag("artist_album_rail")
+                .performScrollToNode(hasTestTag("artist_album_${m.albumKey}"))
+            true
+        }.getOrDefault(false)
+        val card = scrolled && runCatching {
+            rule.onNodeWithTag("artist_album_${m.albumKey}").fetchSemanticsNode()
+        }.isSuccess
+        println(
+            "SMOKE[趣味小常识] 歌手页专辑栏找到卡片=$card（${m.albumTitle}）" +
+                if (card) " 绿" else " 红"
+        )
+    }
+
+    /** 冒烟②：写真随滚动**单调**淡出到 ~0，且始终在按钮之下（A8）。 */
+    @Test
+    fun artistHeroFadesOutOnScroll() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.artists.isEmpty()) {
+            println("SMOKE[写真淡出] 红：无歌手夹具")
+            return
+        }
+        rule.runOnUiThread {
+            v.libChip = "artists"
+            v.tab = Tab.Library
+        }
+        rule.waitForIdle()
+        val row = visibleText(m.artists[0]) ?: run {
+            println("SMOKE[写真淡出] 红：歌手栏视口内找不到 '${m.artists[0]}'")
+            return
+        }
+        row.performClick()
+        rule.waitForIdle()
+        rule.waitUntil(10_000) { !v.detailBusy }
+
+        val rec = MotionRecorder(rule, out, "SMOKE-hero", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(3)
+        repeat(6) {
+            rule.onRoot().performTouchInput { swipeUp(startY = 1200f, endY = 300f) }
+            rec.step(12)
+        }
+        rec.end()
+
+        // 像素口径：写真标记色的面积占比。探针不在静态画面上执行（graphicsLayer 的
+        // lambda 只在重绘时跑），所以这里用逐帧截图里的色块面积。
+        val cov = rec.frames.map { f ->
+            val blocks = coverBlocksHue(f, Fixtures.ARTIST).filter { it.w >= 80 && it.h >= 80 }
+            blocks.sumOf { it.area }.toFloat() / (f.width * f.height)
+        }
+        val monotonic = cov.isNotEmpty() && cov.zipWithNext().all { (a, b) -> b <= a + 0.002f }
+        val last = cov.lastOrNull() ?: 1f
+        val green = monotonic && last <= 0.01f
+        // 层级（照片最低层、按钮在其上）由 E5 的 A8 覆盖（转场期间探针有样本）。
+        println(
+            "SMOKE[写真淡出] 帧=${cov.size} 单调=$monotonic 首=%.3f 末=%.3f %s"
+                .format(cov.firstOrNull() ?: 0f, last, if (green) "绿" else "红")
+        )
     }
 }
