@@ -514,7 +514,8 @@ class MatrixTest {
         rec.end()
         for (f in exitBase..rec.frames.size - 1) {
             val b = coverBlocks(rec.frames[f], Fixtures.PLAYLIST).maxByOrNull { it.area }
-            println("E4 exit f=$f block=$b")
+            val pos = rec.series("detail:coverPos").firstOrNull { it.frame == f }?.values
+            println("E4 exit f=$f block=$b all=${coverBlocks(rec.frames[f], Fixtures.PLAYLIST).map { "${it.cx},${it.cy} ${it.w}x${it.h}" }} scrolling=${v.detailScrolling} flightKey=${v.detailFlightKey} coverTop=${pos?.get("top")} busy=${v.detailBusy}")
         }
         report("E4", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.PLAYLIST, exitBase, rec.frames.size - 1), 2f),
