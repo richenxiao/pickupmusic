@@ -1165,48 +1165,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         get() = detailByTab[tab]
         set(value) { detailByTab = detailByTab + (tab to value) }
 
-    /** P7：切页时暂存该页的详情，切回时静默恢复。 */
-    var parkedDetails by mutableStateOf<Map<Tab, com.shiyin.music.ui.DetailRef?>>(emptyMap())
-    var detailSilentRestore by mutableStateOf(false)
-    /** 专辑详情的滚动位置（切页暂存/恢复用）。 */
-    var albumScrollMemo by mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap())
-    var restoreAlbumScrollKey by mutableStateOf<String?>(null)
-
-    fun parkCurrentDetail() = parkDetail(tab)
-
     /**
-     * P7：暂存**指定页**的详情。
+     * D9（2026-11-05 用户定稿）：切页动画结束时，**除当前页外其它页的详情一律丢弃**。
      *
-     * 与 [parkCurrentDetail] 的区别：切页时旧页的详情要留着随页面一起滑出
-     * （原型 `parkCur` 的克隆做法），滑完才收起，所以收起时调的页不是当前页。
+     * 旧行为是把它们"暂存"起来（parkedDetails），切回该页时再静默恢复 —— 用户实测
+     * 这是错的：详情应该跟着旧页一起滑出视野、滑完就在屏外重置，切回原页要看到
+     * **列表**。所以这里直接丢弃，并置 [detailInstantClose] 让那个待在屏外的覆盖层
+     * 立即复位（不播退出飞行：它已随页面滑出视野，不需要再演一遍）。
      */
-    fun parkDetail(t: Tab) {
-        val cur = detailByTab[t] ?: return
-        com.shiyin.music.ui.Diag.d("FlyDebug", "parkDetail $t $cur")
-        parkedDetails = parkedDetails + (t to cur)
-        detailByTab = detailByTab - t
-    }
-
-    /** 切页动画结束时调用：除当前页外，其它页的详情一律收起进暂存。 */
-    fun parkOthers(keep: Tab) {
+    fun discardOtherDetails(keep: Tab) {
         val others = detailByTab.filterKeys { it != keep }
         if (others.isEmpty()) return
-        com.shiyin.music.ui.Diag.d("FlyDebug", "parkOthers keep=$keep others=$others")
-        parkedDetails = parkedDetails + others
+        com.shiyin.music.ui.Diag.d("FlyDebug", "discardOthers keep=$keep others=${others.keys}")
+        // 只有那个覆盖层**确实在屏上**过（占用过详情面）才需要即时复位标记；
+        // 否则标记会留着，把下一次打开的详情直接吞掉。
+        if (others.keys.any { detailSurfaceByTab[it] == true }) detailInstantClose = true
         detailByTab = detailByTab - others.keys
-    }
-
-    fun restoreParkedDetail(t: Tab) {
-        com.shiyin.music.ui.Diag.d("FlyDebug", "restore $t -> ${parkedDetails[t]}")
-        val p = parkedDetails[t] ?: return
-        parkedDetails = parkedDetails - t
-        // 恢复是"静默重开"，不能沿用暂存时留下的即时关闭标记，否则效果里
-        // 会走进 detailInstantClose 分支把刚恢复的详情直接丢掉。
-        detailInstantClose = false
-        detailSilentRestore = true
-        if (p.type == com.shiyin.music.ui.DetailType.Album) restoreAlbumScrollKey = p.id
-        // 恢复时当前 tab 已切到 t，accessor 写入的就是该页。
-        openedDetail = p
+        others.keys.forEach { detailSurfaceByTab = detailSurfaceByTab - it }
     }
 
     fun detailFor(t: Tab): com.shiyin.music.ui.DetailRef? = detailByTab[t]

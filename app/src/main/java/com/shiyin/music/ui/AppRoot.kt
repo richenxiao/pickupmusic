@@ -426,8 +426,9 @@ fun AppRoot(vm: MainViewModel) {
                             key == "updates" -> Box(pad) { com.shiyin.music.ui.screens.YourUpdatesScreen(vm) }
                             // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
                             key == "tabs" -> TabPager(vm, sharedScope, pagerOffset) { fromIdx ->
-                                // 切页动画结束：除当前页外全部收起进暂存，旧详情层随之下线。
-                                vm.parkOthers(vm.tab)
+                                // D9：切页动画结束，除当前页外其它页的详情**直接丢弃**
+                                // （不再暂存/恢复）。旧详情层已随页面滑出视野，从这里复位。
+                                vm.discardOtherDetails(vm.tab)
                                 detailTab = vm.tab
                                 Diag.d("FlyDebug", "tabSettled from=$fromIdx to=${vm.tab}")
                             }
@@ -1692,20 +1693,16 @@ private fun BottomNav(vm: MainViewModel) {
                         ) {
                             // 2026-10-30：详情飞行中忽略切 tab。
                             if (vm.detailBusy) return@clickable
-                            // P7：详情随所属页面保留；点当前页标签 = 返回（有详情时）。
-                            // 点别的标签只切页，不销毁该页详情。
+                            // D9：点当前页标签 = 返回（有详情时关闭它）。
+                            // 点别的标签只切页；该页详情随页面一起滑出，落定后由
+                            // TabPager 的 onSettled 丢弃（不再暂存/恢复）。
                             if (tab == vm.tab && vm.detailFor(tab) != null) {
                                 vm.requestCloseDetail()
                                 return@clickable
                             }
-                            // P7：离开的页把详情暂存——**延后到切页动画结束**再收起，
-                            // 这样旧详情能随页面一起滑出（原型 parkCur 的做法），
-                            // 不会在按下的瞬间凭空消失。见 TabPager 的 onSettled。
                             // v1.2.0 #6 修复：从歌手/专辑等下钻页点底部导航应回该 tab 根，
                             // 不能只切 tab（artistKey/albumKey 仍在 → 歌手页不退 → "没反应"）。
-                            val prevTabNow = vm.tab
                             vm.tab = tab
-                            if (tab != prevTabNow) vm.restoreParkedDetail(tab)
                             vm.settingsOpen = false
                             // v1.3.3 返回恢复:用户主动切 tab → 作废记录的下钻来源 tab,
                             // 且主动离开歌手页也要清其快照(不残留)。

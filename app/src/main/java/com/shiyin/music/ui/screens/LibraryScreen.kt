@@ -1507,20 +1507,9 @@ internal fun AlbumDetail(
     // v1.1: arriving from the player's title tap scrolls to and highlights the track
     // §11.5: 滚动位置必须跟专辑 id 走。rememberLazyListState() 在同一个覆盖层
     // 槽位里换专辑时会被复用，导致新专辑沿用上一张的滚动位置（封面落点被裁一半）。
-    val restoreScroll = if (vm.restoreAlbumScrollKey == key) vm.albumScrollMemo[key] else null
+    // D9：切页不再暂存/恢复详情，因此这里只保证"一 key 一份 state"，不记历史位置。
     val listState = androidx.compose.runtime.remember(key) {
-        androidx.compose.foundation.lazy.LazyListState(
-            restoreScroll?.first ?: 0,
-            restoreScroll?.second ?: 0,
-        )
-    }
-    androidx.compose.runtime.LaunchedEffect(key) {
-        if (vm.restoreAlbumScrollKey == key) vm.restoreAlbumScrollKey = null
-        androidx.compose.runtime.snapshotFlow {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-        }.collect { pos ->
-            vm.albumScrollMemo = vm.albumScrollMemo + (key to pos)
-        }
+        androidx.compose.foundation.lazy.LazyListState()
     }
     val focusTopOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) {
         150.dp.roundToPx()
