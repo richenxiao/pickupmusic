@@ -3,6 +3,9 @@ package com.shiyin.music.anim
 import android.Manifest
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.up
+import androidx.compose.ui.test.center
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -744,5 +747,184 @@ class MatrixTest {
             "A11交接" to assertHandoff(rec, "text:title", "detail:title"),
             "A5" to assertLanding(rec, "text:title"),
         ))
+    }
+
+    // ── D1 同进程二次进入：全链路只能有一张封面 ─────────────────────
+    @Test
+    fun d1_reenterSameAlbum() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        kotlinx.coroutines.runBlocking {
+            v.tracksRaw.filter { it.albumId > 0 }.take(40).forEach { t ->
+                runCatching { com.shiyin.music.ui.components.ArtCache.load(ctx, t, 512) }
+            }
+        }
+        rule.runOnUiThread { v.libChip = "albums"; v.tab = Tab.Library }
+        rule.waitForIdle()
+        val rec = MotionRecorder(rule, out, "D1", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        var prev = rec.frames.lastOrNull()
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            rec.step(1)
+            val cur = rec.frames.last()
+            if (prev != null && frameDiffRatio(prev!!, cur) < 0.002f) break
+            prev = cur
+            Thread.sleep(300)
+        }
+        fun enterOnce(label: String) {
+            val row = visibleText(m.albumTitle) ?: run {
+                println("MATRIX[D1] 红：$label 找不到专辑行"); return
+            }
+            row.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 200) { rec.step(1); n++ }
+            rec.step(8)
+        }
+        fun exitOnce(extra: Int) {
+            rule.runOnUiThread { v.requestCloseDetail() }
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 200) { rec.step(1); n++ }
+            rec.step(extra)
+        }
+        // 真机是"退出后立刻再点"：只推 3 帧就重入（用户手速比 20 帧快得多）。
+        enterOnce("第一次"); exitOnce(3)
+        enterOnce("第二次"); exitOnce(3)
+        enterOnce("第三次")
+        rec.end()
+        report("D1", "reenter", mapOf(
+            "A21" to assertSingleCoverAllFrames(rec, Fixtures.COVER),
+        ))
+        println("MATRIX[D1] 帧数=${rec.frames.size} 最终 opened=${v.openedDetail != null}")
+    }
+
+    // ── D1b 手写飞行入口的二次进入（播放页 → 专辑）──────────────────
+    @Test
+    fun d1b_playerReenter() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        val tid = m.trackIds.first()
+        val key = m.albumKey
+        rule.runOnUiThread { v.play(tid) }
+        rule.waitForIdle()
+        val rec = MotionRecorder(rule, out, "D1b", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rule.runOnUiThread { v.playerOpen = true }
+        rec.step(45)
+        fun enter() {
+            rule.runOnUiThread { v.startPlayerCoverFlight(tid, key, focusTrack = false) }
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 200) { rec.step(1); n++ }
+            rec.step(8)
+        }
+        fun exit(extra: Int) {
+            rule.runOnUiThread { v.requestCloseDetail() }
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 200) { rec.step(1); n++ }
+            rec.step(extra)
+        }
+        enter(); exit(3)
+        enter()
+        rec.end()
+        report("D1b", "playerReenter", mapOf(
+            "A21探针" to assertNoDoubleCover(rec),
+        ))
+        rule.runOnUiThread {
+            if (v.player.isPlaying) v.player.toggle()
+            v.playerOpen = false
+        }
+        rule.waitForIdle()
+        println("MATRIX[D1b] 帧数=${rec.frames.size} manualLanded=${v.openedDetail?.flightKey}")
+    }
+
+    // ── D1c 首页卡片入口的二次进入 ──────────────────────────────────
+    @Test
+    fun d1c_homeReenter() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.album2Key.isBlank()) { println("MATRIX[D1c] 红：无第二张专辑夹具"); return }
+        val cal = Calendar.getInstance()
+        val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
+            .edit().putString("picks_$day", m.album2Key).apply()
+        rule.runOnUiThread { v.tab = Tab.Search }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        val tag = "home_album_home-daily-${m.album2Key}"
+        fun card() = runCatching {
+            rule.onNodeWithTag(tag).fetchSemanticsNode()
+            rule.onNodeWithTag(tag)
+        }.getOrNull()
+        if (card() == null) { println("MATRIX[D1c] 红：首页找不到夹具卡"); return }
+        val rec = MotionRecorder(rule, out, "D1c", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(10)
+        fun enterOnce(label: String) {
+            val c = card() ?: run { println("MATRIX[D1c] 红：$label 卡片消失"); return }
+            c.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 200) { rec.step(1); n++ }
+            rec.step(8)
+        }
+        fun exitOnce(extra: Int) {
+            rule.runOnUiThread { v.requestCloseDetail() }
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 200) { rec.step(1); n++ }
+            rec.step(extra)
+        }
+        enterOnce("第一次"); exitOnce(3)
+        enterOnce("第二次"); exitOnce(3)
+        enterOnce("第三次")
+        rec.end()
+        report("D1c", "homeReenter", mapOf(
+            "A21" to assertSingleCoverAllFrames(rec, Fixtures.COVER2, minSide = 60),
+        ))
+        println("MATRIX[D1c] 帧数=${rec.frames.size}")
+    }
+
+    // ── D8 卡片按压无灰色阴影/涟漪条 ───────────────────────────────
+    @Test
+    fun d8_cardPressNoShade() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.album2Key.isBlank()) { println("MATRIX[D8] 红：无第二张专辑夹具"); return }
+        val cal = Calendar.getInstance()
+        val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
+            .edit().putString("picks_$day", m.album2Key).apply()
+        rule.runOnUiThread { v.tab = Tab.Search }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        val tag = "home_album_home-daily-${m.album2Key}"
+        val card = runCatching {
+            rule.onNodeWithTag(tag).fetchSemanticsNode()
+            rule.onNodeWithTag(tag)
+        }.getOrNull() ?: run { println("MATRIX[D8] 红：首页找不到夹具卡"); return }
+        val nb = card.fetchSemanticsNode().boundsInWindow
+        val l = nb.left.toInt()
+        val t = nb.top.toInt()
+        val r = nb.right.toInt()
+        val bt = nb.bottom.toInt()
+        val rec = MotionRecorder(rule, out, "D8", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(4)
+        val base = rec.frames.size - 1
+        card.performTouchInput { down(center) }
+        rec.step(10)
+        val pressEnd = rec.frames.size - 1
+        card.performTouchInput { up() }
+        rec.end()
+        report("D8", "press", mapOf(
+            "A19" to assertPressNoShade(rec, l, t, r, bt, base, base + 1, pressEnd),
+        ))
+        println("MATRIX[D8] cardPx=($l,$t,$r,$bt)")
     }
 }

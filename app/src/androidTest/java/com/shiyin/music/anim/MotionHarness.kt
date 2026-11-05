@@ -686,6 +686,72 @@ fun assertPhotoUnderButtons(rec: MotionRecorder): String? {
     return null
 }
 
+/**
+ * A21 二次进入/全链路唯一封面：任意一帧，同 id 的大封面块不得超过 1 个。
+ * 叠影的典型形态是"详情静态封面已经画出来 + 飞行层还在飞"两块同屏。
+ */
+fun assertSingleCoverAllFrames(rec: MotionRecorder, argb: Int, minSide: Int = 40): String? {
+    rec.frames.forEachIndexed { f, bmp ->
+        val blocks = coverBlocks(bmp, argb).filter { it.w >= minSide && it.h >= minSide }
+        if (blocks.size > 1) {
+            return "A21 第${f}帧同色封面块 ${blocks.size} 个 $blocks（叠影/二次进入未重置）"
+        }
+    }
+    return null
+}
+
+/**
+ * A21（探针版，手写飞行入口）：飞行层进度 p ∈ (0.02, 0.98) 期间，详情静态封面/写真
+ * 的 alpha 必须为 0。两块同时可见就是用户看到的"错位叠成两张"。
+ */
+fun assertNoDoubleCover(rec: MotionRecorder): String? {
+    val manual = rec.series("manual")
+    if (manual.isEmpty()) return "A21 没有手写飞行探针记录（0 样本）"
+    val alphaByFrame = HashMap<Int, Float>()
+    listOf("detail:coverAlpha", "detail:heroAlpha").forEach { k ->
+        rec.series(k).forEach { r ->
+            val a = r.values["alpha"] ?: return@forEach
+            alphaByFrame[r.frame] = maxOf(alphaByFrame[r.frame] ?: 0f, a)
+        }
+    }
+    for (r in manual) {
+        val p = r.values["p"] ?: continue
+        val a = alphaByFrame[r.frame] ?: continue
+        if (p > 0.02f && p < 0.98f && a > 0.05f) {
+            return "A21 第${r.frame}帧飞行层 p=%.2f 在飞，详情静态封面 alpha=%.2f 仍可见（叠影）"
+                .format(p, a)
+        }
+    }
+    return null
+}
+
+/**
+ * A19 按压反馈：按下后的前几帧，卡片区域内像素必须与未按下时一致
+ * （默认 indication 会画一大块灰色/涟漪横条，用户要求整条去掉）。
+ */
+fun assertPressNoShade(
+    rec: MotionRecorder,
+    left: Int,
+    top: Int,
+    right: Int,
+    bottom: Int,
+    baselineIndex: Int,
+    pressFrom: Int,
+    pressTo: Int,
+    maxDiff: Float = 0.02f,
+): String? {
+    if (rec.frames.size <= pressTo) return "A19 帧数不足"
+    val base = rec.frames[baselineIndex.coerceIn(0, rec.frames.size - 1)]
+    for (f in pressFrom..pressTo) {
+        val r = regionDiff(base, rec.frames[f], left, top, right, bottom)
+        if (r > maxDiff) {
+            return "A19 第${f}帧按下区域差异 %.2f%% > %.2f%%（出现阴影/涟漪反馈）"
+                .format(r * 100, maxDiff * 100)
+        }
+    }
+    return null
+}
+
 /** 播放页手写飞行层：进度单调、无单帧跳跃、落定 p≈1。 */
 fun assertManualFlight(rec: MotionRecorder): String? {
     val s = rec.value("manual", "p").sortedBy { it.first }
