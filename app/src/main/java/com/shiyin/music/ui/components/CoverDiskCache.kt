@@ -71,17 +71,30 @@ internal class CoverDiskCache {
     //   曲目级 track:<mediaId>@<bucket>  : 孤立单曲(albumId<=0)与合集(避免同 albumId 封面互相覆盖)
     // 旧 artUrl key 缓存作废(不再读写,由大小上限+LRU 自然淘汰,不做兼容迁移)。
 
+    /**
+     * 落盘 key 的版本号：**封面挑选逻辑一改就必须 +1**。
+     *
+     * 盘缓存是"取过一次就永久命中"（断网也要能显示），所以只要不换 key，旧逻辑
+     * 挑错的封面就会一直被读出来、永远不会重挑 —— 2026-11-05 用户报的
+     * 「W.T.F / 龍胆紫 被盖上 RADWIMPS 的 NINGEN GOKKO」正是这样一直显示着的。
+     * v2：采纳门槛改为"名字必须对得上，对不上宁可不给封面"（见 adoptableCoverCandidates）。
+     * 旧 key 的文件不再读写，由大小上限 + LRU 自然淘汰，不做迁移。
+     */
+    private val KEY_VERSION = "v2"
+
     fun readAlbum(ctx: android.content.Context, albumId: Long, bucket: Int): ByteArray? =
-        readKey(ctx, "album:$albumId", bucket)
+        readKey(ctx, "album:$KEY_VERSION:$albumId", bucket)
     fun writeAlbum(ctx: android.content.Context, albumId: Long, bucket: Int, bytes: ByteArray) =
-        writeKey(ctx, "album:$albumId", bucket, bytes)
-    fun deleteAlbum(ctx: android.content.Context, albumId: Long) = deleteKeyPrefix(ctx, "album:$albumId")
+        writeKey(ctx, "album:$KEY_VERSION:$albumId", bucket, bytes)
+    fun deleteAlbum(ctx: android.content.Context, albumId: Long) =
+        deleteKeyPrefix(ctx, "album:$KEY_VERSION:$albumId")
 
     fun readTrack(ctx: android.content.Context, mediaId: Long, bucket: Int): ByteArray? =
-        readKey(ctx, "track:$mediaId", bucket)
+        readKey(ctx, "track:$KEY_VERSION:$mediaId", bucket)
     fun writeTrack(ctx: android.content.Context, mediaId: Long, bucket: Int, bytes: ByteArray) =
-        writeKey(ctx, "track:$mediaId", bucket, bytes)
-    fun deleteTrack(ctx: android.content.Context, mediaId: Long) = deleteKeyPrefix(ctx, "track:$mediaId")
+        writeKey(ctx, "track:$KEY_VERSION:$mediaId", bucket, bytes)
+    fun deleteTrack(ctx: android.content.Context, mediaId: Long) =
+        deleteKeyPrefix(ctx, "track:$KEY_VERSION:$mediaId")
 
     private fun readKey(ctx: android.content.Context, key: String, bucket: Int): ByteArray? = synchronized(LOCK) {
         val f = File(dirOf(ctx), sha1("$key@$bucket") + ".bin")

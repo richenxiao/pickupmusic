@@ -145,4 +145,49 @@ class CoverCandidateRankingTest {
         )
         assertEquals(listOf("Moon", "Moonlight Sessions"), got)
     }
+
+    // ── 采纳门槛（2026-11-05：名字对不上一律不采纳）────────────────────
+    private fun adopt(album: String, title: String, artist: String, vararg c: Cand): List<String> =
+        adoptableCoverCandidates(
+            album, title, c.toList(), { it.name }, { it.type },
+            artistOf = { it.artist }, artist = artist,
+        ).map { it.name }
+
+    /**
+     * **用户真机报的那一例**：iTunes 对「W.T.F 龍胆紫」返回的全是别的歌手
+     * （实测 JP 区 5 条全 RADWIMPS：NINGEN GOKKO / Utakata-Uta / Blame Summer…），
+     * 名字一个都不沾边。旧逻辑"挑不出就取第一个"会把 RADWIMPS 的封面盖上去。
+     */
+    @Test
+    fun unrelatedCandidatesAreNeverAdopted() {
+        val got = adopt(
+            "W.T.F", "都知道", "龍胆紫",
+            Cand("NINGEN GOKKO - Single", "Album", "RADWIMPS"),
+            Cand("Utakata-Uta - Single", "Album", "RADWIMPS feat. 菅田将暉"),
+            Cand("Blame Summer ep", "Album", "RADWIMPS"),
+        )
+        assertEquals(emptyList<String>(), got)
+    }
+
+    /** 名字对得上就采纳 —— 资源站标成 Single 不影响（类型不参与门槛）。 */
+    @Test
+    fun singleTypedNameMatchIsAdopted() {
+        val got = adopt(
+            "W.T.F", "都知道", "龍胆紫",
+            Cand("NINGEN GOKKO - Single", "Album", "RADWIMPS"),
+            Cand("W.T.F - Single", "Single", ""),
+        )
+        assertEquals(listOf("W.T.F - Single"), got)
+    }
+
+    /** 专辑名对不上、但曲名对得上 ⇒ 也算名字命中（iTunes 的单曲 collectionName 常是曲名）。 */
+    @Test
+    fun titleMatchPassesTheThreshold() {
+        val got = adopt(
+            "某张专辑", "Meidai", "",
+            Cand("Some Unrelated Album", "Album", ""),
+            Cand("Meidai - Single", "Single", ""),
+        )
+        assertEquals(listOf("Meidai - Single"), got)
+    }
 }

@@ -52,6 +52,36 @@ internal fun <T> rankCoverCandidates(
 }
 
 /**
+ * **可采纳**的候选，按 [rankCoverCandidates] 排好序：名字对不上的一律剔除。
+ *
+ * ### 为什么必须加这道门槛（2026-11-05 用户实测「W.T.F / 龍胆紫」）
+ *
+ * 用户报：自动识别把**别的歌手**的专辑封面盖到了这张专辑上，而弹窗里排前面的
+ * 才是他要的那两张。实测 iTunes 四个区域商店对「W.T.F 龍胆紫」的返回：
+ * CN/CN 0 条、JP 5 条且**全是 RADWIMPS**（`NINGEN GOKKO - Single`、
+ * `Utakata-Uta - Single`…），名字与「W.T.F」毫无重合。旧逻辑"挑不出就取第一个"
+ * 于是把 RADWIMPS 的封面盖了上去 —— 这正是用户说的"选了其他作者的是错误的"。
+ *
+ * 判据只有一条：**名字要对得上**（专辑名或曲名，见 [nameScore]）。对不上就返回空，
+ * 宁可不给封面，也不要把别人的封面盖上。资源站把正解标成 Single 不影响 ——
+ * 类型从来不参与这个门槛（[typeRank] 只在名字分相同时当次级判据）。
+ */
+internal fun <T> adoptableCoverCandidates(
+    album: String,
+    title: String,
+    candidates: List<T>,
+    nameOf: (T) -> String,
+    typeOf: (T) -> String,
+    artistOf: (T) -> String = { "" },
+    artist: String = "",
+): List<T> {
+    val a = FuzzySearch.normalize(album)
+    val t = FuzzySearch.normalize(title)
+    return rankCoverCandidates(album, title, candidates, nameOf, typeOf, artistOf, artist)
+        .filter { nameScore(nameOf(it), a, t) > 0 }
+}
+
+/**
  * 歌手对不对得上：3 = 完全一致，2 = 一方包含另一方，1 = 多歌手串里任一项对得上，
  * 0 = 对不上/任一为空（**不加分也不惩罚**，保持"没有歌手信息时按名字排"的老行为）。
  *

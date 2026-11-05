@@ -525,15 +525,21 @@ object ArtCache {
             return loadPerTrackCover(context, track, px)
         }
         var candidates = fetchITunesCandidates(track, multiRegion = false)
-        if (candidates.isEmpty()) {
-            // 2026-10-22（真机报障长专辑名识别不到封面；实测「如果每天都可以 happy happy
-            // 誰想要sad:)) – 一起去度假」用 entity=album 即使精确查询也 0 命中，
-            // 而 entity=song「歌名+歌手」能命中同一张专辑）⇒ album 实体空结果时
-            // 用 song 实体兜底，取它自带的 artwork（就是专辑封面）。
-            candidates = fetchITunesCandidates(track, limit = 8, includeSongs = true, multiRegion = false)
+        var best = pickBestCoverCandidate(track.album, track.title, track.artist, candidates)
+        if (best == null) {
+            // 名字一条都对不上（或 album 实体没命中）。两道兜底按顺序试：
+            // 1) album 实体空结果时用 song 实体（2026-10-22 真机：长专辑名「如果每天都可以
+            //    happy happy 誰想要sad:)) – 一起去度假」entity=album 精确查询 0 命中，
+            //    而 entity=song「歌名+歌手」能命中同一张专辑）。
+            // 2) 多区域 + song 实体：iTunes 常把正解标成 Single、或只在别的区域商店有
+            //    （2026-11-05「W.T.F」；用户报"类型标成单曲就被排除"）。放宽后再过一遍
+            //    名字门槛，仍然对不上就返回 null —— 不把别的歌手的封面盖上。
+            candidates = fetchITunesCandidates(
+                track, limit = 8, includeSongs = true, multiRegion = true,
+            )
+            best = pickBestCoverCandidate(track.album, track.title, track.artist, candidates)
         }
-        if (candidates.isEmpty()) return null
-        val best = pickBestCoverCandidate(track.album, track.title, track.artist, candidates)
+        if (best == null) return null
         val bmp = downloadBitmap(context, best.artUrl, px) ?: return null
         return bmp to best.releaseDate
     }
@@ -735,13 +741,15 @@ object ArtCache {
      *  于是被一堆**名字完全无关的正牌专辑**压在下面。用户原话：
      *  「即使资源方标识错误，但是是否可以调整识别率，就是名字的匹配度优化排列？」
      *
-     *  全部候选都不沾边时行为不变：仍按类型挑，挑不出就取第一个（老逻辑的兜底，
-     *  避免冷门发行直接给 null）。 */
-    private fun pickBestCoverCandidate(album: String, title: String, artist: String, candidates: List<Candidate>): Candidate =
-        rankCoverCandidates(
+     *  2026-11-05 再改：**名字对不上就返回 null**（[adoptableCoverCandidates]）。
+     *  旧逻辑"挑不出就取第一个"会把别的歌手的封面盖到这张专辑上 —— 用户实测
+     *  「W.T.F / 龍胆紫」被盖上 RADWIMPS 的 `NINGEN GOKKO`：iTunes 对该查询返回的
+     *  5 条全是 RADWIMPS，名字一个都不沾边。宁可没有封面，也不要盖错。 */
+    private fun pickBestCoverCandidate(album: String, title: String, artist: String, candidates: List<Candidate>): Candidate? =
+        adoptableCoverCandidates(
             album, title, candidates, { it.albumName }, { it.collectionType },
             artistOf = { it.artistName }, artist = artist,
-        ).firstOrNull() ?: candidates.first()
+        ).firstOrNull()
 
     /** v1.2.0 阶段二：iTunes 下载封面字节的磁盘缓存。冷启动不再每次重下网络。
      *  键 = artUrl 的稳定 hash（不受 px 变化影响，存的是高清 hq 字节）；
