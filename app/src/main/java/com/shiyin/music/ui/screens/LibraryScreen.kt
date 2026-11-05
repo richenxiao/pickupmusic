@@ -1652,6 +1652,12 @@ internal fun AlbumDetail(
                                         )
                                     )
                                 }
+                                // A10 探针：详情封面的**布局位置**（root 坐标；滚出屏幕时为负）。
+                                val b = coords.boundsInRoot()
+                                com.shiyin.music.ui.AnimProbe.record(
+                                    "detail:coverPos",
+                                    mapOf("top" to b.top, "left" to b.left, "bottom" to b.bottom, "right" to b.right),
+                                )
                             }
                     },
                     contentAlignment = Alignment.Center,

@@ -335,7 +335,49 @@ fun assertStaggerEnter(rec: MotionRecorder, frameMs: Float = 16f, tolFrames: Int
     return null
 }
 
-/** A4 退出时其余元素必须马上开始淡出（首 2 帧内 alpha 就要下降）。 */
+/**
+ * A4 退出编排：
+ *  ① 退出开始时至少有一个可见的详情元素在**前 2 帧内**开始淡出（证明退场动画立刻起了）；
+ *  ② 没有任何元素 alpha 回升；
+ *  ③ 背景（scrim）必须**等 0.25d 之后**才开始淡 —— 前 6 帧 alpha ≥ 0.95，且之后必须真的降到 <0.5。
+ *
+ * ③ 是 M8 的判据：M8 让背景第 0 帧就淡，前几帧 alpha 会明显低于 1。
+ */
+fun assertExitOrder(rec: MotionRecorder, exitBase: Int): String? {
+    val keys = rec.rows.map { it.key }.filter { it.startsWith("detail:#") }.distinct()
+    if (keys.isEmpty()) return "A4 没有 detail:#* 探针记录"
+    var started = false
+    var visible = 0
+    for (k in keys) {
+        val series = rec.value(k, "alpha").sortedBy { it.first }.filter { it.first >= exitBase }
+        if (series.size < 3) continue
+        if (series.first().second < 0.5f) continue
+        visible++
+        series.zipWithNext { a, b ->
+            if (b.second > a.second + 0.01f) {
+                return "A4[$k] 退出中 alpha 回升 @${a.second}→${b.second}"
+            }
+        }
+        if (series.take(3).any { it.second < series.first().second - 0.01f }) started = true
+    }
+    if (visible == 0) return "A4 没有在退出时可见的 detail 元素可判"
+    if (!started) return "A4 没有任何元素在前 2 帧内开始淡出"
+
+    val scrim = rec.value("overlay:scrim", "alpha").sortedBy { it.first }
+        .filter { it.first >= exitBase }
+    if (scrim.size < 4) return "A4 背景探针样本不足 (${scrim.size})"
+    val head = scrim.filter { it.first <= exitBase + 5 }
+    val low = head.firstOrNull { it.second < 0.95f }
+    if (low != null) {
+        return "A4 背景在第${low.first}帧(退出后${low.first - exitBase}帧)已降到 %.2f，应等 0.25d".format(low.second)
+    }
+    if (scrim.last().second > 0.5f) {
+        return "A4 背景到退出末帧仍未淡出 (%.2f)".format(scrim.last().second)
+    }
+    return null
+}
+
+/** 兼容旧调用：只判元素部分。 */
 fun assertStaggerExit(rec: MotionRecorder, exitBase: Int): String? {
     val keys = rec.rows.map { it.key }.filter { it.startsWith("detail:#") }.distinct()
     if (keys.isEmpty()) return "A4 没有 detail:#* 探针记录"
@@ -352,6 +394,74 @@ fun assertStaggerExit(rec: MotionRecorder, exitBase: Int): String? {
         }
     }
     return if (checked == 0) "A4 没有在退出时可见的 detail 元素可判" else null
+}
+
+/**
+ * A9 退出干净：退出结束后的帧必须和**进入前**那一帧几乎逐像素一致（背景不残留、无飞行体）。
+ * 顶端 120px（状态栏时钟）不计入；差异像素占比 ≤ [maxDiff]。
+ */
+fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float = 0.02f): String? {
+    if (rec.frames.size < 4) return "A9 帧数不足"
+    val before = rec.frames.first()
+    val after = rec.frames.last()
+    if (before.width != after.width || before.height != after.height) return "A9 截图尺寸不一致"
+    val w = before.width
+    val h = before.height
+    val a = IntArray(w * h); val b = IntArray(w * h)
+    before.getPixels(a, 0, w, 0, 0, w, h)
+    after.getPixels(b, 0, w, 0, 0, w, h)
+    var diff = 0
+    var total = 0
+    for (y in topExcludePx until h) {
+        val row = y * w
+        for (x in 0 until w) {
+            total++
+            val p = a[row + x]; val q = b[row + x]
+            val d = abs((p shr 16 and 0xFF) - (q shr 16 and 0xFF)) +
+                abs((p shr 8 and 0xFF) - (q shr 8 and 0xFF)) +
+                abs((p and 0xFF) - (q and 0xFF))
+            if (d > 72) diff++
+        }
+    }
+    val ratio = if (total == 0) 1f else diff.toFloat() / total
+    return if (ratio > maxDiff) {
+        "A9 退出后与进入前差异 %.2f%% > %.2f%%（残留/未归位）".format(ratio * 100, maxDiff * 100)
+    } else null
+}
+
+/**
+ * A10 屏外退出：X2（封面已滚出视野）后按返回时——
+ *  ① 探针证明退出开始时详情封面中心在屏幕外（真实位置，不是被夹边）；
+ *  ② 退出前 2 帧不得出现贴边的封面色块（夹边/整体淡出都不合格）；
+ *  ③ 之后必须看到封面块从屏外进来并落回列表行附近（不能"整体淡出/下滑"）。
+ */
+fun assertOffscreenExit(rec: MotionRecorder, argb: Int, exitBase: Int): String? {
+    val pos = rec.series("detail:coverPos").filter { it.frame <= exitBase }.lastOrNull()
+        ?: return "A10 没有 detail:coverPos 探针记录"
+    val top = pos.values["top"] ?: return "A10 探针缺 top"
+    val bottom = pos.values["bottom"] ?: return "A10 探针缺 bottom"
+    val h = rec.frames.first().height.toFloat()
+    val centre = (top + bottom) / 2f
+    if (centre in 0f..h) {
+        return "A10 退出开始时封面中心 y=%.0f 仍在屏内（0..%.0f）—— 起点被夹住".format(centre, h)
+    }
+
+    val from = exitBase + 1
+    val to = exitBase + 2
+    for (f in from..to) {
+        if (f >= rec.frames.size) break
+        val edge = coverBlocksHue(rec.frames[f], argb).firstOrNull { it.top < 20 || it.bottom > rec.frames[f].height - 20 }
+        if (edge != null) return "A10 第${f}帧封面被夹在屏幕边缘 $edge"
+    }
+
+    val later = (exitBase + 3 until rec.frames.size).mapNotNull { f ->
+        val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area } ?: return@mapNotNull null
+        Triple(f, b.cx, b.cy)
+    }
+    if (later.isEmpty()) return "A10 退出后封面再没出现（像是整体淡出/下滑，而不是飞回）"
+    val last = later.last()
+    if (last.third < 300f) return "A10 封面最后停在 y=%.0f，没落回列表行".format(last.third)
+    return null
 }
 
 /**

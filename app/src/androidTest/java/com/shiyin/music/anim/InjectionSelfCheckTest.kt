@@ -5,6 +5,9 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -110,6 +113,104 @@ class InjectionSelfCheckTest {
     @Test fun m5_landingJump() = bootAndOpen("M5 落地交接突变20dp", AnimProbe.INJ_LANDING_JUMP)
     @Test fun m6_otherRowAlpha0() = bootAndOpenArtist("M6 进入时别行被隐藏", AnimProbe.INJ_OTHER_ROW_ALPHA0)
     @Test fun m7_photoAboveButtons() = bootAndOpenArtist("M7 写真压到按钮之上", AnimProbe.INJ_PHOTO_ABOVE_BUTTONS)
+
+    // ── M8/M9/M10：退出一侧（需要跑完整"进入→退出"）───────────────
+    private fun bootSeedRow(): Pair<MainViewModel, androidx.compose.ui.test.SemanticsNodeInteraction>? {
+        val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
+        rule.runOnUiThread {
+            v.finishScan()
+            if (!v.hasMediaPermission) v.onPermissionGranted()
+        }
+        rule.waitForIdle()
+        rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
+        val m = Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = rule.onAllNodesWithText(text = m.albumTitle).fetchSemanticsNodes().indices
+            .map { rule.onAllNodesWithText(text = m.albumTitle)[it] }
+            .firstOrNull {
+                val r = it.getUnclippedBoundsInRoot()
+                r.left.value >= 0f && r.right.value <= 360f && r.top.value >= 0f && r.bottom.value <= 800f
+            }
+        return if (row == null) null else v to row
+    }
+
+    /** 进入→（可选滚动）→退出，返回 (rec, exitBase)。 */
+    private fun enterScrollExit(
+        v: MainViewModel,
+        row: androidx.compose.ui.test.SemanticsNodeInteraction,
+        tag: String,
+        bit: Int,
+        injectColor: Int,
+        scrolls: Int = 0,
+    ): Pair<MotionRecorder, Int> {
+        val rec = MotionRecorder(rule, out, tag)
+        AnimProbe.injection = bit
+        AnimProbe.injectColor = injectColor
+        val dog = HangWatchdog(tag, ctx)
+        dog.start()
+        var exitBase: Int
+        try {
+            rec.begin()
+            row.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 150) { rec.step(1); n++ }
+            rec.step(5)
+            repeat(scrolls) {
+                rule.onRoot().performTouchInput {
+                    swipeUp(startY = 1200f, endY = 300f)
+                }
+                rec.step(12)
+            }
+            exitBase = rec.frames.size
+            rule.runOnUiThread { v.requestCloseDetail() }
+            rec.step(2)
+            var k = 0
+            while (v.detailBusy && k < 200) { rec.step(1); k++ }
+            rec.step(30)
+            rec.end()
+        } finally {
+            dog.cancel()
+        }
+        AnimProbe.injection = 0
+        AnimProbe.injectColor = 0
+        return rec to exitBase
+    }
+
+    @Test
+    fun m8_bgEarly() {
+        val (v, row) = bootSeedRow() ?: run {
+            println("INJ[M8] SKIP：找不到专辑行"); return
+        }
+        val (rec, exitBase) = enterScrollExit(v, row, "INJ_M8", AnimProbe.INJ_BG_EARLY, 0)
+        val a4 = assertExitOrder(rec, exitBase)
+        val n = rec.value("overlay:scrim", "alpha").count { it.first >= exitBase }
+        println("INJ[M8 退出时背景第0帧就淡] 抓到=${if (a4 != null) "[A4]" else "**没抓到**"} 样本=$n\n     A4=$a4")
+    }
+
+    @Test
+    fun m9_residual() {
+        val (v, row) = bootSeedRow() ?: run {
+            println("INJ[M9] SKIP：找不到专辑行"); return
+        }
+        val (rec, _) = enterScrollExit(v, row, "INJ_M9", AnimProbe.INJ_RESIDUAL, Fixtures.COVER)
+        val a9 = assertExitClean(rec)
+        println("INJ[M9 退出后留残影] 抓到=${if (a9 != null) "[A9]" else "**没抓到**"} 样本=${rec.frames.size}\n     A9=$a9")
+    }
+
+    @Test
+    fun m10_clampEdge() {
+        val (v, row) = bootSeedRow() ?: run {
+            println("INJ[M10] SKIP：找不到专辑行"); return
+        }
+        val (rec, exitBase) = enterScrollExit(
+            v, row, "INJ_M10", AnimProbe.INJ_CLAMP_EDGE, Fixtures.COVER, scrolls = 3,
+        )
+        val a10 = assertOffscreenExit(rec, Fixtures.COVER, exitBase)
+        val n = rec.series("detail:coverPos").size
+        println("INJ[M10 屏外退出封面被夹边] 抓到=${if (a10 != null) "[A10]" else "**没抓到**"} 样本=$n\n     A10=$a10")
+    }
 
     /** M6/M7 走歌手栏入口：需要两行带纯色写真的歌手（青=被点、绿=参照）。 */
     private fun bootAndOpenArtist(name: String, bit: Int) {

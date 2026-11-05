@@ -81,6 +81,12 @@ object AnimProbe {
     const val INJ_OTHER_ROW_ALPHA0 = 1 shl 5
     /** M7 写真层级放到按钮之上 → 应被 A8 抓到。 */
     const val INJ_PHOTO_ABOVE_BUTTONS = 1 shl 6
+    /** M8 退出时背景第 0 帧就开始淡 → 应被 A4（背景时序）抓到。 */
+    const val INJ_BG_EARLY = 1 shl 7
+    /** M9 退出结束后残留一个节点 → 应被 A9 抓到。 */
+    const val INJ_RESIDUAL = 1 shl 8
+    /** M10 屏外退出时把封面夹回屏幕边缘 → 应被 A10 抓到。 */
+    const val INJ_CLAMP_EDGE = 1 shl 9
 
     fun has(mask: Int): Boolean = injection and mask != 0
 }

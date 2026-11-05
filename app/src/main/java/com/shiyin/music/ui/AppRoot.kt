@@ -4049,6 +4049,27 @@ private fun DetailOverlayHost(
     val titleProgress = remember { androidx.compose.animation.core.Animatable(0f) }
     val artistProgress = remember { androidx.compose.animation.core.Animatable(0f) }
 
+    // ── M9/M10 注入用的逐帧倒计时（只在测试打开探针时运行，release 不转）──
+    var m9Frames by remember { mutableStateOf(0) }
+    var m10Frames by remember { mutableStateOf(0) }
+    if (com.shiyin.music.ui.AnimProbe.enabled) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            while (true) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (m9Frames > 0) m9Frames--
+                if (m10Frames > 0) m10Frames--
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(phase) {
+        if (phase == com.shiyin.music.ui.OverlayPhase.Exiting &&
+            com.shiyin.music.ui.AnimProbe.enabled
+        ) {
+            if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_RESIDUAL)) m9Frames = 45
+            if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_CLAMP_EDGE)) m10Frames = 8
+        }
+    }
+
     // ── P1 跨窗口封面飞行：播放页入口 ────────────────────────────────────
     val context = androidx.compose.ui.platform.LocalContext.current
     // 进程内 Compose 动画只在启动时读取一次系统动画缩放；排程用的 delay 必须
@@ -4531,6 +4552,27 @@ private fun DetailOverlayHost(
         }
     }
 
+    // M9/M10 注入层：残影 / 被夹回屏幕边缘的封面。
+    // 必须放在 `shown == null` 的 early return **之前** —— M9 要证明的就是"退出结束后还有残留"。
+    if (com.shiyin.music.ui.AnimProbe.enabled) {
+        if (m9Frames > 0 && com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_RESIDUAL)) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(24.dp).size(120.dp)
+                        .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))
+                )
+            }
+        }
+        if (m10Frames > 0 && com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_CLAMP_EDGE)) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.align(Alignment.TopCenter).size(120.dp)
+                        .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))
+                )
+            }
+        }
+    }
+
     val current = shown ?: return
     // 无起点退出时不要逐元素/scrim 各自退场，统一由 wholeExitAlpha 整层淡出。
     val noSourceExiting = open == null && current.manualCover && !vm.detailPromoteBehind
@@ -4555,7 +4597,10 @@ private fun DetailOverlayHost(
                 )
             }
             com.shiyin.music.ui.OverlayPhase.Exiting -> {
-                awaitMs((d * Motion.ExitBgDelayF).toLong())
+                // M8 注入：背景第 0 帧就开始淡（应被 A4 的背景时序抓到）。
+                if (!com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_BG_EARLY)) {
+                    awaitMs((d * Motion.ExitBgDelayF).toLong())
+                }
                 scrim.animateTo(
                     0f,
                     tween(
@@ -4607,6 +4652,13 @@ private fun DetailOverlayHost(
                 .fillMaxSize()
                 .graphicsLayer {
                     alpha = scrim.value * (if (noSourceExiting) wholeExitAlpha else 1f)
+                    // A4 背景时序探针：记录**实际驱动绘制**的背景不透明度。
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "overlay:scrim",
+                            mapOf("alpha" to alpha, "phase" to visualPhase.ordinal.toFloat()),
+                        )
+                    }
                 }
                 .background(c.bg)
         )
