@@ -231,10 +231,14 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
             val bg: Color,
             val fg: Color,
             val vector: androidx.compose.ui.graphics.vector.ImageVector? = null,
+            /** 有详情飞行的快捷块：与 VM 的 flightKey 对应，用于文字源锚点。 */
+            val flightKey: String? = null,
             val onClick: () -> Unit,
         )
         val cuts = listOf(
-            Cut("♥", "我的喜欢", p0.first, p0.second) { vm.openHomePlaylistDetail("p3") },
+            Cut("♥", "我的喜欢", p0.first, p0.second, flightKey = "home-shortcut-p3") {
+                vm.openHomePlaylistDetail("p3")
+            },
             // 「全部歌曲」= 完整曲库/歌曲集合语义 → ListMusic(曲目列表)。
             Cut("♪", "全部歌曲", p4.first, p4.second, Lucide.ListMusic) {
                 // v1.3.3 返回恢复:主动切 tab 作废下钻来源记录,防返回错误恢复。
@@ -282,7 +286,24 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                 cut.label,
                                 style = body(12.5f, FontWeight.ExtraBold, c.text),
                                 maxLines = 1,
-                                modifier = Modifier.padding(end = 8.dp),
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    // 「我的喜欢」有详情覆盖层：标签作为文字飞行源锚点，
+                                    // 和首页专辑卡的标题同一套协议（flightKey 匹配才参与）。
+                                    .then(
+                                        if (cut.flightKey != null && vm.detailFlightKey == cut.flightKey) {
+                                            Modifier
+                                                .graphicsLayer {
+                                                    alpha = if (vm.detailTextHiddenKey == cut.flightKey) 0f else 1f
+                                                }
+                                                .onGloballyPositioned { coords ->
+                                                    val b = coords.boundsInRoot()
+                                                    vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                                        b.left, b.top, b.width, b.height, 12.5f,
+                                                    )
+                                                }
+                                        } else Modifier
+                                    ),
                             )
                         }
                     }

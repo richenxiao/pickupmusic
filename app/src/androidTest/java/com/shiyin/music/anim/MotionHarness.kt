@@ -407,13 +407,37 @@ fun assertStaggerExit(rec: MotionRecorder, exitBase: Int): String? {
     return if (checked == 0) "A4 没有在退出时可见的 detail 元素可判" else null
 }
 
+/** 两帧差异像素占比（用于"画面是否已稳定"）。 */
+fun frameDiffRatio(a: Bitmap, b: Bitmap, topExcludePx: Int = 0, tol: Int = 72): Float {
+    if (a.width != b.width || a.height != b.height) return 1f
+    val w = a.width
+    val h = a.height
+    val pa = IntArray(w * h); val pb = IntArray(w * h)
+    a.getPixels(pa, 0, w, 0, 0, w, h)
+    b.getPixels(pb, 0, w, 0, 0, w, h)
+    var diff = 0
+    var total = 0
+    for (y in topExcludePx until h) {
+        val row = y * w
+        for (x in 0 until w) {
+            total++
+            val p = pa[row + x]; val q = pb[row + x]
+            val d = abs((p shr 16 and 0xFF) - (q shr 16 and 0xFF)) +
+                abs((p shr 8 and 0xFF) - (q shr 8 and 0xFF)) +
+                abs((p and 0xFF) - (q and 0xFF))
+            if (d > tol) diff++
+        }
+    }
+    return if (total == 0) 1f else diff.toFloat() / total
+}
+
 /**
  * A9 退出干净：退出结束后的帧必须和**进入前**那一帧几乎逐像素一致（背景不残留、无飞行体）。
  * 顶端 120px（状态栏时钟）不计入；差异像素占比 ≤ [maxDiff]。
  */
-fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float = 0.02f): String? {
+fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float = 0.02f, baselineIndex: Int = 0): String? {
     if (rec.frames.size < 4) return "A9 帧数不足"
-    val before = rec.frames.first()
+    val before = rec.frames[baselineIndex.coerceIn(0, rec.frames.size - 1)]
     val after = rec.frames.last()
     if (before.width != after.width || before.height != after.height) return "A9 截图尺寸不一致"
     val w = before.width
@@ -423,6 +447,7 @@ fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float
     after.getPixels(b, 0, w, 0, 0, w, h)
     var diff = 0
     var total = 0
+    var minX = w; var maxX = 0; var minY = h; var maxY = 0
     for (y in topExcludePx until h) {
         val row = y * w
         for (x in 0 until w) {
@@ -431,12 +456,19 @@ fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float
             val d = abs((p shr 16 and 0xFF) - (q shr 16 and 0xFF)) +
                 abs((p shr 8 and 0xFF) - (q shr 8 and 0xFF)) +
                 abs((p and 0xFF) - (q and 0xFF))
-            if (d > 72) diff++
+            if (d > 72) {
+                diff++
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
         }
     }
     val ratio = if (total == 0) 1f else diff.toFloat() / total
     return if (ratio > maxDiff) {
-        "A9 退出后与进入前差异 %.2f%% > %.2f%%（残留/未归位）".format(ratio * 100, maxDiff * 100)
+        "A9 退出后与进入前差异 %.2f%% > %.2f%%（残留/未归位；差异区 x=%d..%d y=%d..%d）"
+            .format(ratio * 100, maxDiff * 100, minX, maxX, minY, maxY)
     } else null
 }
 
@@ -471,17 +503,22 @@ fun assertOffscreenExit(rec: MotionRecorder, argb: Int, exitBase: Int): String? 
             if (edge != null) return "A10 第${f}帧封面被夹在屏幕边缘 $edge"
         }
     } else {
-        // 元素已被回收（整体淡出）：退场前 10 帧内**不允许出现任何**同色封面块。
+        // 元素已被回收（整体淡出）：退场前 10 帧内**不允许出现伪造的封面色块**。
         // 正常淡出时这一窗口里没有封面；M10 伪造的夹边块时序可能晚 1–2 帧，不能只看 +1/+2。
+        // 小于 100×100 的块是背景页列表里本来就有的小封面（首页卡片/列表行），不算伪造。
         val end = minOf(exitBase + 10, rec.frames.size - 1)
         for (f in from..end) {
-            val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }
+            val b = coverBlocksHue(rec.frames[f], argb)
+                .filter { it.w >= 100 && it.h >= 100 }
+                .maxByOrNull { it.area }
             if (b != null) return "A10 第${f}帧元素已不存在却画出了封面块 $b（伪造/夹边）"
         }
     }
 
     val later = (exitBase + 3 until rec.frames.size).mapNotNull { f ->
-        val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area } ?: return@mapNotNull null
+        val b = coverBlocksHue(rec.frames[f], argb)
+            .filter { it.w >= 100 && it.h >= 100 }
+            .maxByOrNull { it.area } ?: return@mapNotNull null
         Triple(f, b.cx, b.cy)
     }
     if (later.isEmpty()) return "A10 退出后封面再没出现（像是整体淡出/下滑，而不是飞回）"

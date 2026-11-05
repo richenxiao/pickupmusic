@@ -1153,6 +1153,13 @@ internal fun PlaylistDetail(
         }
         // 大封面(75% 宽 1:1):手选封面 / 4 拼 mosaic / 空占位
         item {
+            // 封面元素存在性 + 布局位置（A10 与专辑页同口径）。
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                com.shiyin.music.ui.AnimProbe.record("detail:coverPresent", mapOf("present" to 1f))
+                onDispose {
+                    com.shiyin.music.ui.AnimProbe.record("detail:coverPresent", mapOf("present" to 0f))
+                }
+            }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 // J2（2026-10-27）：内置「我的喜欢」在**列表里是爱心封面**，详情页却掉进
                 // mosaic 拼接 —— 同一个歌单两副面孔。用户："应该也是爱心。" 这里补上
@@ -1179,6 +1186,13 @@ internal fun PlaylistDetail(
                             .shadowLg(RoundedCornerShape(16.dp))
                             .clip(RoundedCornerShape(16.dp))
                             .then(if (isHeartPl) Modifier.background(heartBrush()) else Modifier.background(bg))
+                            .onGloballyPositioned { coords ->
+                                val b = coords.boundsInRoot()
+                                com.shiyin.music.ui.AnimProbe.record(
+                                    "detail:coverPos",
+                                    mapOf("top" to b.top, "left" to b.left, "bottom" to b.bottom, "right" to b.right),
+                                )
+                            }
                     },
                     contentAlignment = Alignment.Center,
                 ) {
