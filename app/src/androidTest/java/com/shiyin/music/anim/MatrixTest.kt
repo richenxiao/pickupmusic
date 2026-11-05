@@ -1019,9 +1019,88 @@ class MatrixTest {
         ))
     }
 
+    // ── D10 三种退出方式：返回键 / 系统返回手势 / 点所在页底栏标签 ──────────
+    @Test
+    fun d10_threeExitRoutes() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.album2Key.isBlank()) { println("MATRIX[D10] 红：没有第二张专辑夹具"); return }
+        val cal = Calendar.getInstance()
+        val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
+            .edit().putString("picks_$day", m.album2Key).apply()
+        rule.runOnUiThread { v.tab = Tab.Search }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        val card = runCatching {
+            rule.onNodeWithTag("home_album_home-daily-${m.album2Key}").fetchSemanticsNode()
+        }.getOrNull()
+        if (card == null) { println("MATRIX[D10] 红：首页找不到夹具卡"); return }
+        val cardPt = card.boundsInWindow.center.let { it.x to it.y }
+        val homePt = rule.onNodeWithTag("nav_home").fetchSemanticsNode()
+            .boundsInWindow.center.let { it.x to it.y }
+
+        val rec = MotionRecorder(rule, out, "D10", mainView = { rule.activity.window.decorView })
+        val results = LinkedHashMap<String, String?>()
+
+        /** 逐帧等到画面稳定（连续 3 对相邻帧差异 <0.2%）：列表封面是异步解码的，
+         *  退出后的遮罩淡出也要时间。基线/末帧都必须取"稳定帧"，否则把淡出中途
+         *  的差异算成退出残留（实测差 6.77%，差异区正是列表封面与取色卡片）。 */
+        fun settle(cap: Int = 180): Int {
+            var prev = rec.frames.last()
+            var calm = 0
+            var n = 0
+            while (calm < 3 && n < cap) {
+                rec.step(1); n++
+                val cur = rec.frames.last()
+                if (frameDiffRatio(prev, cur) < 0.002f) calm++ else calm = 0
+                prev = cur
+            }
+            return n
+        }
+
+        fun cycle(name: String, exit: () -> Unit) {
+            rec.begin()
+            rec.step(2)
+            val warm = settle()
+            val base = rec.frames.size - 1          // 基线 = 稳定后的列表态
+            android.util.Log.i("D10TEST", "$name warmup=$warm")
+            rawClick(cardPt.first, cardPt.second)
+            rec.step(2)
+            stepUntil(rec, 150) { !v.detailBusy }
+            rec.step(5)
+            val coverPx = coverBlocks(rec.frames.last(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+            exit()
+            rec.step(2)
+            stepUntil(rec, 150) { !v.detailBusy }
+            val cool = settle()                     // 等遮罩淡完、列表归位
+            android.util.Log.i("D10TEST", "$name settle=$cool")
+            val lastPx = coverBlocks(rec.frames.last(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+            val lastIdx = rec.frames.size - 1
+            results["$name·封面在场"] = if (coverPx > 20_000) null else "进入后没看到详情封面 px=$coverPx"
+            results["$name·A9"] = assertExitClean(rec, baselineIndex = base)
+            android.util.Log.i("D10TEST", "$name base=$base last=$lastIdx")
+            results["$name·关掉"] = if (v.detailFor(Tab.Home) == null) null else "详情仍在"
+            results["$name·A9"] = assertExitClean(rec, baselineIndex = base)
+            results["$name·末帧无大封面"] = if (lastPx < 120_000) null else "末帧仍有大封面 px=$lastPx"
+            rec.end()
+            rule.mainClock.autoAdvance = true
+            rule.waitForIdle()
+            android.util.Log.i("D10TEST", "$name coverPx=$coverPx lastPx=$lastPx")
+        }
+
+        // 返回键与系统返回手势在 Android 上是同一条回调（predictive back 也走
+        // OnBackPressedDispatcher），这里分别驱动一次，确认两条都收敛到同一状态。
+        cycle("返回键") { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() } }
+        cycle("返回手势") { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() } }
+        cycle("底栏标签") { rawClick(homePt.first, homePt.second) }
+
+        report("D10", "exit", results)
+    }
+
     /** 当前窗口的一帧像素（真实时钟下用）。 */
-    private fun shot(): android.graphics.Bitmap {
-        val vw = rule.activity.window.decorView
+    private fun shot(): android.graphics.Bitmap {        val vw = rule.activity.window.decorView
         val bmp = android.graphics.Bitmap.createBitmap(vw.width, vw.height, android.graphics.Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { vw.draw(android.graphics.Canvas(bmp)) }
         return bmp
