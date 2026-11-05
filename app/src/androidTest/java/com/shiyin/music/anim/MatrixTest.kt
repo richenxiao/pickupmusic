@@ -2,10 +2,12 @@ package com.shiyin.music.anim
 
 import android.Manifest
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -392,30 +394,36 @@ class MatrixTest {
             v.tab = Tab.Library
         }
         rule.waitForIdle()
-        rule.runOnUiThread { v.openArtist(m.artists[0]) }
-        rule.waitForIdle()
-        // 专辑卡宽 106dp；同名文本在「热门」曲目行里也有，必须按宽度挑出卡片。
-        fun findAlbumCard() = rule.onAllNodesWithText(text = m.albumTitle).fetchSemanticsNodes().indices
-            .map { rule.onAllNodesWithText(text = m.albumTitle)[it] }
-            .firstOrNull {
-                val r = it.getUnclippedBoundsInRoot()
-                r.left.value >= 0f && r.right.value <= 360f && r.top.value > 300f &&
-                    (r.right.value - r.left.value) in 40f..115f
-            }
-        // 专辑栏在「热门」列表下面，多半要往下滚才组合出来。
-        var albumCard = findAlbumCard()
-        var scrolls = 0
-        while (albumCard == null && scrolls < 5) {
-            rule.onRoot().performTouchInput { swipeUp() }
-            rule.waitForIdle()
-            albumCard = findAlbumCard()
-            scrolls++
-        }
-        println("MATRIX[E11] 滚动 $scrolls 次后找到专辑卡=${albumCard != null}")
-        if (albumCard == null) {
-            println("MATRIX[E11] 红：歌手页找不到可点的专辑卡（同名文本只有曲目行）")
+        // 必须从**音乐库歌手行的 overlay 入口**进歌手页：`vm.openArtist` 走页内路由，
+        // 那里 ArtistDetail 的 overlay == null，点专辑卡只会走普通路由、没有手动飞行层。
+        val artistRow = visibleText(m.artists[0]) ?: run {
+            println("MATRIX[E11] 红：歌手栏视口内找不到 '${m.artists[0]}'")
             return
         }
+        artistRow.performClick()
+        rule.waitForIdle()
+        // 专辑栏在「热门」列表下面。按任务要求走 testTag + performScrollToNode：
+        // 竖向列表滚到专辑栏，再在横向栏里滚到目标卡（不靠"语义滚 5 次"碰运气）。
+        val railTag = "artist_album_rail"
+        val cardTag = "artist_album_${m.albumKey}"
+        val railReached = runCatching {
+            rule.onNodeWithTag("artist_detail_list").performScrollToNode(hasTestTag(railTag))
+            true
+        }.getOrDefault(false)
+        if (!railReached) {
+            println("MATRIX[E11] 红：滚动不到专辑栏（artist_album_rail 未组合）")
+            return
+        }
+        val cardFound = runCatching {
+            rule.onNodeWithTag(railTag).performScrollToNode(hasTestTag(cardTag))
+            true
+        }.getOrDefault(false)
+        println("MATRIX[E11] 专辑栏已到，栏内找到卡片=$cardFound tag=$cardTag")
+        if (!cardFound) {
+            println("MATRIX[E11] 红：专辑栏里找不到 ${m.albumTitle} 的卡（tag=$cardTag）")
+            return
+        }
+        val albumCard = rule.onNodeWithTag(cardTag)
         val rec = MotionRecorder(rule, out, "E11", mainView = { rule.activity.window.decorView })
         rec.begin()
         enter(v, rec) { albumCard.performClick() }

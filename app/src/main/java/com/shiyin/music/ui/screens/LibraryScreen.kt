@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -2703,7 +2704,7 @@ internal fun ArtistDetail(
         //    不再因歌手名高低导致短名按钮错位); 热门 c.bg 顶部留 52dp 给按钮下半(一半写真一半内容) ──
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("artist_detail_list"),
             contentPadding = PaddingValues(top = artistHeroH, bottom = 130.dp),
         ) {
             item {
@@ -2757,7 +2758,8 @@ internal fun ArtistDetail(
                 }
                 item {
                     Row(
-                        Modifier.fillMaxWidth().background(c.bg).horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                        Modifier.fillMaxWidth().background(c.bg).horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp)
+                            .testTag("artist_album_rail"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
@@ -2766,7 +2768,7 @@ internal fun ArtistDetail(
                             var cardCoverRect by remember(albKey) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                             var cardTitleAnchor by remember(albKey) { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
                             val cardView = androidx.compose.ui.platform.LocalView.current
-                            Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                            Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickable {
                                 // 歌手页 → 专辑：手写封面从这张卡飞到专辑详情顶部，返回栈仍回歌手页。
                                 if (overlay != null) {
                                     // 详情栈底层会用同一份歌手页，先把滚动位置写回快照。
