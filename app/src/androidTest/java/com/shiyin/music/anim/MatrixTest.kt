@@ -317,6 +317,11 @@ class MatrixTest {
         // 把夹具曲目收藏进去，让这个入口的 X2 场景真实成立。
         // toggleFav 是切换：重复跑时别把上一轮已收藏的又取消掉（会退回空歌单）。
         rule.runOnUiThread { m.trackIds.filter { !v.isFav(it) }.forEach { v.toggleFav(it) } }
+        // toggleFav 会弹「已收藏至「我的喜欢」」snackbar。它是个静止的深色胶囊，
+        // 暖场判据（连续两帧差异<0.2%）认不出它 —— 基线上留着它、录到一半它自己超时消失，
+        // A9 就把这块差异（实测 3.26%，差异区 x=153..566 y=1193..1283）报成"退出残留"。
+        // 先等它自动消失再开录。
+        runCatching { rule.waitUntil(10_000) { v.toast == null } }
         Thread.sleep(400)
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1009,6 +1014,15 @@ class MatrixTest {
         val afterReturn = v.detailFor(Tab.Home)
         val homeCoverPx = coverBlocks(shot(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
         android.util.Log.i("D9TEST", "stage=returned detail=${afterReturn?.let { "${it.type}/${it.id}" } ?: "none"} px=$homeCoverPx")
+
+        // 丢弃路径用了 detailInstantClose 让屏外的旧覆盖层复位；标记若残留会把**下一次**
+        // 打开的详情直接吞掉。所以这里再进一次：必须正常打开（防止"切回后点不进详情"）。
+        rawClick(cardPt.first, cardPt.second)
+        rule.waitForIdle()
+        runCatching { rule.waitUntil(10_000) { v.detailFor(Tab.Home) != null && !v.detailBusy } }
+        val reopen = v.detailFor(Tab.Home)
+        val reopenPx = coverBlocks(shot(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+        android.util.Log.i("D9TEST", "stage=reopened detail=${reopen?.let { "${it.type}/${it.id}" } ?: "none"} px=$reopenPx")
         report("D9", "tab", mapOf(
             "进入详情封面在场" to if (detailOpen && detailCoverPx > 20_000) null
                 else "详情没打开/封面不在场（样本 0）：open=$detailOpen px=$detailCoverPx",
@@ -1017,6 +1031,9 @@ class MatrixTest {
             // 切回首页看到列表：详情没了，且屏上不再有详情大封面（只剩列表里的小卡）。
             "切回是列表" to if (afterReturn == null && homeCoverPx < 120_000) null
                 else "详情被恢复:${afterReturn?.type}/${afterReturn?.id} px=$homeCoverPx",
+            // 丢弃用的即时复位标记不能残留：切回后还能正常再打开。
+            "再进入正常" to if (reopen != null && reopenPx > 20_000) null
+                else "详情打不开（标记残留？）: ${reopen?.type} px=$reopenPx",
         ))
     }
 
