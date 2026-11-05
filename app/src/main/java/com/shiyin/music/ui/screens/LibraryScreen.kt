@@ -1657,6 +1657,13 @@ internal fun AlbumDetail(
                             // 槽底 barColor 仍会露成白色空框（实测退出残留）。
                             .graphicsLayer {
                                 alpha = if (overlay?.coverHidden == true) 0f else 1f
+                                // A21 探针：飞行层在飞时，详情静态封面不得同时可见（叠影）。
+                                if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                    com.shiyin.music.ui.AnimProbe.record(
+                                        "detail:coverAlpha",
+                                        mapOf("alpha" to (if (overlay?.coverHidden == true) 0f else 1f)),
+                                    )
+                                }
                             }
                             .fillMaxWidth(0.75f)
                             .then(
@@ -2660,7 +2667,15 @@ internal fun ArtistDetail(
                 .height(artistHeroH)
                 .align(Alignment.TopCenter)
                 // 播放页入口的手写飞行：落定前隐藏写真，避免与飞行层重复。
-                .graphicsLayer { alpha = if (overlay?.coverHidden == true) 0f else 1f }
+                .graphicsLayer {
+                    alpha = if (overlay?.coverHidden == true) 0f else 1f
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "detail:heroAlpha",
+                            mapOf("alpha" to (if (overlay?.coverHidden == true) 0f else 1f)),
+                        )
+                    }
+                }
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
                         Modifier.sharedElementWithCallerManagedVisibility(
@@ -2799,7 +2814,7 @@ internal fun ArtistDetail(
                             var cardCoverRect by remember(albKey) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                             var cardTitleAnchor by remember(albKey) { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
                             val cardView = androidx.compose.ui.platform.LocalView.current
-                            Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickable {
+                            Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickableNoRipple {
                                 // 歌手页 → 专辑：手写封面从这张卡飞到专辑详情顶部，返回栈仍回歌手页。
                                 if (overlay != null) {
                                     // 详情栈底层会用同一份歌手页，先把滚动位置写回快照。

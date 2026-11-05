@@ -2,6 +2,7 @@ package com.shiyin.music.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.shiyin.music.ui.components.clickableNoRipple
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -174,7 +175,7 @@ fun SearchScreen(
                     val topArtistVisible = vm.openedDetail?.flightKey != topArtistFlight
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                            .clickableNoRipple {
                                 vm.commitSearch()
                                 vm.openSearchArtistDetail(
                                     artistMatch, topArtistFlight,
@@ -289,7 +290,7 @@ fun SearchScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     // P8：搜索入口只提供来源描述符，其余走统一覆盖层（不再切 tab）。
-                                    .clickable {
+                                    .clickableNoRipple {
                                         vm.commitSearch()
                                         vm.openSearchAlbumDetail(h.key, albumFlight)
                                     }
@@ -381,7 +382,7 @@ fun SearchScreen(
                     val resultAlbumVisible = vm.openedDetail?.flightKey != resultAlbumFlight
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                            .clickableNoRipple {
                                 vm.commitSearch()
                                 vm.openSearchAlbumDetail(resultAlbumKey, resultAlbumFlight)
                             }

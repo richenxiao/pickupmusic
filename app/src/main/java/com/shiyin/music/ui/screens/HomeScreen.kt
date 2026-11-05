@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.shiyin.music.ui.components.clickableNoRipple
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -129,7 +130,7 @@ private fun HomeAlbumEntry(
             .width(106.dp)
             .clip(RoundedCornerShape(10.dp))
             .testTag("home_album_$flightKey")
-            .clickable { vm.openHomeAlbumDetail(key, flightKey) },
+            .clickableNoRipple { vm.openHomeAlbumDetail(key, flightKey) },
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) { content(coverMod, titleMod, artistMod, artistColor) }
 }
@@ -264,7 +265,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                 .shadowSm(RoundedCornerShape(8.dp))
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(c.surface)
-                                .clickable(onClick = cut.onClick),
+                                .clickableNoRipple(onClick = cut.onClick),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -405,7 +406,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                 Modifier
                                     .width(106.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { vm.play(t.id) },
+                                    .clickableNoRipple { vm.play(t.id) },
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
                                 CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
