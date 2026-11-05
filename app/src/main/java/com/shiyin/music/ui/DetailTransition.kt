@@ -68,6 +68,10 @@ internal data class ArtistOverlaySpec(
     val pageActive: Boolean = true,
     /** 详情栈底层的歌手页：控制层留在页内，否则会压在专辑详情之上不消失。 */
     val hoist: Boolean = true,
+    /** 播放页入口的手写飞行：飞行层落定前先隐藏详情写真，避免起点/终点同时出现。 */
+    val coverHidden: Boolean = false,
+    /** 详情写真的屏幕矩形（主窗口手写飞行层的落点）。 */
+    val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )

@@ -4752,6 +4752,10 @@ private fun DetailOverlayHost(
                         startRadiusDp = current.startRadiusDp,
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
                         pageActive = pageActive,
+                        // 播放页入口：手写飞行落定前隐藏写真，落定后显示。
+                        coverHidden = current.manualCover &&
+                            manualLandedRef?.flightKey != current.flightKey,
+                        onCoverAnchor = { tgtCover = it },
                         onTitleAnchor = { tgtTitle = it },
                         onBack = { vm.requestCloseDetail() },
                     ),

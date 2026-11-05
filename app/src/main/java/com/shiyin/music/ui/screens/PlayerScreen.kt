@@ -354,7 +354,7 @@ fun PlayerScreen(vm: MainViewModel) {
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { vm.goArtistOf(track.id) }
+                            .clickable { vm.goArtistOf(track.id, vm.playerCoverRectScreen) }
                             .basicMarquee(initialDelayMillis = 6000, repeatDelayMillis = 6000),
                     )
                 }

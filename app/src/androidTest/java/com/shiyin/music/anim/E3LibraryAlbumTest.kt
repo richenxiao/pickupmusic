@@ -123,6 +123,10 @@ class E3LibraryAlbumTest {
         val exitPts = (exitBase until rec.frames.size).mapNotNull { f ->
             findBlocks(rec.frames[f], Fixtures.COVER).maxByOrNull { it.area }?.let { it.cx to it.cy }
         }
+        for (f in exitBase until rec.frames.size) {
+            val b = findBlocks(rec.frames[f], Fixtures.COVER).maxByOrNull { it.area }
+            println("E3 exit f=$f block=$b")
+        }
         println("SPIKE-E3 exit coverPts=${exitPts.size} first=${exitPts.firstOrNull()} last=${exitPts.lastOrNull()}")
         println("SPIKE-E3 exit A1=${assertTrack("coverExit", exitPts, 2f)}")
         println("SPIKE-E3 exit A4=${assertStaggerExit(rec, exitBase)}")

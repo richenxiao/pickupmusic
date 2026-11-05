@@ -230,7 +230,8 @@ fun assertTrack(id: String, pts: List<Pair<Float, Float>>, density: Float): Stri
     }
     pts.forEachIndexed { i, (x, y) ->
         val dev = abs(-(x - sx) * uy + (y - sy) * ux)
-        if (dev > tolDev) return "A1[$id] 第${i}帧偏离直线 %.1fpx > 容差 %.1fpx".format(dev, tolDev)
+        if (dev > tolDev) return "A1[$id] 第${i}帧偏离直线 %.1fpx @(%.0f,%.0f) > 容差 %.1fpx（首=(%.0f,%.0f) 末=(%.0f,%.0f)）"
+            .format(dev, x, y, tolDev, sx, sy, tx, ty)
     }
     return null
 }

@@ -2476,6 +2476,7 @@ internal fun ArtistDetail(
     overlay: com.shiyin.music.ui.ArtistOverlaySpec? = null,
 ) {
     val c = LocalOrganic.current
+    val rootView = androidx.compose.ui.platform.LocalView.current
     val artistTracks = vm.artistsMap()[name]
     if (artistTracks == null) {
         androidx.compose.runtime.LaunchedEffect(name) {
@@ -2658,6 +2659,8 @@ internal fun ArtistDetail(
                 .fillMaxWidth()
                 .height(artistHeroH)
                 .align(Alignment.TopCenter)
+                // 播放页入口的手写飞行：落定前隐藏写真，避免与飞行层重复。
+                .graphicsLayer { alpha = if (overlay?.coverHidden == true) 0f else 1f }
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
                         Modifier.sharedElementWithCallerManagedVisibility(
@@ -2670,6 +2673,20 @@ internal fun ArtistDetail(
                         )
                     } else Modifier
                 )
+                .onGloballyPositioned { coords ->
+                    if (overlay != null) {
+                        val p = coords.positionInWindow()
+                        val loc = IntArray(2)
+                        rootView.getLocationOnScreen(loc)
+                        overlay.onCoverAnchor(
+                            androidx.compose.ui.geometry.Rect(
+                                loc[0] + p.x, loc[1] + p.y,
+                                loc[0] + p.x + coords.size.width,
+                                loc[1] + p.y + coords.size.height,
+                            )
+                        )
+                    }
+                }
                 // M7 注入：仅在注入时把写真提进共享 overlay 并压到按钮之上。
                 .then(
                     if (overlay != null && heroZ > 0f) with(requireNotNull(sharedScope)) {

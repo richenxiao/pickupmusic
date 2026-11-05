@@ -9118,12 +9118,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * rather than guessing the first. This is independent of the drag-reorder
      * work in another session — no LibraryScreen row/touch code is touched here.
      */
-    fun goArtistOf(id: Long) {
+    fun goArtistOf(id: Long, coverRect: androidx.compose.ui.geometry.Rect? = null) {
         val t = trackById(id) ?: return
         val artists = com.shiyin.music.data.MediaScanner.splitArtists(t.artist)
         closeOverlays()
         if (artists.size <= 1) {
-            openArtistDetailDirect(artists.firstOrNull() ?: t.artist)
+            val name = artists.firstOrNull() ?: t.artist
+            // 播放页入口：有封面矩形就走手写飞行（sheet 封面 → 歌手页写真）。
+            // 其它入口（曲目菜单等）没有可见源，仍直显。
+            if (coverRect != null) {
+                playerCoverRectScreen = coverRect
+                playerCoverTrackId = id
+                openDetailInternal(
+                    com.shiyin.music.ui.DetailType.Artist, name, "player-artist-$name", tab,
+                    coverTrackId = id,
+                    manualCover = true,
+                    manualNoSheet = true,
+                    fastScrim = true,
+                )
+            } else {
+                openArtistDetailDirect(name)
+            }
         } else {
             // Surface the picker; the AppRoot overlay renders the dialog and calls
             // openArtist(name) on selection. We don't auto-open so multi-artist users

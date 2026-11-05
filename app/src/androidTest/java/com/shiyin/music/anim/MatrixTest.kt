@@ -402,7 +402,8 @@ class MatrixTest {
         val m = Fixtures.seed(ctx, v)
         val tid = m.trackIds.first()
         scrollOutThenExit(
-            "X2-E10", "播放页→歌手", { rule.runOnUiThread { v.goArtistOf(tid) } },
+            "X2-E10", "播放页→歌手",
+            { rule.runOnUiThread { v.goArtistOf(tid, v.playerCoverRectScreen) } },
             Fixtures.ARTIST, hue = true, applyA10 = false, checkEndCover = false,
             prep = { rec ->
                 rule.runOnUiThread { v.play(tid) }
@@ -493,6 +494,10 @@ class MatrixTest {
         ))
         val exitBase = exit(v, rec)
         rec.end()
+        for (f in exitBase..rec.frames.size - 1) {
+            val b = coverBlocks(rec.frames[f], Fixtures.PLAYLIST).maxByOrNull { it.area }
+            println("E4 exit f=$f block=$b")
+        }
         report("E4", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.PLAYLIST, exitBase, rec.frames.size - 1), 2f),
             "A4" to assertStaggerExit(rec, exitBase),
@@ -602,16 +607,20 @@ class MatrixTest {
         rec.step(45)
         println("E10 playerCoverRect=${v.playerCoverRectScreen}")
         val enterEnd = enter(v, rec) {
-            rule.runOnUiThread { v.goArtistOf(tid) }
+            rule.runOnUiThread { v.goArtistOf(tid, v.playerCoverRectScreen) }
         }
         report("E10", "enter", mapOf(
-            "A1写真" to assertTrack("artistPhoto", trackHue(rec, Fixtures.ARTIST, 0, enterEnd - 1), 2f),
+            "A1手写层" to assertManualFlight(rec),
             "A8" to assertPhotoUnderButtons(rec),
         ))
         val exitBase = exit(v, rec)
         rec.end()
+        // 播放页入口没有共享源：退出=整层淡出，不飞回（代码路径 noSourceCover），
+        // 记"末帧写真消失"而不是 A1 轨迹。
+        val endHasPhoto = coverBlocksHue(rec.frames.last(), Fixtures.ARTIST).any { it.w >= 300 && it.h >= 300 }
         report("E10", "exit", mapOf(
-            "A1写真" to assertTrack("artistPhotoExit", trackHue(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1), 2f),
+            "整层淡出" to if (endHasPhoto) "末帧仍有大写真" else null,
+            "A9" to assertExitClean(rec),
         ))
     }
 
