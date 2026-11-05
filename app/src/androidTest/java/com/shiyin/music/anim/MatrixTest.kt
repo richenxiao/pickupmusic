@@ -83,6 +83,21 @@ class MatrixTest {
         )
     }
 
+    /**
+     * 直接往 decorView 注入点击。录制期间 Compose 的 `mainClock.autoAdvance=false`，
+     * `performClick()` 内部的 waitForIdle 会等一个永不推进的时钟（实测挂死）。
+     * 坐标用 `boundsInWindow` 的 px（窗口坐标 = decorView 坐标）。
+     */
+    private fun rawClick(x: Float, y: Float) {
+        val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = android.view.MotionEvent.obtain(0L, 1L, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        rule.runOnUiThread {
+            rule.activity.window.decorView.dispatchTouchEvent(down)
+            rule.activity.window.decorView.dispatchTouchEvent(up)
+        }
+        down.recycle(); up.recycle()
+    }
+
     /** 进入后关掉详情；返回进入结束帧号。 */
     private fun enter(
         v: MainViewModel,
@@ -926,5 +941,89 @@ class MatrixTest {
             "A19" to assertPressNoShade(rec, l, t, r, bt, base, base + 1, pressEnd),
         ))
         println("MATRIX[D8] cardPx=($l,$t,$r,$bt)")
+    }
+
+    // ── D9 底栏切页：详情随页滑走后丢弃，切回是列表（不保留停放） ──────────
+    @Test
+    fun d9_tabSwitchDiscardsDetail() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.album2Key.isBlank()) { println("MATRIX[D9] 红：没有第二张专辑夹具"); return }
+        val cal = Calendar.getInstance()
+        val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
+            .edit().putString("picks_$day", m.album2Key).apply()
+        rule.runOnUiThread { v.tab = Tab.Search }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        val card = runCatching {
+            rule.onNodeWithTag("home_album_home-daily-${m.album2Key}").fetchSemanticsNode()
+        }.getOrNull()
+        android.util.Log.i("D9TEST", "stage=card card=${card != null} key=${m.album2Key}")
+        if (card == null) { println("MATRIX[D9] 红：首页找不到夹具卡"); return }
+
+        // 底栏三个标签的屏幕坐标：录制期间时钟是暂停的，Compose 的 performClick 会
+        // 卡在 waitForIdle 上（实测挂死），改为直接往 decorView 注入触摸事件。
+        val cardPt = card.boundsInWindow.center.let { it.x to it.y }
+        val navPt = { t: Tab ->
+            val b = rule.onNodeWithTag("nav_" + t.name.lowercase()).fetchSemanticsNode().boundsInWindow
+            b.center.let { it.x to it.y }
+        }
+        val libPt = navPt(Tab.Library)
+        val homePt = navPt(Tab.Home)
+
+        // 阶段一（冻结时钟）：打开详情并逐帧确认详情封面在场。
+        // 底栏点击要在阶段二做——切页期间暂停时钟逐帧推进会挂死（实测：
+        // rec.step 在 pager 滑动中不返回），故切页段改用真实时钟。
+        val rec = MotionRecorder(rule, out, "D9", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rawClick(cardPt.first, cardPt.second)
+        rec.step(2)
+        stepUntil(rec, 150) { !v.detailBusy }
+        rec.step(5)
+        val detailOpen = v.detailFor(Tab.Home) != null
+        val detailCoverPx = coverBlocks(rec.frames.last(), Fixtures.COVER2)
+            .maxByOrNull { it.area }?.area ?: 0
+        rec.end()
+        // MotionRecorder.end() 只关探针，不恢复时钟；切页动画靠真实时钟推进。
+        rule.mainClock.autoAdvance = true
+        android.util.Log.i("D9TEST", "stage=detailOpen=$detailOpen coverPx=$detailCoverPx")
+
+        // 阶段二（真实时钟）：点「音乐库」标签 → 等落定 → 点回首页，全程看状态与像素。
+        rawClick(libPt.first, libPt.second)
+        val clickedTab = v.tab
+        rule.waitForIdle()
+        // 等切页落定（settle 时旧页详情才下线）。openedDetail 读的是当前 tab，
+        // 判断必须针对 Home 这一页，不能看 openedDetail。
+        runCatching { rule.waitUntil(5_000) { v.detailFor(Tab.Home) == null } }
+        val afterLeave = v.detailFor(Tab.Home) == null
+        val libCoverPx = coverBlocks(shot(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+        android.util.Log.i("D9TEST", "stage=left tab=$clickedTab now=${v.tab} discarded=$afterLeave px=$libCoverPx")
+
+        rawClick(homePt.first, homePt.second)
+        rule.waitForIdle()
+        rule.waitUntil(20_000) { v.tab == Tab.Home }
+        rule.waitForIdle()
+        val afterReturn = v.detailFor(Tab.Home)
+        val homeCoverPx = coverBlocks(shot(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+        android.util.Log.i("D9TEST", "stage=returned detail=${afterReturn?.let { "${it.type}/${it.id}" } ?: "none"} px=$homeCoverPx")
+        report("D9", "tab", mapOf(
+            "进入详情封面在场" to if (detailOpen && detailCoverPx > 20_000) null
+                else "详情没打开/封面不在场（样本 0）：open=$detailOpen px=$detailCoverPx",
+            "点标签切页" to if (clickedTab == Tab.Library) null else "标签点击没生效：$clickedTab",
+            "离开后丢弃" to if (afterLeave) null else "详情仍在 detailByTab",
+            // 切回首页看到列表：详情没了，且屏上不再有详情大封面（只剩列表里的小卡）。
+            "切回是列表" to if (afterReturn == null && homeCoverPx < 120_000) null
+                else "详情被恢复:${afterReturn?.type}/${afterReturn?.id} px=$homeCoverPx",
+        ))
+    }
+
+    /** 当前窗口的一帧像素（真实时钟下用）。 */
+    private fun shot(): android.graphics.Bitmap {
+        val vw = rule.activity.window.decorView
+        val bmp = android.graphics.Bitmap.createBitmap(vw.width, vw.height, android.graphics.Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { vw.draw(android.graphics.Canvas(bmp)) }
+        return bmp
     }
 }

@@ -109,6 +109,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -1680,6 +1681,7 @@ private fun BottomNav(vm: MainViewModel) {
                         .weight(1f)
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
+                        .testTag("nav_" + tab.name.lowercase())
                         // 2026-10-23 用户：去掉触碰水波纹——浅色模式下太明显，
                         // 手指一碰就亮一片、比滑动胶囊先反应，视觉上抢戏。
                         .clickable(
