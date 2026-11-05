@@ -11,10 +11,20 @@ import org.junit.Test
  */
 class CoverCandidateRankingTest {
 
-    private data class Cand(val name: String, val type: String)
+    private data class Cand(val name: String, val type: String, val artist: String = "")
 
     private fun rank(album: String, title: String, vararg c: Cand): List<String> =
         rankCoverCandidates(album, title, c.toList(), { it.name }, { it.type }).map { it.name }
+
+    private fun rankWithArtist(
+        album: String,
+        title: String,
+        artist: String,
+        vararg c: Cand,
+    ): List<String> = rankCoverCandidates(
+        album, title, c.toList(), { it.name }, { it.type },
+        artistOf = { it.artist }, artist = artist,
+    ).map { it.name }
 
     /**
      * **用户报的核心场景**：正确的那张名字完全对得上，但被标成 Single；
@@ -92,5 +102,47 @@ class CoverCandidateRankingTest {
     fun degenerateInputs() {
         assertEquals(emptyList<String>(), rank("A", "B"))
         assertEquals(listOf("only"), rank("A", "B", Cand("only", "Album")))
+    }
+
+    /**
+     * 2026-11-05 用户报：「同名的**别的歌手**的专辑封面挤掉了正确封面」。
+     * 名字分相同时，歌手对得上的一方必须浮上来（此前压根没解析 artistName）。
+     */
+    @Test
+    fun artistBreaksSameNameTies() {
+        val ordered = rankCoverCandidates(
+            "F.T.W", "传奇继续",
+            listOf(
+                Cand("F.T.W", "Album", "Someone Else"),   // 名字完全一样，但是别的歌手
+                Cand("F.T.W", "Album", "龍胆紫"),          // 正确
+            ),
+            { it.name }, { it.type }, { it.artist }, "龍胆紫",
+        )
+        assertEquals("龍胆紫", ordered.first().artist)
+    }
+
+    /** 名字分不同时，歌手不参与裁决（不推翻"名字为主"的既有规则）。 */
+    @Test
+    fun nameStillWinsOverArtist() {
+        val ordered = rankCoverCandidates(
+            "Moon", "Moon",
+            listOf(
+                Cand("Unrelated Album", "Album", "Moon"),   // 歌手对，名字不沾边
+                Cand("Moon", "Single", "Someone Else"),     // 名字精确，歌手不对
+            ),
+            { it.name }, { it.type }, { it.artist }, "Moon",
+        )
+        assertEquals("Moon", ordered.first().name)
+    }
+
+    /** 没有歌手信息时保持老行为（全部 tier=0）。 */
+    @Test
+    fun blankArtistKeepsOldOrder() {
+        val got = rankWithArtist(
+            "Moon", "Moon", "",
+            Cand("Moonlight Sessions", "Album"),
+            Cand("Moon", "Single"),
+        )
+        assertEquals(listOf("Moon", "Moonlight Sessions"), got)
     }
 }

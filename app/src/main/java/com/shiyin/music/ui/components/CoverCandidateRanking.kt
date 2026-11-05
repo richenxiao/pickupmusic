@@ -32,6 +32,8 @@ internal fun <T> rankCoverCandidates(
     candidates: List<T>,
     nameOf: (T) -> String,
     typeOf: (T) -> String,
+    artistOf: (T) -> String = { "" },
+    artist: String = "",
 ): List<T> {
     if (candidates.size < 2) return candidates
     val a = FuzzySearch.normalize(album)
@@ -39,11 +41,31 @@ internal fun <T> rankCoverCandidates(
     return candidates.withIndex()
         .sortedWith(
             compareByDescending<IndexedValue<T>> { nameScore(nameOf(it.value), a, t) }
+                // 名字分相同（=同名专辑/同名单曲）时才轮到歌手：资源站别的歌手的同名专辑
+                // 名字分一样、类型也一样，旧规则下纯看返回顺序 ⇒ 会顶掉正确封面。
+                .thenByDescending { artistTier(artistOf(it.value), artist) }
                 .thenByDescending { typeRank(typeOf(it.value)) }
                 // 同分保持原顺序：排序必须稳定，否则每次进弹窗顺序都在跳。
                 .thenBy { it.index },
         )
         .map { it.value }
+}
+
+/**
+ * 歌手对不对得上：3 = 完全一致，2 = 一方包含另一方，1 = 多歌手串里任一项对得上，
+ * 0 = 对不上/任一为空（**不加分也不惩罚**，保持"没有歌手信息时按名字排"的老行为）。
+ *
+ * 只在名字分相同时才作为判据，所以它不会推翻 2026-10-28 定下的"名字为主"规则。
+ */
+private fun artistTier(candidate: String, local: String): Int {
+    if (candidate.isBlank() || local.isBlank()) return 0
+    val c = FuzzySearch.normalize(candidate)
+    val l = FuzzySearch.normalize(local)
+    if (c.isEmpty() || l.isEmpty()) return 0
+    if (c == l) return 3
+    if (c.contains(l) || l.contains(c)) return 2
+    val parts = local.split('/', ',', '&', '、', ';', '·').map { FuzzySearch.normalize(it) }
+    return if (parts.any { it.isNotBlank() && (c.contains(it) || it.contains(c)) }) 1 else 0
 }
 
 /**

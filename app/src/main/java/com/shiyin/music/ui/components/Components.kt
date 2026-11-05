@@ -533,7 +533,7 @@ object ArtCache {
             candidates = fetchITunesCandidates(track, limit = 8, includeSongs = true, multiRegion = false)
         }
         if (candidates.isEmpty()) return null
-        val best = pickBestCoverCandidate(track.album, track.title, candidates)
+        val best = pickBestCoverCandidate(track.album, track.title, track.artist, candidates)
         val bmp = downloadBitmap(context, best.artUrl, px) ?: return null
         return bmp to best.releaseDate
     }
@@ -607,6 +607,8 @@ object ArtCache {
         val albumName: String,
         val collectionType: String,  // "Album" / "Single" / "EP" / "Compilation" / ""
         val releaseDate: String,
+        /** iTunes 本来就返回 artistName；此前没解析 ⇒ 同名不同歌手无法裁决。 */
+        val artistName: String = "",
     )
 
     /** v9: fetch up to 12 iTunes album candidates for [track]. Deduplicated by
@@ -623,7 +625,10 @@ object ArtCache {
         // 于是正确封面在**结构上**必然沉底，跟它像不像毫无关系。
         // 用户实测原话：「正确封面被排到很后面，前面都是完全无关的专辑封面」。
         // 排序判据见 rankCoverCandidates（名字为主、类型只做同分次级判据）。
-        return rankCoverCandidates(track.album, track.title, raw, { it.albumName }, { it.collectionType })
+        return rankCoverCandidates(
+            track.album, track.title, raw, { it.albumName }, { it.collectionType },
+            artistOf = { it.artistName }, artist = track.artist,
+        )
     }
 
     /** Shared iTunes query — returns parsed candidates. name-matching + type
@@ -708,6 +713,7 @@ object ArtCache {
                                     albumName = name,
                                     collectionType = collectionType,
                                     releaseDate = o.get("releaseDate")?.asString ?: "",
+                                    artistName = o.get("artistName")?.asString ?: "",
                                 )
                                 added++
                             }
@@ -731,9 +737,11 @@ object ArtCache {
      *
      *  全部候选都不沾边时行为不变：仍按类型挑，挑不出就取第一个（老逻辑的兜底，
      *  避免冷门发行直接给 null）。 */
-    private fun pickBestCoverCandidate(album: String, title: String, candidates: List<Candidate>): Candidate =
-        rankCoverCandidates(album, title, candidates, { it.albumName }, { it.collectionType })
-            .firstOrNull() ?: candidates.first()
+    private fun pickBestCoverCandidate(album: String, title: String, artist: String, candidates: List<Candidate>): Candidate =
+        rankCoverCandidates(
+            album, title, candidates, { it.albumName }, { it.collectionType },
+            artistOf = { it.artistName }, artist = artist,
+        ).firstOrNull() ?: candidates.first()
 
     /** v1.2.0 阶段二：iTunes 下载封面字节的磁盘缓存。冷启动不再每次重下网络。
      *  键 = artUrl 的稳定 hash（不受 px 变化影响，存的是高清 hq 字节）；
