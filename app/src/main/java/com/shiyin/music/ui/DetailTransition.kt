@@ -72,13 +72,24 @@ internal data class ArtistOverlaySpec(
     val onBack: () -> Unit,
 )
 
-/** 文字飞行锚点：root 坐标系下的布局矩形 + 字号（sp）。文本内容由 VM 的专辑数据统一给出。 */
+/** 文字飞行锚点：root 坐标系下的布局矩形 + 字号（sp）+ 终态排版参数。
+ *
+ * [lineHeightSp] / [maxLines] / [availWidthPx] 是**终态真实排版参数**：文字飞行必须用与
+ * 详情页完全相同的样式、可用宽度和行数上限做一次测量，否则落地交接会出现缩放/换行差。
+ * 起点（卡片）只需要矩形与字号，保持默认值即可。
+ */
 data class TextAnchor(
     val x: Float,
     val y: Float,
     val width: Float,
     val height: Float,
     val fontSizeSp: Float,
+    /** 终态真实行高（sp）；null = 用系统默认行高。 */
+    val lineHeightSp: Float? = null,
+    /** 终态真实 maxLines（详情页 Text 的上限）。 */
+    val maxLines: Int = 1,
+    /** 终态真实排版可用宽度（px，不是文字自身宽度）。 */
+    val availWidthPx: Float = width,
 )
 
 /** 歌单详情在覆盖层模式下的参数；标题飞行 + 封面共享，其余元素错开。 */

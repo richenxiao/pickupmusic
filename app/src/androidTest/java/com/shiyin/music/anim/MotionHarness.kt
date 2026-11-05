@@ -465,7 +465,104 @@ fun assertOffscreenExit(rec: MotionRecorder, argb: Int, exitBase: Int): String? 
 }
 
 /**
- * A7 只飞被点那行：进入期间，另一行歌手行（已知标记色）必须**每帧都在**且**原地不动**。
+ * A11 落地交接：飞行层终态与详情真实文字必须**同尺寸/同行数/同位置**，并且交接那一帧
+ * 文字区域的像素差 ≤ [pixelMax]。
+ *
+ * 为什么是"取最接近终态的飞行帧 vs 最接近它的可见详情帧"：进入时详情文字在飞行结束后
+ * 出现（帧号更大），退出时详情文字在飞行层出现前仍在（帧号更小）；两个方向用最近帧即
+ * 可对齐同一交接点，不必让调用方区分方向。
+ *
+ * 0 样本一律报红（没测到 ≠ 通过）。
+ */
+fun assertHandoff(
+    rec: MotionRecorder,
+    flyerKey: String = "text:title",
+    detailKey: String = "detail:title",
+    posTolPx: Float = 2f,
+    fontTolSp: Float = 0.4f,
+    pixelMax: Float = 0.12f,
+): String? {
+    val fly = rec.series(flyerKey)
+    if (fly.isEmpty()) return "A11 无飞行探针样本 (0)"
+    val detail = rec.series(detailKey)
+    if (detail.isEmpty()) return "A11 无详情文字探针样本 (0)"
+    val flyer = fly.maxByOrNull { it.values["p"] ?: -1f } ?: return "A11 飞行探针缺 p"
+    val visible = detail.filter { (it.values["alpha"] ?: 0f) > 0.5f }
+    if (visible.isEmpty()) return "A11 详情文字没有可见样本 (0)"
+    val det = visible.minByOrNull { abs(it.frame - flyer.frame) }!!
+
+    val dFont = det.values["fontSizeSp"] ?: return "A11 详情探针缺 fontSizeSp"
+    val fFont = flyer.values["fontSizeSp"] ?: return "A11 飞行探针缺 fontSizeSp"
+    if (abs(fFont - dFont) > maxOf(fontTolSp, dFont * 0.03f)) {
+        return "A11 字号不一致：飞行 %.2f / 真实 %.2f".format(fFont, dFont)
+    }
+    val fLh = flyer.values["lineHeightSp"] ?: -1f
+    val dLh = det.values["lineHeightSp"] ?: -1f
+    if ((fLh >= 0f) != (dLh >= 0f)) return "A11 行高口径不一致：飞行 $fLh / 真实 $dLh"
+    if (fLh >= 0f && dLh >= 0f && abs(fLh - dLh) > 0.35f) {
+        return "A11 行高不一致：飞行 %.2f / 真实 %.2f".format(fLh, dLh)
+    }
+    val dLc = det.values["lineCount"] ?: 0f
+    val fLc = flyer.values["lineCount"] ?: 0f
+    if (dLc < 1f) return "A11 详情行数样本为 0"
+    if (abs(fLc - dLc) > 0.01f) return "A11 行数不一致：飞行 %.0f 行 / 真实 %.0f 行".format(fLc, dLc)
+
+    val dx = det.values["x"] ?: return "A11 详情探针缺 x"
+    val dy = det.values["y"] ?: return "A11 详情探针缺 y"
+    val dw = det.values["w"] ?: return "A11 详情探针缺 w"
+    val dh = det.values["h"] ?: return "A11 详情探针缺 h"
+    val fx = flyer.values["exRoot"] ?: return "A11 飞行探针缺 exRoot"
+    val fy = flyer.values["eyRoot"] ?: return "A11 飞行探针缺 eyRoot"
+    val fw = flyer.values["tw"] ?: return "A11 飞行探针缺 tw"
+    val fh = flyer.values["th"] ?: return "A11 飞行探针缺 th"
+    if (abs(fx - dx) > posTolPx || abs(fy - dy) > posTolPx) {
+        return "A11 位置不一致：飞行(%.1f,%.1f) / 真实(%.1f,%.1f)".format(fx, fy, dx, dy)
+    }
+    if (abs(fw - dw) > posTolPx + 1f || abs(fh - dh) > posTolPx + 1f) {
+        return "A11 尺寸不一致：飞行 %.1fx%.1f / 真实 %.1fx%.1f".format(fw, fh, dw, dh)
+    }
+
+    val fa = flyer.frame
+    val fb = det.frame
+    if (fa !in rec.frames.indices || fb !in rec.frames.indices) return "A11 交接帧截图缺失 (${fa},${fb})"
+    val margin = 8
+    val l = minOf(dx, fx).toInt() - margin
+    val t = minOf(dy, fy).toInt() - margin
+    val r = maxOf(dx + dw, fx + fw).toInt() + margin
+    val b = maxOf(dy + dh, fy + fh).toInt() + margin
+    val diff = regionDiff(rec.frames[fa], rec.frames[fb], l, t, r, b)
+    // 再按 8% 字号缩小（M11）估算出的像素差远大于 0.12；正常残差只有几个百分点。
+    return if (diff > pixelMax) {
+        "A11 交接帧文字区像素差 %.1f%% > %.1f%%（帧 %d→%d）".format(diff * 100, pixelMax * 100, fa, fb)
+    } else null
+}
+
+/** 两帧在指定矩形内的差异像素占比（RGB 曼哈顿差 > 72 记为不同）。 */
+private fun regionDiff(a: Bitmap, b: Bitmap, l: Int, t: Int, r: Int, bt: Int): Float {
+    val L = l.coerceAtLeast(0)
+    val T = t.coerceAtLeast(0)
+    val R = r.coerceAtMost(minOf(a.width, b.width))
+    val B = bt.coerceAtMost(minOf(a.height, b.height))
+    if (R <= L || B <= T) return 0f
+    val w = R - L
+    val h = B - T
+    val pa = IntArray(w * h)
+    val pb = IntArray(w * h)
+    a.getPixels(pa, 0, w, L, T, w, h)
+    b.getPixels(pb, 0, w, L, T, w, h)
+    var diff = 0
+    for (i in pa.indices) {
+        val p = pa[i]
+        val q = pb[i]
+        val d = abs((p shr 16 and 0xFF) - (q shr 16 and 0xFF)) +
+            abs((p shr 8 and 0xFF) - (q shr 8 and 0xFF)) +
+            abs((p and 0xFF) - (q and 0xFF))
+        if (d > 72) diff++
+    }
+    return diff.toFloat() / (w * h)
+}
+
+/** A7 只飞被点那行：进入期间，另一行歌手行（已知标记色）必须**每帧都在**且**原地不动**。
  *
  * 为什么用第二块纯色：只截被点那行的话，"别的行也动了"这种坏行为在像素上根本看不出来。
  * 隐藏/位移都会让这块色块消失或移动，两条都会命中。

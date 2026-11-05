@@ -4043,6 +4043,8 @@ private fun DetailOverlayHost(
     var tgtArtist by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
     var showTitleFlyer by remember { mutableStateOf(false) }
     var showArtistFlyer by remember { mutableStateOf(false) }
+    /** 文字飞行方向：true=进入（卡片→详情），false=退出（详情→卡片）。 */
+    var flyerEntering by remember { mutableStateOf(true) }
     // 详情端文字隐藏：退出飞行结束后**保持隐藏**，直到覆盖层真正移除，
     // 避免详情标题在淡出尾段先复现（歌手名归位卡顿/重影的嫌疑点 c）。
     var detailSideTextHidden by remember { mutableStateOf(false) }
@@ -4365,6 +4367,7 @@ private fun DetailOverlayHost(
                 }
             }
             if (open?.manualCover != true || open.manualNoSheet) detailSideTextHidden = true
+            flyerEntering = true
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = open.flightKey
@@ -4396,6 +4399,7 @@ private fun DetailOverlayHost(
             val srcA = vm.homeArtistAnchor
             // 播放页入口没有文字飞行：不隐藏详情文字，交给整层淡出。
             detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
+            flyerEntering = false
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
                     vm.detailTextHiddenKey = closing.flightKey
@@ -4827,10 +4831,6 @@ private fun DetailOverlayHost(
         }
         val artistText = if (current.type == com.shiyin.music.ui.DetailType.Album && albumTracks.isNotEmpty())
             vm.albumArtistLabel(albumTracks) else ""
-        val flyerDensity = androidx.compose.ui.platform.LocalDensity.current
-        val flyerScreenWDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-        // 详情标题的可用宽度（LazyColumn 左右各 20dp）：文字飞行按终点约束布局一次。
-        val titleContentWidthPx = with(flyerDensity) { (flyerScreenWDp - 40).dp.toPx() }
         if (showTitleFlyer && tgtTitle != null && vm.homeTitleAnchor != null) {
             val isArtist = current.type == com.shiyin.music.ui.DetailType.Artist
             // 歌手页的歌曲列表/按钮被提到了共享 overlay（z=2）；文字飞行层若留在
@@ -4854,11 +4854,8 @@ private fun DetailOverlayHost(
                     tgtColor = if (isArtist) androidx.compose.ui.graphics.Color.White else c.text,
                     progress = titleProgress.value,
                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    // 歌手名在写真上是单行不换行；专辑/歌单标题最多 2 行（3 行规则见 §6，待迁移）。
-                    maxLines = if (isArtist) 1 else 2,
-                    widthPx = if (isArtist) tgtTitle!!.width else titleContentWidthPx,
-                    lineHeightSp = tgtTitle!!.fontSizeSp * if (isArtist) 1.1f else 1.15f,
                     origin = hostOriginRoot,
+                    entering = flyerEntering,
                 )
             }
         }
@@ -4873,16 +4870,48 @@ private fun DetailOverlayHost(
                     tgtColor = c.a700,
                     progress = artistProgress.value,
                     weight = androidx.compose.ui.text.font.FontWeight.Medium,
-                    maxLines = 1,
-                    widthPx = tgtArtist!!.width,
-                    lineHeightSp = null,
                     origin = hostOriginRoot,
+                    entering = flyerEntering,
                 )
             }
         }
     }
 }
 
+/** 文字飞行的一段：终态某一行里的「前缀部分」或「尾部部分」。 */
+private data class FlyerSeg(
+    val line: Int,
+    val text: String,
+    val tail: Boolean,
+    /** 终态该段在行内的 x（px，含行缩进）。 */
+    val xTerm: Float,
+    /** 终态该行的 top（px，相对文字块顶部）。 */
+    val yTerm: Float,
+    /** 该段文字在**起始字号**下的宽度（px）——第 k≥1 行的起始 x 偏移用。 */
+    val widthAtStart: Float,
+)
+
+/** 一帧里某一段的绘制位置。 */
+private data class FlyerPaint(
+    val x: Float,
+    val y: Float,
+    val seg: FlyerSeg,
+    val ellipsis: Boolean = false,
+)
+
+/**
+ * 文字飞行（长名零跳变版）。
+ *
+ * 规格来源：预览源码 splitFor / lineSegs / tfly。要点：
+ *  1. 终态**一次测量**：详情页真实样式 + 真实可用宽度 + maxLines，得到每行起止字符、
+ *     行位置、行高；飞行期间不再重排（只按段渲染）。
+ *  2. 起点用卡片真实样式（maxLines=1）量出可见前缀 n，飞行体只含 full[0,n)，其余为尾部。
+ *  3. 前缀按终态换行切段；字号/行高/颜色按进度用**真实 sp** 插值（无 graphicsLayer 缩放）。
+ *     第 k≥1 行起点 x = 前几行在起始字号下的宽度，止点 x=行内位置、y=k×终态行高。
+ *  4. 省略号在头 0.35 行程内消失；真实尾部 0.4–0.9 程渐显（退出反向）。
+ *  5. 落地交接：飞完与真实文字同帧切换，且两端字重一致（见调用点）。
+ *  6. 前缀/尾部分界**按全文真实换行**切分，不单独给前缀换行。
+ */
 @Composable
 private fun TextFlyer(
     label: String,
@@ -4893,63 +4922,184 @@ private fun TextFlyer(
     tgtColor: androidx.compose.ui.graphics.Color,
     progress: Float,
     weight: androidx.compose.ui.text.font.FontWeight,
-    maxLines: Int,
-    widthPx: Float,
-    lineHeightSp: Float?,
     origin: androidx.compose.ui.geometry.Offset,
+    entering: Boolean,
 ) {
     if (tgt.width <= 0f || text.isEmpty()) return
-    // 按终点字号/终点宽度约束渲染一次，再整体缩放：不逐帧改字号，不触发文本重排。
-    val baseScale = (src.width / tgt.width).coerceIn(0f, 4f)
-    val s0 = baseScale + (1f - baseScale) * progress
-    // 纵向单独对齐：只按宽度缩放会让首尾高度差几像素，看起来像"跳一下"。
-    val baseScaleY = if (tgt.height > 0f) (src.height / tgt.height).coerceIn(0f, 4f) else baseScale
-    val sy0 = baseScaleY + (1f - baseScaleY) * progress
-    val x0 = src.x + (tgt.x - src.x) * progress - origin.x
-    val y0 = src.y + (tgt.y - src.y) * progress - origin.y
-    val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, progress)
-
-    // ── 探针 + 故障注入（默认全关：release 行为不变）──────────────────────
-    // 注入只用来自检"检测器抓不抓得到已知坏行为"，见 AnimProbe.INJ_*。
-    val densityNow = LocalDensity.current.density
+    val p = progress.coerceIn(0f, 1f)
+    val density = LocalDensity.current
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val inj = com.shiyin.music.ui.AnimProbe.injection
-    var s = s0
-    var sy = sy0
-    var x = x0
-    var y = y0
-    if (inj != 0) {
-        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_DETOUR) &&
-            label == "title"
-        ) {
-            // 三角形凸起：两端为 0、中点最大 60dp。**两端必须是 0** ——
-            // 若只在 p<0.5 加偏移，起点本身被挪走，A1 的"起终点连线"跟着歪，
-            // 反而看不出偏离（实测：那样注入 A1 抓不到）。
-            y += 60f * densityNow * (1f - kotlin.math.abs(2f * progress - 1f))
-        }
-        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_FONT_JUMP) &&
-            progress >= 0.5f
-        ) {
-            s = 1f; sy = 1f
-        }
-        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_LANDING_JUMP) &&
-            progress >= 0.99f
-        ) {
-            y += 20f * densityNow
-        }
+    // M11：终态字号偏小 8%。
+    val termFontSizeSp = tgt.fontSizeSp * if (com.shiyin.music.ui.AnimProbe.has(
+            com.shiyin.music.ui.AnimProbe.INJ_TERMINAL_FONT_SMALL,
+        )) 0.92f else 1f
+    val termLineHeightSp = tgt.lineHeightSp
+
+    // ── 1. 终态一次测量（绝不逐帧重排）──────────────────────────────────
+    val termStyle = com.shiyin.music.ui.components.body(termFontSizeSp, weight, tgtColor)
+        .let { if (termLineHeightSp != null) it.copy(lineHeight = termLineHeightSp.sp) else it }
+    val termWidthPx = tgt.availWidthPx.roundToInt().coerceAtLeast(1)
+    val term = remember(measurer, text, termFontSizeSp, weight, termWidthPx, tgt.maxLines, termLineHeightSp) {
+        measurer.measure(
+            text = androidx.compose.ui.text.AnnotatedString(text),
+            style = termStyle,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            softWrap = true,
+            maxLines = tgt.maxLines,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = termWidthPx),
+        )
     }
+    // ── 2. 卡片真实样式（maxLines=1）→ 可见前缀长度 n ────────────────────
+    val cardWidthPx = src.width.roundToInt().coerceAtLeast(1)
+    val cardStyle = com.shiyin.music.ui.components.body(src.fontSizeSp, weight, srcColor)
+    val card = remember(measurer, text, src.fontSizeSp, weight, cardWidthPx, srcColor) {
+        measurer.measure(
+            text = androidx.compose.ui.text.AnnotatedString(text),
+            style = cardStyle,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            softWrap = true,
+            maxLines = 1,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = cardWidthPx),
+        )
+    }
+    val truncated = card.hasVisualOverflow || card.isLineEllipsized(0)
+    val n = if (truncated) card.getLineEnd(0, visibleEnd = true).coerceIn(1, text.length) else text.length
+
+    // ── 3. 按终态真实换行切前缀/尾部 ────────────────────────────────────
+    val segs = remember(term, text, n, weight, src.fontSizeSp, srcColor, termStyle) {
+        val out = ArrayList<FlyerSeg>()
+        for (k in 0 until term.lineCount) {
+            val ls = term.getLineStart(k)
+            val le = term.getLineEnd(k, visibleEnd = true)
+            if (le <= ls) continue
+            val lineLeft = term.getLineLeft(k)
+            val top = term.getLineTop(k).toFloat()
+            val pe = minOf(le, n)
+            if (pe > ls) {
+                val t = text.substring(ls, pe)
+                val w = measurer.measure(
+                    androidx.compose.ui.text.AnnotatedString(t),
+                    style = com.shiyin.music.ui.components.body(src.fontSizeSp, weight, srcColor),
+                    softWrap = false, maxLines = 1,
+                ).size.width.toFloat()
+                out += FlyerSeg(k, t, tail = false, xTerm = lineLeft, yTerm = top, widthAtStart = w)
+            }
+            val ts = maxOf(ls, n)
+            if (le > ts) {
+                val t = text.substring(ts, le)
+                // 尾部在行内的起点 = 该行前缀在终态字号下的宽度。
+                val prefix = text.substring(ls, ts)
+                val off = if (prefix.isEmpty()) 0f else measurer.measure(
+                    androidx.compose.ui.text.AnnotatedString(prefix),
+                    style = termStyle, softWrap = false, maxLines = 1,
+                ).size.width.toFloat()
+                out += FlyerSeg(k, t, tail = true, xTerm = lineLeft + off, yTerm = top, widthAtStart = 0f)
+            }
+        }
+        out
+    }
+
+    // ── 4. 逐帧插值（真实 sp，无缩放）──────────────────────────────────
+    val srcLineHeightSp = if (termLineHeightSp != null)
+        termLineHeightSp / tgt.fontSizeSp * src.fontSizeSp else 0f
+    var fontSizeNow = src.fontSizeSp + (termFontSizeSp - src.fontSizeSp) * p
+    var lineHeightNow = if (termLineHeightSp != null)
+        srcLineHeightSp + (termLineHeightSp - srcLineHeightSp) * p else null
+    if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_FONT_JUMP) && p >= 0.5f) {
+        fontSizeNow = termFontSizeSp
+        lineHeightNow = termLineHeightSp
+    }
+    val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, p)
+    val lhForStyle = lineHeightNow
+    val nowStyle = com.shiyin.music.ui.components.body(fontSizeNow, weight, color)
+        .let { if (lhForStyle != null) it.copy(lineHeight = lhForStyle.sp) else it }
+    val tailStyle = com.shiyin.music.ui.components.body(termFontSizeSp, weight, tgtColor)
+        .let { if (termLineHeightSp != null) it.copy(lineHeight = termLineHeightSp.sp) else it }
+
+    // 省略号：进入前 0.35 程淡出；退出后 0.35 程淡入（p 从 1→0，同一公式）。
+    val ellipsisAlpha = if (!truncated) 0f else (1f - p / 0.35f).coerceIn(0f, 1f)
+    // 尾部：进入 0.4–0.9 渐显；退出 0.65–1.0 淡出（p 方向相反，公式同形）。
+    val tailAlpha = if (entering) ((p - 0.4f) / 0.5f).coerceIn(0f, 1f)
+    else ((p - 0.65f) / 0.35f).coerceIn(0f, 1f)
+
+    // M12：飞行期间始终一行（落点直接压到第 0 行）。
+    val forceSingleLine = com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_SINGLE_LINE)
+    val singleLineTermX = if (forceSingleLine) term.getLineLeft(0) else 0f
+    val singleLineTermY = if (forceSingleLine) term.getLineTop(0).toFloat() else 0f
+
+    // 段位置：前缀从卡片起飞、尾部在终态位置渐显。
+    var cumStartX = 0f
+    var cumTermX = 0f
+    val paintedYs = ArrayList<Int>()
+    val prefixPaint = ArrayList<FlyerPaint>()
+    val tailPaint = ArrayList<FlyerPaint>()
+    val firstPrefix = segs.firstOrNull { !it.tail }
+
+    segs.forEach { sg ->
+        val wTerm = measurer.measure(
+            androidx.compose.ui.text.AnnotatedString(sg.text),
+            style = termStyle, softWrap = false, maxLines = 1,
+        ).size.width.toFloat()
+        val tx0 = tgt.x + (if (forceSingleLine) singleLineTermX + cumTermX else sg.xTerm) - origin.x
+        val ty0 = tgt.y + (if (forceSingleLine) singleLineTermY else sg.yTerm) - origin.y
+        if (sg.tail) {
+            if (tailAlpha > 0.01f) {
+                paintedYs += (ty0 + origin.y).roundToInt()
+                tailPaint += FlyerPaint(tx0, ty0, sg)
+            }
+        } else {
+            val sx = src.x + cumStartX - origin.x
+            val sy = src.y - origin.y
+            var px = sx + (tx0 - sx) * p
+            var py = sy + (ty0 - sy) * p
+            if (label == "title" &&
+                com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_DETOUR)
+            ) {
+                // 三角形凸起：两端为 0、中点最大 60dp（两端必须为 0，否则 A1 的起终点连线歪斜）。
+                py += 60f * density.density * (1f - kotlin.math.abs(2f * p - 1f))
+            }
+            if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_LANDING_JUMP) && p >= 0.99f) {
+                py += 20f * density.density
+            }
+            paintedYs += (py + origin.y).roundToInt()
+            prefixPaint += FlyerPaint(px, py, sg, ellipsis = (sg === firstPrefix) && truncated)
+        }
+        cumTermX += wTerm
+        if (!sg.tail) cumStartX += sg.widthAtStart
+    }
+
+    // ── 5. 探针（画的就是这一帧的值）→ A11 / A2 / A1 / A5 ───────────────
+    val x0 = prefixPaint.firstOrNull()?.x ?: (src.x - origin.x)
+    val y0 = prefixPaint.firstOrNull()?.y ?: (src.y - origin.y)
+    val lhNow = lineHeightNow
     if (com.shiyin.music.ui.AnimProbe.enabled) {
         com.shiyin.music.ui.AnimProbe.record(
             "text:$label",
             mapOf(
-                "p" to progress,
-                "x" to x,
-                "y" to y,
-                "sx" to s,
-                "sy" to sy,
-                // 期望落点（终态锚点，不含任何注入）：A5"落地无突变"拿最后一帧 x/y 对它。
-                "ex" to (tgt.x - origin.x),
-                "ey" to (tgt.y - origin.y),
-                "fontSizeSp" to tgt.fontSizeSp,
+                "p" to p,
+                "x" to x0,
+                "y" to y0,
+                "sx" to (fontSizeNow / tgt.fontSizeSp).coerceAtLeast(0.01f),
+                "sy" to (
+                    if (lhNow != null && termLineHeightSp != null && termLineHeightSp > 0f)
+                        lhNow / termLineHeightSp
+                    else fontSizeNow / tgt.fontSizeSp
+                    ),
+                // 期望落点（终态第 0 行，不含注入）：A5"落地无突变"拿最后一帧 x/y 对它。
+                "ex" to (tgt.x + term.getLineLeft(0) - origin.x),
+                "ey" to (tgt.y + term.getLineTop(0) - origin.y),
+                // A11：与详情真实文字探针同口径（root 坐标）。
+                "exRoot" to (tgt.x + term.getLineLeft(0)),
+                "eyRoot" to (tgt.y + term.getLineTop(0)),
+                "fontSizeSp" to fontSizeNow,
+                "lineHeightSp" to (lhNow ?: -1f),
+                "termFontSizeSp" to termFontSizeSp,
+                "termLineHeightSp" to (termLineHeightSp ?: -1f),
+                "lineCount" to paintedYs.distinct().size.toFloat(),
+                "termLineCount" to term.lineCount.toFloat(),
+                "tw" to tgt.width,
+                "th" to tgt.height,
                 "color" to (
                     ((color.red * 255f).toInt() shl 16) or
                         ((color.green * 255f).toInt() shl 8) or
@@ -4959,31 +5109,31 @@ private fun TextFlyer(
             text,
         )
     }
-    // B：逐帧导出路径，供 8% 跳变检测（阶段：开始/中段/落定/返回）。
     com.shiyin.music.ui.Diag.d(
         "TextFlyer",
-        "$label t=${System.nanoTime()} p=$progress " +
-            "src=(${src.x.toInt()},${src.y.toInt()},${src.width.toInt()}x${src.height.toInt()}) " +
+        "$label p=$p src=(${src.x.toInt()},${src.y.toInt()},${src.width.toInt()}x${src.height.toInt()}) " +
             "tgt=(${tgt.x.toInt()},${tgt.y.toInt()},${tgt.width.toInt()}x${tgt.height.toInt()}) " +
-            "origin=(${origin.x.toInt()},${origin.y.toInt()}) " +
-            "now=(${x.roundToInt()},${y.roundToInt()}) sx=$s sy=$sy alpha=1",
+            "n=$n/${text.length} segs=${segs.size} lines=${term.lineCount} fs=$fontSizeNow",
     )
-    val style = com.shiyin.music.ui.components.body(tgt.fontSizeSp, weight, color)
-        .let { if (lineHeightSp != null) it.copy(lineHeight = lineHeightSp.sp) else it }
-    androidx.compose.material3.Text(
-        text,
-        style = style,
-        maxLines = maxLines,
-        softWrap = true,
-        modifier = Modifier
-            .width(with(LocalDensity.current) { widthPx.toDp() })
-            .offset { androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()) }
-            .graphicsLayer {
-                scaleX = s
-                scaleY = sy
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-            },
-    )
+    // ── 6. 单段绘制（每段独立 offset，不整体缩放）────────────────────────
+    prefixPaint.forEach { pc ->
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(pc.x.roundToInt(), pc.y.roundToInt()) }) {
+            Row {
+                androidx.compose.material3.Text(pc.seg.text, style = nowStyle, softWrap = false, maxLines = 1)
+                if (pc.ellipsis) {
+                    androidx.compose.material3.Text(
+                        "…", style = nowStyle, maxLines = 1,
+                        modifier = Modifier.graphicsLayer { alpha = ellipsisAlpha },
+                    )
+                }
+            }
+        }
+    }
+    tailPaint.forEach { pc ->
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(pc.x.roundToInt(), pc.y.roundToInt()) }) {
+            androidx.compose.material3.Text(pc.seg.text, style = tailStyle, softWrap = false, maxLines = 1)
+        }
+    }
 }
 
 /**

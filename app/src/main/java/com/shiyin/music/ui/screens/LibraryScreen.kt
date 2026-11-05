@@ -1197,21 +1197,49 @@ internal fun PlaylistDetail(
         }
         // 歌单名
         item {
+            val plAvailWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
+                (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 40.dp).toPx()
+            }
+            val plLineHeightSp = 34f
+            val lc = remember { intArrayOf(0) }
+            val tBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
             val titleMod = if (overlay != null) Modifier
-                .graphicsLayer { alpha = if (overlay.titleHidden) 0f else 1f }
+                .graphicsLayer {
+                    alpha = if (overlay.titleHidden) 0f else 1f
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "detail:title",
+                            mapOf(
+                                "fontSizeSp" to 30f,
+                                "lineHeightSp" to plLineHeightSp,
+                                "lineCount" to lc[0].toFloat(),
+                                "alpha" to alpha,
+                                "x" to tBounds[0], "y" to tBounds[1],
+                                "w" to tBounds[2], "h" to tBounds[3],
+                            ),
+                        )
+                    }
+                }
                 .onGloballyPositioned { coords ->
                     val b = coords.boundsInRoot()
+                    tBounds[0] = b.left; tBounds[1] = b.top; tBounds[2] = b.width; tBounds[3] = b.height
                     overlay.onTitleAnchor(
-                        com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 30f)
+                        com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 30f,
+                            lineHeightSp = plLineHeightSp,
+                            maxLines = 3,
+                            availWidthPx = plAvailWidth,
+                        )
                     )
                 }
             else Modifier
             Text(
                 pl.name,
-                style = body(30f, FontWeight.SemiBold, c.text).copy(lineHeight = 34.sp),
-                maxLines = 2,
+                style = body(30f, FontWeight.SemiBold, c.text).copy(lineHeight = plLineHeightSp.sp),
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = titleMod,
+                onTextLayout = { lc[0] = it.lineCount },
             )
         }
         // 副标题
@@ -1712,22 +1740,51 @@ internal fun AlbumDetail(
             // 副作用(仍一行),长名按需换行不截尾。
             // 2026-10-30：标题字体统一为 Figtree SemiBold（与首页卡片同字族同字重）。
             // 覆盖层里标题由独立文字飞行层承载，这里只负责测量锚点与飞行期间隐藏。
+            // 2026-11：终态改用 maxLines=3（长名 2–3 行），并把**真实**行高与可用宽度
+            // 一并交给飞行层做一次终态测量 —— 否则飞行体与真实标题的换行/行高不一致，
+            // 落地交接会跳。
+            val titleLineHeightSp = titleSize * 1.15f
+            val lc = remember { intArrayOf(0) }
+            val tBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
             val titleMod = if (overlay != null) Modifier
-                .graphicsLayer { alpha = if (overlay.titleHidden) 0f else 1f }
+                .graphicsLayer {
+                    alpha = if (overlay.titleHidden) 0f else 1f
+                    // A11：真实标题的终态参数（每帧记录，alpha 变化不依赖布局回调）。
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "detail:title",
+                            mapOf(
+                                "fontSizeSp" to titleSize,
+                                "lineHeightSp" to titleLineHeightSp,
+                                "lineCount" to lc[0].toFloat(),
+                                "alpha" to alpha,
+                                "x" to tBounds[0], "y" to tBounds[1],
+                                "w" to tBounds[2], "h" to tBounds[3],
+                            ),
+                        )
+                    }
+                }
                 .onGloballyPositioned { coords ->
                     val b = coords.boundsInRoot()
+                    tBounds[0] = b.left; tBounds[1] = b.top; tBounds[2] = b.width; tBounds[3] = b.height
                     overlay.onTitleAnchor(
-                        com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, titleSize)
+                        com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, titleSize,
+                            lineHeightSp = titleLineHeightSp,
+                            maxLines = 3,
+                            availWidthPx = availWidthPx,
+                        )
                     )
                 }
             else Modifier
             Text(
                 first.album,
                 style = body(titleSize, FontWeight.SemiBold, c.text)
-                    .copy(lineHeight = (titleSize * 1.15f).sp),
-                maxLines = 2,
+                    .copy(lineHeight = titleLineHeightSp.sp),
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = titleMod,
+                onTextLayout = { lc[0] = it.lineCount },
             )
         }
         // 12: artist name — clickable (7-C). Use goArtistOf so multi-artist
@@ -1755,12 +1812,39 @@ internal fun AlbumDetail(
                 val artistColor = if (overlay != null)
                     androidx.compose.ui.graphics.lerp(c.n600, c.a700, vm.detailArtistColorProgress)
                 else c.a700
+                val artistAvailWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 40.dp).toPx()
+                }
+                val artistLc = remember { intArrayOf(0) }
+                val artistBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
                 val artistShared = if (overlay != null) Modifier
-                    .graphicsLayer { alpha = if (overlay.artistHidden) 0f else 1f }
+                    .graphicsLayer {
+                        alpha = if (overlay.artistHidden) 0f else 1f
+                        if (com.shiyin.music.ui.AnimProbe.enabled) {
+                            com.shiyin.music.ui.AnimProbe.record(
+                                "detail:artist",
+                                mapOf(
+                                    "fontSizeSp" to 16f,
+                                    "lineHeightSp" to -1f,
+                                    "lineCount" to artistLc[0].toFloat(),
+                                    "alpha" to alpha,
+                                    "x" to artistBounds[0], "y" to artistBounds[1],
+                                    "w" to artistBounds[2], "h" to artistBounds[3],
+                                ),
+                            )
+                        }
+                    }
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
+                        artistBounds[0] = b.left; artistBounds[1] = b.top
+                        artistBounds[2] = b.width; artistBounds[3] = b.height
                         overlay.onArtistAnchor(
-                            com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 16f)
+                            com.shiyin.music.ui.TextAnchor(
+                                b.left, b.top, b.width, b.height, 16f,
+                                lineHeightSp = null,
+                                maxLines = 1,
+                                availWidthPx = artistAvailWidth,
+                            )
                         )
                     }
                 else Modifier
@@ -1775,6 +1859,7 @@ internal fun AlbumDetail(
                         modifier = artistShared.then(artistClick),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { artistLc[0] = it.lineCount },
                     )
                 }
                 if (overlay != null && !overlay.artistFlies) {
@@ -2841,15 +2926,20 @@ internal fun ArtistDetail(
             contentAlignment = Alignment.CenterStart,
         ) {
             if (overlay?.pageActive != false) {
+            // 2026-11：长名终态允许 2–3 行（文字飞行按真实换行分段）；短名仍是一行。
+            val artistTitleLc = remember { intArrayOf(0) }
+            val artistTitleAvailW = with(density) { (screenW - 28.dp.toPx()) }
+            val artistTitleLineHeightSp = expandedFontSize * 1.1f
+            val artistTitleBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
             Text(
                 name,
                 color = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = expandedFontSize.sp,
-                lineHeight = (expandedFontSize * 1.1f).sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Visible,
+                lineHeight = artistTitleLineHeightSp.sp,
+                maxLines = 3,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Start,
                 modifier = Modifier
                     .onGloballyPositioned { coords ->
@@ -2857,6 +2947,10 @@ internal fun ArtistDetail(
                         if (cx > 0f) titleExpandedCenterX = cx
                         if (overlay != null) {
                             val b = coords.boundsInRoot()
+                            artistTitleBounds[0] = b.left
+                            artistTitleBounds[1] = b.top
+                            artistTitleBounds[2] = b.width
+                            artistTitleBounds[3] = b.height
                             // 标题的「视觉位置」= 布局位 + 折叠位移。滚动到顶部栏时若仍旧报展开位,
                             // 返回飞行会落到页面中部、再瞬移到顶栏（半透明大字残影）。
                             val p = collapseProgress
@@ -2866,6 +2960,9 @@ internal fun ArtistDetail(
                             overlay.onTitleAnchor(
                                 com.shiyin.music.ui.TextAnchor(
                                     b.left + dx, b.top + dy, b.width, b.height, expandedFontSize,
+                                    lineHeightSp = artistTitleLineHeightSp,
+                                    maxLines = 3,
+                                    availWidthPx = artistTitleAvailW,
                                 )
                             )
                         }
@@ -2874,16 +2971,33 @@ internal fun ArtistDetail(
                         alpha = (if (overlay?.titleHidden == true) 0f else 1f) *
                             (overlay?.contentAlpha ?: 1f)
                         val p = collapseProgress
-                        translationY = (titleCollapsedCenterY - titleExpandedCenterY) * p
+                        val tx = if (titleExpandedCenterX > 0f) (screenW / 2f - titleExpandedCenterX) * p else 0f
+                        val ty = (titleCollapsedCenterY - titleExpandedCenterY) * p
+                        if (overlay != null && com.shiyin.music.ui.AnimProbe.enabled) {
+                            com.shiyin.music.ui.AnimProbe.record(
+                                "detail:title",
+                                mapOf(
+                                    "fontSizeSp" to expandedFontSize,
+                                    "lineHeightSp" to artistTitleLineHeightSp,
+                                    "lineCount" to artistTitleLc[0].toFloat(),
+                                    "alpha" to alpha,
+                                    "x" to artistTitleBounds[0] + tx,
+                                    "y" to artistTitleBounds[1] + ty,
+                                    "w" to artistTitleBounds[2], "h" to artistTitleBounds[3],
+                                ),
+                            )
+                        }
+                        translationY = ty
                         // v1.2.1: titleExpandedCenterX 未测量(≤0,首帧/onGloballyPositioned 未触发)时
                         // 不平移——否则 translationX=screenW/2*p 会把标题左边缘推到屏幕中线,
                         // 右半截被外层 clipToBounds 裁切(短名如 HOYO-Mix 末尾 x 丢失即此因)。
-                        translationX = if (titleExpandedCenterX > 0f) (screenW / 2f - titleExpandedCenterX) * p else 0f
+                        translationX = tx
                         // animation.core 的 Float lerp 是 internal 不可访问,手写等价插值: 1+(target-1)*p
                         val s = 1f + (titleScale - 1f) * p
                         scaleX = s
                         scaleY = s
                     },
+                onTextLayout = { artistTitleLc[0] = it.lineCount },
             )
             }
         }

@@ -425,4 +425,75 @@ class MatrixTest {
         val endHasCover = coverBlocks(rec.frames.last(), Fixtures.COVER).any { it.w >= 400 && it.h >= 400 }
         report("E11", "exit", mapOf("末帧大封面" to if (endHasCover) "退出后仍有大封面块" else null))
     }
+
+    // ── A11 长名文字飞行（专辑页 2–3 行）────────────────────────────
+    @Test
+    fun a11_longNameFlight() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(m.albumTitle) ?: run {
+            println("MATRIX[A11] 红：视口内找不到长名专辑行"); return
+        }
+        val rec = MotionRecorder(rule, out, "A11", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        val enterEnd = enter(v, rec) { row.performClick() }
+        val a11Enter = assertHandoff(rec, "text:title", "detail:title")
+        val a11EnterN = rec.series("text:title").size + rec.series("detail:title").size
+        report("A11", "enter", mapOf(
+            "A11交接" to a11Enter,
+            "A2" to assertText("title", rec, "text:title"),
+        ))
+        println("MATRIX[A11] enter 样本 飞行=${rec.series("text:title").size} 详情=${rec.series("detail:title").size}")
+        val exitBase = exit(v, rec)
+        rec.end()
+        val a11Exit = assertHandoff(rec, "text:title", "detail:title")
+        val a11ExitN = rec.series("text:title").size + rec.series("detail:title").size
+        report("A11", "exit", mapOf(
+            "A11交接" to a11Exit,
+            "A5" to assertLanding(rec, "text:title"),
+        ))
+        println("MATRIX[A11] exit 样本 飞行=${rec.series("text:title").size} 详情=${rec.series("detail:title").size} 总样本=$a11EnterN+$a11ExitN")
+    }
+
+    // ── A11 短名对照（不截断，仍必须零跳变）────────────────────────────
+    @Test
+    fun a11_shortNameFlight() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        // 把长名改回原短名：A11 短名对照要求卡片与详情都不截断。
+        if (Fixtures.savedShortName.isNotBlank() && Fixtures.longNameAlbumId != 0L) {
+            kotlinx.coroutines.runBlocking {
+                com.shiyin.music.data.db.AppDatabase.get(ctx).dao().upsertAlbumInfoOverride(
+                    com.shiyin.music.data.db.AlbumInfoOverrideEntity(
+                        albumId = Fixtures.longNameAlbumId,
+                        albumName = Fixtures.savedShortName,
+                        coverUri = "",
+                    )
+                )
+            }
+            com.shiyin.music.ui.components.ArtCache.invalidateAlbum(ctx, Fixtures.longNameAlbumId)
+            rule.waitForIdle()
+        }
+        val shortTitle = Fixtures.savedShortName.ifBlank { m.albumTitle }
+        rule.runOnUiThread { v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(shortTitle) ?: run {
+            println("MATRIX[A11短名] 红：视口内找不到短名专辑行"); return
+        }
+        val rec = MotionRecorder(rule, out, "A11short", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        val enterEnd = enter(v, rec) { row.performClick() }
+        report("A11短名", "enter", mapOf(
+            "A11交接" to assertHandoff(rec, "text:title", "detail:title"),
+            "A2" to assertText("title", rec, "text:title"),
+        ))
+        val exitBase = exit(v, rec)
+        rec.end()
+        report("A11短名", "exit", mapOf(
+            "A11交接" to assertHandoff(rec, "text:title", "detail:title"),
+            "A5" to assertLanding(rec, "text:title"),
+        ))
+    }
 }

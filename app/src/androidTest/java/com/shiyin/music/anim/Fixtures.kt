@@ -45,6 +45,20 @@ object Fixtures {
     const val PLAYLIST_ID = "fixture_pl"
     const val PLAYLIST_NAME = "FIXTURE 歌单"
 
+    /**
+     * A11 长名夹具：首页卡片上省略、详情页 2–3 行的专辑名。
+     *
+     * 通过 album_info_override.albumName 把曲数第二多的专辑**改名**（显示层覆盖，
+     * 与用户手动改名同一条链路），让 A11/E1 有"卡片一行放不下、详情页换行"的输入。
+     */
+    const val LONG_NAME = "help ever hurt never 趣味小常识极长的专辑名称测试用例二三行"
+
+    /** A11 对照组：短名（卡片和详情都不截断）。原专辑名回填用。 */
+    var savedShortName: String = ""
+        private set
+    var longNameAlbumId: Long = 0L
+        private set
+
     data class Marker(
         val albumId: Long,
         val albumKey: String,
@@ -112,6 +126,17 @@ object Fixtures {
             // 这是实测出来的：只写 album_art_cache 时详情显示的仍是内嵌真实封面）。
             dao.upsertAlbumInfoOverride(AlbumInfoOverrideEntity(albumId = albumId, coverUri = coverUrl))
             if (album2First != null) {
+                // A11：主专辑显示层改成超长名（coverUri 不动，封面还是纯色品红）。
+                // 只在第一次铺夹具时保存原短名，避免二次 seed 把 LONG_NAME 当短名存进去。
+                if (savedShortName.isEmpty()) savedShortName = albumTitle
+                longNameAlbumId = albumId
+                dao.upsertAlbumInfoOverride(
+                    AlbumInfoOverrideEntity(
+                        albumId = albumId,
+                        albumName = LONG_NAME,
+                        coverUri = coverUrl,
+                    )
+                )
                 dao.upsertAlbumInfoOverride(
                     AlbumInfoOverrideEntity(albumId = album2First.albumId, coverUri = cover2Url)
                 )
@@ -134,8 +159,8 @@ object Fixtures {
 
         return Marker(
             albumId = albumId,
-            albumKey = albumKeyOf(albumTitle, artistName, albumId),
-            albumTitle = albumTitle,
+            albumKey = albumKeyOf(LONG_NAME, artistName, albumId),
+            albumTitle = LONG_NAME,
             artistName = artistName,
             playlistId = PLAYLIST_ID,
             trackIds = plTracks.map { it.id },

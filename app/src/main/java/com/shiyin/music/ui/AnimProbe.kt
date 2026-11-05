@@ -87,6 +87,10 @@ object AnimProbe {
     const val INJ_RESIDUAL = 1 shl 8
     /** M10 屏外退出时把封面夹回屏幕边缘 → 应被 A10 抓到。 */
     const val INJ_CLAMP_EDGE = 1 shl 9
+    /** M11 文字飞行终态字号比真实标题小 8% → 应被 A11 抓到。 */
+    const val INJ_TERMINAL_FONT_SMALL = 1 shl 10
+    /** M12 飞行期间始终排成一行、落地才换行 → 应被 A11 抓到。 */
+    const val INJ_SINGLE_LINE = 1 shl 11
 
     fun has(mask: Int): Boolean = injection and mask != 0
 }

@@ -91,6 +91,8 @@ class InjectionSelfCheckTest {
         val a3 = assertStaggerEnter(rec, tolFrames = 4)
         val a5 = assertLanding(rec, "text:title")
         val a6 = assertSingleCover("cover", rec, Fixtures.COVER, 0, rec.frames.size - 1)
+        val a11 = assertHandoff(rec, "text:title", "detail:title")
+        val a11n = rec.series("text:title").size + rec.series("detail:title").size
         val hits = buildList {
             if (a1 != null) add("A1封面")
             if (a1t != null) add("A1文字")
@@ -98,10 +100,12 @@ class InjectionSelfCheckTest {
             if (a3 != null) add("A3")
             if (a5 != null) add("A5")
             if (a6 != null) add("A6")
+            if (a11 != null) add("A11")
         }
         println(
             "INJ[$name] 抓到=$hits${if (hits.isEmpty()) " **没抓到**" else ""}\n" +
-                "     A1封面=$a1\n     A1文字=$a1t\n     A2=$a2\n     A3=$a3\n     A5=$a5\n     A6=$a6"
+                "     A1封面=$a1\n     A1文字=$a1t\n     A2=$a2\n     A3=$a3\n     A5=$a5\n     A6=$a6\n" +
+                "     A11=$a11 (样本=$a11n)"
         )
     }
 
@@ -113,6 +117,8 @@ class InjectionSelfCheckTest {
     @Test fun m5_landingJump() = bootAndOpen("M5 落地交接突变20dp", AnimProbe.INJ_LANDING_JUMP)
     @Test fun m6_otherRowAlpha0() = bootAndOpenArtist("M6 进入时别行被隐藏", AnimProbe.INJ_OTHER_ROW_ALPHA0)
     @Test fun m7_photoAboveButtons() = bootAndOpenArtist("M7 写真压到按钮之上", AnimProbe.INJ_PHOTO_ABOVE_BUTTONS)
+    @Test fun m11_terminalFontSmall() = bootAndOpen("M11 终态字号小8%", AnimProbe.INJ_TERMINAL_FONT_SMALL)
+    @Test fun m12_singleLine() = bootAndOpen("M12 飞行期间单行落地才换行", AnimProbe.INJ_SINGLE_LINE)
 
     // ── M8/M9/M10：退出一侧（需要跑完整"进入→退出"）───────────────
     private fun bootSeedRow(): Pair<MainViewModel, androidx.compose.ui.test.SemanticsNodeInteraction>? {
