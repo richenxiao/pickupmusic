@@ -4401,7 +4401,9 @@ private fun DetailOverlayHost(
             detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
             flyerEntering = false
             kotlinx.coroutines.coroutineScope {
-                if (srcT != null && tgtTitle != null) {
+                // 宽度/高度为 0 = 该行已被滚出视野（dispose 时清零）→ 同 id 元素不存在，
+                // 不拿陈旧锚点伪装飞行，只随整层淡出。
+                if (srcT != null && tgtTitle != null && tgtTitle!!.width > 0f && tgtTitle!!.height > 0f) {
                     vm.detailTextHiddenKey = closing.flightKey
                     titleProgress.snapTo(1f)
                     showTitleFlyer = true
@@ -4410,7 +4412,7 @@ private fun DetailOverlayHost(
                         showTitleFlyer = false
                     }
                 }
-                if (srcA != null && tgtArtist != null) {
+                if (srcA != null && tgtArtist != null && tgtArtist!!.width > 0f && tgtArtist!!.height > 0f) {
                     vm.detailArtistTextHiddenKey = closing.flightKey
                     artistProgress.snapTo(1f)
                     showArtistFlyer = true
@@ -4560,7 +4562,7 @@ private fun DetailOverlayHost(
     // 必须放在 `shown == null` 的 early return **之前** —— M9 要证明的就是"退出结束后还有残留"。
     if (com.shiyin.music.ui.AnimProbe.enabled) {
         if (m9Frames > 0 && com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_RESIDUAL)) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().zIndex(100f)) {
                 Box(
                     Modifier.align(Alignment.BottomEnd).padding(24.dp).size(120.dp)
                         .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))
@@ -4568,7 +4570,7 @@ private fun DetailOverlayHost(
             }
         }
         if (m10Frames > 0 && com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_CLAMP_EDGE)) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().zIndex(100f)) {
                 Box(
                     Modifier.align(Alignment.TopCenter).size(120.dp)
                         .background(androidx.compose.ui.graphics.Color(com.shiyin.music.ui.AnimProbe.injectColor))

@@ -449,20 +449,35 @@ fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float
 fun assertOffscreenExit(rec: MotionRecorder, argb: Int, exitBase: Int): String? {
     val pos = rec.series("detail:coverPos").filter { it.frame <= exitBase }.lastOrNull()
         ?: return "A10 没有 detail:coverPos 探针记录"
-    val top = pos.values["top"] ?: return "A10 探针缺 top"
-    val bottom = pos.values["bottom"] ?: return "A10 探针缺 bottom"
     val h = rec.frames.first().height.toFloat()
-    val centre = (top + bottom) / 2f
-    if (centre in 0f..h) {
-        return "A10 退出开始时封面中心 y=%.0f 仍在屏内（0..%.0f）—— 起点被夹住".format(centre, h)
+    // 元素存在性：滚出视野被 LazyColumn 回收后，同 id 元素**不存在**——按规则允许整层淡出。
+    val present = rec.series("detail:coverPresent").filter { it.frame <= exitBase }.lastOrNull()
+        ?.values?.get("present") ?: 0f
+    if (present > 0.5f) {
+        val top = pos.values["top"] ?: return "A10 探针缺 top"
+        val bottom = pos.values["bottom"] ?: return "A10 探针缺 bottom"
+        val centre = (top + bottom) / 2f
+        if (centre in 0f..h) {
+            return "A10 退出开始时封面中心 y=%.0f 仍在屏内（0..%.0f）—— 起点被夹住".format(centre, h)
+        }
     }
-
+    // 元素不存在时允许淡出，但**不允许伪造一个贴边的封面块**（M10 夹边注入仍须被抓到）。
     val from = exitBase + 1
     val to = exitBase + 2
-    for (f in from..to) {
-        if (f >= rec.frames.size) break
-        val edge = coverBlocksHue(rec.frames[f], argb).firstOrNull { it.top < 20 || it.bottom > rec.frames[f].height - 20 }
-        if (edge != null) return "A10 第${f}帧封面被夹在屏幕边缘 $edge"
+    if (present > 0.5f) {
+        for (f in from..to) {
+            if (f >= rec.frames.size) break
+            val edge = coverBlocksHue(rec.frames[f], argb).firstOrNull { it.top < 20 || it.bottom > rec.frames[f].height - 20 }
+            if (edge != null) return "A10 第${f}帧封面被夹在屏幕边缘 $edge"
+        }
+    } else {
+        // 元素已被回收（整体淡出）：退场前 10 帧内**不允许出现任何**同色封面块。
+        // 正常淡出时这一窗口里没有封面；M10 伪造的夹边块时序可能晚 1–2 帧，不能只看 +1/+2。
+        val end = minOf(exitBase + 10, rec.frames.size - 1)
+        for (f in from..end) {
+            val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }
+            if (b != null) return "A10 第${f}帧元素已不存在却画出了封面块 $b（伪造/夹边）"
+        }
     }
 
     val later = (exitBase + 3 until rec.frames.size).mapNotNull { f ->

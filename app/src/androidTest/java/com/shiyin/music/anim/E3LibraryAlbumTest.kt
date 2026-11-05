@@ -4,7 +4,10 @@ import android.Manifest
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -126,5 +129,46 @@ class E3LibraryAlbumTest {
         val endBlocks = findBlocks(rec.frames.last(), Fixtures.COVER)
         println("SPIKE-E3 exit 末帧封面=$endBlocks （期望回到列表行附近，或已消失）")
         println("SPIKE-E3 framesAt=$out")
+    }
+
+    /** X2：大封面滚出视野后再返回 —— 必须仍正常关闭（A10 的正向对照）。 */
+    @Test
+    fun x2_scrollOutThenExit() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(m.albumTitle) ?: run {
+            println("SPIKE-E3X2 SKIP: 视口内找不到 '${m.albumTitle}'")
+            return
+        }
+        val rec = MotionRecorder(rule, out, "E3X2")
+        rec.begin()
+        row.performClick()
+        rec.step(2)
+        var n = 0
+        while (v.detailBusy && n < 150) { rec.step(1); n++ }
+        rec.step(5)
+        // 往下滚 3 次让大封面出视野。
+        repeat(3) {
+            rule.onRoot().performTouchInput { swipeUp(startY = 1200f, endY = 300f) }
+            rec.step(12)
+        }
+        val coverGone = coverBlocks(rec.frames.last(), Fixtures.COVER).none { it.w >= 300 && it.h >= 300 }
+        println("SPIKE-E3X2 滚动后大封面已移出视野=$coverGone")
+        val exitBase = rec.frames.size
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec.step(3)
+        var k = 0
+        while (v.detailBusy && k < 200) { rec.step(1); k++ }
+        rec.step(30)
+        rec.end()
+        val closed = v.openedDetail == null
+        val a10 = assertOffscreenExit(rec, Fixtures.COVER, exitBase)
+        println(
+            "MATRIX[E3] X2=${if (coverGone && closed && a10 == null) "绿" else "红"} " +
+                "滚动生效=${if (coverGone) "ok" else "未滚出"} 返回生效=${if (closed) "ok" else "未关闭"} A10=$a10 " +
+                "样本=${rec.series("detail:coverPos").size}"
+        )
     }
 }

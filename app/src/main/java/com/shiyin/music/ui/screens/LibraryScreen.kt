@@ -1197,6 +1197,13 @@ internal fun PlaylistDetail(
         }
         // 歌单名
         item {
+            // 退出时若本行已被滚出视野（LazyColumn 回收），同 id 元素**不存在**：
+            // 按规则只能整体淡出，不能拿陈旧锚点伪装飞行。dispose 时把锚点清零。
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose {
+                    overlay?.onTitleAnchor(com.shiyin.music.ui.TextAnchor(0f, 0f, 0f, 0f, 0f))
+                }
+            }
             val plAvailWidth = with(androidx.compose.ui.platform.LocalDensity.current) {
                 (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 40.dp).toPx()
             }
@@ -1602,6 +1609,14 @@ internal fun AlbumDetail(
         // **固定黑/白**填充（随主题；需求方明确不要取色填充——"取色反而不好看"）；
         // 开关开 → 按原始比例完整显示（钳 0.5~2.0），不再锁 1:1 裁两侧。
         item {
+            // 封面元素存在性（A10）：滚出视野被回收时明确记 0，检测器据此区分
+            // "起点在屏外（该飞）" 与 "元素不存在（可整层淡出）"，避免拿陈旧位置误判夹边。
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                com.shiyin.music.ui.AnimProbe.record("detail:coverPresent", mapOf("present" to 1f))
+                onDispose {
+                    com.shiyin.music.ui.AnimProbe.record("detail:coverPresent", mapOf("present" to 0f))
+                }
+            }
             // 播放页入口：详情大封面跟随来源曲目（合集/albumId≤0 两端同图）。
             val coverTrack = overlay?.coverTrackId?.let { vm.trackById(it) } ?: first
             val art = rememberAlbumArt(coverTrack, 320.dp)
@@ -1725,6 +1740,12 @@ internal fun AlbumDetail(
         // 缩到能一行的字号(下限 20sp,再小失了标题气质);连 20sp 都要两行 → 允许
         // 两行、仍给 20sp。CJK≈1em/latin≈0.6em 估宽(与歌手页同法),0.92 安全系数。
         item {
+            // 滚出视野被回收 = 同 id 元素不存在：清零锚点，退出只做整体淡出。
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose {
+                    overlay?.onTitleAnchor(com.shiyin.music.ui.TextAnchor(0f, 0f, 0f, 0f, 0f))
+                }
+            }
             val availWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) {
                 // LazyColumn 内容宽 = 屏宽 - 2*20dp(start/end padding)
                 (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 40.dp).toPx()
@@ -1795,6 +1816,12 @@ internal fun AlbumDetail(
         // v1.3.6: 日期行不再紧贴歌手名——下移 10dp,落在歌手名与播放按钮行的中间
         // 呼吸位(定调"挨得太紧,往下一点才协调")。
         item {
+            // 歌手行被滚出视野回收 = 同 id 元素不存在：退出不飞，清零锚点。
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose {
+                    overlay?.onArtistAnchor(com.shiyin.music.ui.TextAnchor(0f, 0f, 0f, 0f, 0f))
+                }
+            }
             Column {
                 // 2026-10-28：**不能再用 `first.artist`** —— 那是「第 1 首曲目的原始作者串」，
                 // 里面带着 feat 客串。用户实测专辑「趣味小常识」：第 1 首是
