@@ -94,7 +94,10 @@ fun assertCoverFlyerReal(
     val missing = ArrayList<Int>()
     for (f in from..to) {
         if (f !in rec.frames.indices) break
-        val bs = findBlocks(rec.frames[f], argb, tol = 72).filter { it.w >= minSide && it.h >= minSide }
+        // tol 与 area 门槛跟 A6/coverBlocks 保持同一口径，否则并集 bbox 会把边缘抗锯齿
+        // 像素也算进来、比探针滞后（实测 tol=72 时 E1/E4 帧 4→5 位移差 36–55px）。
+        val bs = findBlocks(rec.frames[f], argb, tol = 48)
+            .filter { it.w >= minSide && it.h >= minSide && it.area >= 900 }
         if (bs.isEmpty()) { missing += f; continue }
         val l = bs.minOf { it.left }; val t = bs.minOf { it.top }
         val r = bs.maxOf { it.right }; val b = bs.maxOf { it.bottom }
