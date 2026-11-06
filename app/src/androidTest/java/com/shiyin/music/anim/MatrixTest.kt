@@ -18,6 +18,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import kotlin.math.roundToInt
 import com.shiyin.music.MainActivity
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.Tab
@@ -1206,14 +1207,46 @@ class MatrixTest {
         return Triple(v, m, "home_album_home-daily-${m.album2Key}")
     }
 
-    /** 封面块面积首次明显增大的帧（= 起飞帧）；找不到返回 -1。 */
-    private fun liftFrame(rec: MotionRecorder, argb: Int, from: Int): Int {
-        for (f in (from + 1) until rec.frames.size) {
-            val a = coverBlocksHue(rec.frames[f - 1], argb).maxByOrNull { it.area }?.area ?: 0
-            val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }?.area ?: 0
-            if (b > a + 200) return f
+    /**
+     * 起飞帧 = 手写飞行层**实际绘制矩形**首次变化的帧；无样本返回 -1（= 盲区，判红）。
+     *
+     * 不能用色块面积/位置：这一组夹具的封面主色与首页大图/页面底色同色，
+     * 色块跟踪会锁到大图（实测 560×592 的整块页面区域，封面动了它不动）。
+     * 飞行层探针记录的是绘制用的真实矩形，和文字侧的 "p" 探针同源，可逐帧对齐。
+     */
+    private fun liftFrame(rec: MotionRecorder, from: Int): Int {
+        val t = probeCoverTrace(rec)
+        val base = t.firstOrNull { it.frame >= from } ?: return -1
+        for (c in t) {
+            if (c.frame <= from) continue
+            if (kotlin.math.abs(c.cx - base.cx) > 2 ||
+                kotlin.math.abs(c.cy - base.cy) > 2 ||
+                kotlin.math.abs(c.w - base.w) > 2
+            ) return c.frame
         }
         return -1
+    }
+
+    /** 手写飞行层（flight:cover）逐帧矩形 → CoverTrace，供 A12/A14 用。 */
+    private fun probeCoverTrace(rec: MotionRecorder): List<com.shiyin.music.anim.CoverTrace> {
+        val ls = rec.value("flight:cover", "l").toMap()
+        val ts = rec.value("flight:cover", "t").toMap()
+        val rs = rec.value("flight:cover", "r").toMap()
+        val bs = rec.value("flight:cover", "b").toMap()
+        return ls.keys.sorted().mapNotNull { f ->
+            val l = ls[f] ?: return@mapNotNull null
+            val tp = ts[f] ?: return@mapNotNull null
+            val r = rs[f] ?: return@mapNotNull null
+            val b = bs[f] ?: return@mapNotNull null
+            com.shiyin.music.anim.CoverTrace(
+                f,
+                (r - l).roundToInt(),
+                (b - tp).roundToInt(),
+                (l + r) / 2f,
+                (tp + b) / 2f,
+                ((r - l) * (b - tp)).roundToInt(),
+            )
+        }
     }
 
     /** D2 页面闪烁：点下到起飞这段，不得出现空白帧、不得有闪烁尖峰、点下到起飞 ≤2 帧。 */
@@ -1231,7 +1264,7 @@ class MatrixTest {
         val clickFrame = rec.frames.size
         rawClick(pt.first, pt.second)
         rec.step(50)
-        val lift = liftFrame(rec, Fixtures.COVER2, clickFrame)
+        val lift = liftFrame(rec, clickFrame)
         rec.end()
         val w = rec.frames.last().width
         val h = rec.frames.last().height
@@ -1264,7 +1297,7 @@ class MatrixTest {
         report("D3", "font", mapOf(
             "A2 字号单调无突变" to assertText("title", rec, "text:title"),
             "A12 与封面同步" to assertSyncCoverText(
-                "D3", coverTrace(rec, Fixtures.COVER2, 0, rec.frames.size - 1),
+                "D3", probeCoverTrace(rec),
                 mapOf("text:title" to pText),
             ),
         ))

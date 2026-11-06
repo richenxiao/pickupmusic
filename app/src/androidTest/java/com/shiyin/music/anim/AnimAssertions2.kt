@@ -65,12 +65,43 @@ object AnimRef {
 data class CoverTrace(val frame: Int, val w: Int, val h: Int, val cx: Float, val cy: Float, val area: Int)
 
 /** 逐帧取"最大的一块该色封面"（hue 通道，抗遮罩叠色）。 */
-fun coverTrace(rec: MotionRecorder, argb: Int, from: Int, to: Int, minSide: Int = 40): List<CoverTrace> {
+fun coverTrace(
+    rec: MotionRecorder,
+    argb: Int,
+    from: Int,
+    to: Int,
+    minSide: Int = 40,
+    anchor: Pair<Float, Float>? = null,
+): List<CoverTrace> {
     val out = ArrayList<CoverTrace>()
+    var prevCx = Float.NaN
+    var prevCy = Float.NaN
+    var seeded = anchor == null
     for (f in from..to) {
         if (f !in rec.frames.indices) break
-        val b = coverBlocksHue(rec.frames[f], argb).filter { it.w >= minSide && it.h >= minSide }
-            .maxByOrNull { it.area } ?: continue
+        val cands = coverBlocksHue(rec.frames[f], argb).filter { it.w >= minSide && it.h >= minSide }
+        if (cands.isEmpty()) continue
+        // 有锚点：先锁定包含锚点（或离它最近）的块，之后按中心连续性跟踪。
+        // 只取"面积最大"会被同色的大图（首页大图 / 详情背景）带跑，飞行体在
+        // 早期几帧还小，就会被晚好几帧才认出来（D2/D3 假红）。
+        val b = if (!seeded) {
+            val a = anchor!!
+            cands.minByOrNull { c ->
+                val dx = maxOf(c.left - a.first, a.first - c.right, 0f)
+                val dy = maxOf(c.top - a.second, a.second - c.bottom, 0f)
+                dx * dx + dy * dy
+            }!!.also { seeded = true }
+        } else if (prevCx.isNaN()) {
+            cands.maxByOrNull { it.area }!!
+        } else {
+            cands.minByOrNull {
+                val dx = it.cx - prevCx
+                val dy = it.cy - prevCy
+                dx * dx + dy * dy
+            }!!
+        }
+        prevCx = b.cx
+        prevCy = b.cy
         out += CoverTrace(f, b.w, b.h, b.cx, b.cy, b.area)
     }
     return out

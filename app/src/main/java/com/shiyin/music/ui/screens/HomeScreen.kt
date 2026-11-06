@@ -91,20 +91,26 @@ private fun HomeAlbumEntry(
     // （包括没打开的）都会产生共享节点，未匹配的节点会在 overlay 层里被画到
     // 覆盖层之上（实测：F.T.W 的「龍胆紫」浮在详情日期行上）。
     val participates = vm.detailFlightKey == flightKey
-    val bounds = androidx.compose.animation.BoundsTransform { _, _ ->
-        tween(
-            com.shiyin.music.ui.theme.Motion.FlightMs,
-            easing = com.shiyin.music.ui.theme.Motion.Standard,
-        )
-    }
-    val coverMod = if (!participates) Modifier else with(sharedScope) {
+    val bounds = com.shiyin.music.ui.Flight.boundsTransform
+    val coverMod = (if (!participates) Modifier else with(sharedScope) {
         Modifier.sharedElementWithCallerManagedVisibility(
             rememberSharedContentState(key = com.shiyin.music.ui.homeCoverKey(flightKey)),
             visible = visible,
             boundsTransform = bounds,
             clipInOverlayDuringTransition = clip,
         )
-    }
+    }).then(
+        Modifier
+            // 统一飞行层接管期间藏起源封面（与详情端不同时可见）。
+            .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+            // 登记源封面矩形：点击那一刻的快照就是飞行起点（不等 sharedElement 注册）。
+            // 必须**所有卡片**都登记 —— 参与标记是在点击时才有值的，等它出现再测就晚了。
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInRoot()
+                val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+            }
+    )
     val titleMod = if (!participates) Modifier else Modifier
         .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         .onGloballyPositioned { coords ->

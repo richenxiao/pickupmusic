@@ -1197,6 +1197,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 详情列表是否正在滚动（滚动中共享元素不参与转场，避免反复形变）。 */
     var detailScrolling by mutableStateOf(false)
 
+    /**
+     * 手写飞行层（统一引擎）用的源封面矩形：参与转场的卡片自己按 flightKey 登记
+     * （root 坐标）。点击那一刻取快照当起点 —— 不走 Compose 共享元素的注册帧，
+     * 因此能跟文字在**同一帧**起飞（D2/D3）。
+     */
+    val flightSrcRects =
+        androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
+
+    /** 飞行层接管期间，源卡片/详情页要把静态封面藏起来（避免两处同时可见）。 */
+    var detailCoverHiddenKey by mutableStateOf<String?>(null)
+
+    /**
+     * 退出飞行的起终点**快照**：在 arm(退出) 那一刻拍下。
+     * 退出过程中详情页会撤占位、重排、共享元素回填动画 bounds，任何"实时读"的落点都会
+     * 在起飞第二帧变成源矩形（E4 实测跳 323px）——所以退出只认这份快照。
+     */
+    var flightExitFrom by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+    var flightExitTo by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+
     var detailSurfaceByTab by mutableStateOf<Map<Tab, Boolean>>(emptyMap())
     fun setDetailSurface(t: Tab, active: Boolean) {
         detailSurfaceByTab = detailSurfaceByTab + (t to active)

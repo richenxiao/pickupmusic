@@ -815,26 +815,29 @@ private fun MixedListRow(
     ) {
         // v3.0: playlist rows use the mosaic / chosen-album cover.
         if (item.mosaicForPid != null) {
-            if (participates) {
-                Box(
-                    Modifier.size(56.dp).then(
-                        with(outerSharedScope) {
+            Box(
+                Modifier.size(56.dp)
+                    .then(
+                        if (participates) with(outerSharedScope) {
                             Modifier.sharedElementWithCallerManagedVisibility(
                                 rememberSharedContentState(
                                     key = com.shiyin.music.ui.homeCoverKey(flightKey)
                                 ),
                                 visible = visible,
-                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                    tween(Motion.FlightMs, easing = Motion.Standard)
-                                },
+                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                                 clipInOverlayDuringTransition = outerClip,
                             )
-                        }
+                        } else Modifier
                     )
-                ) {
-                    PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
-                }
-            } else {
+                    // 统一飞行层：接管期间藏源封面；同时登记起点矩形（所有行都登记，
+                    // 参与标记要到点击那帧才有值）。
+                    .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                        if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+                    }
+            ) {
                 PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
             }
         } else if (item.cover != null && !item.isHeart) {
@@ -848,9 +851,7 @@ private fun MixedListRow(
                                 key = com.shiyin.music.ui.homeCoverKey(flightKey)
                             ),
                             visible = visible,
-                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                tween(Motion.FlightMs, easing = Motion.Standard)
-                            },
+                            boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                             clipInOverlayDuringTransition = outerClip,
                         ),
                     )
@@ -882,9 +883,7 @@ private fun MixedListRow(
                                     key = com.shiyin.music.ui.homeCoverKey(flightKey)
                                 ),
                                 visible = visible,
-                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                    tween(Motion.FlightMs, easing = Motion.Standard)
-                                },
+                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                                 clipInOverlayDuringTransition = outerClip,
                             )
                         } else Modifier
@@ -903,9 +902,7 @@ private fun MixedListRow(
                                     key = com.shiyin.music.ui.homeCoverKey(flightKey)
                                 ),
                                 visible = visible,
-                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                    tween(Motion.FlightMs, easing = Motion.Standard)
-                                },
+                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                                 clipInOverlayDuringTransition = outerClip,
                             )
                         } else Modifier
@@ -1003,9 +1000,7 @@ private fun MixedGridCell(
                                     key = com.shiyin.music.ui.homeCoverKey(flightKey)
                                 ),
                                 visible = visible,
-                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                    tween(Motion.FlightMs, easing = Motion.Standard)
-                                },
+                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                                 clipInOverlayDuringTransition = outerClip,
                             )
                         }
@@ -1026,9 +1021,7 @@ private fun MixedGridCell(
                                 key = com.shiyin.music.ui.homeCoverKey(flightKey)
                             ),
                             visible = visible,
-                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                tween(Motion.FlightMs, easing = Motion.Standard)
-                            },
+                            boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                             clipInOverlayDuringTransition = outerClip,
                         )
                     } else Modifier,
@@ -1046,9 +1039,7 @@ private fun MixedGridCell(
                                     key = com.shiyin.music.ui.homeCoverKey(flightKey)
                                 ),
                                 visible = visible,
-                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                    tween(Motion.FlightMs, easing = Motion.Standard)
-                                },
+                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                                 clipInOverlayDuringTransition = outerClip,
                             )
                         } else Modifier
@@ -1165,9 +1156,11 @@ internal fun PlaylistDetail(
                 // mosaic 拼接 —— 同一个歌单两副面孔。用户："应该也是爱心。" 这里补上
                 // 与列表侧**同一支** heartBrush()（不另画一套），底与图标一起换。
                 val isHeartPl = pid == "p3"
+                val rootView = androidx.compose.ui.platform.LocalView.current
                 Box(
                     with(sharedScope) {
                         Modifier.fillMaxWidth(0.75f).aspectRatio(1f)
+                            .graphicsLayer { alpha = if (overlay?.coverHidden == true) 0f else 1f }
                             .then(
                                 if (overlay != null)
                                     Modifier.sharedElementWithCallerManagedVisibility(
@@ -1177,7 +1170,7 @@ internal fun PlaylistDetail(
                                             visible = overlay.visible,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
                                                 if (overlay.scrolling) tween(0)
-                                                else tween(Motion.FlightMs, easing = Motion.Standard)
+                                                else com.shiyin.music.ui.Flight.spec
                                             },
                                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                                         )
@@ -1188,6 +1181,18 @@ internal fun PlaylistDetail(
                             .then(if (isHeartPl) Modifier.background(heartBrush()) else Modifier.background(bg))
                             .onGloballyPositioned { coords ->
                                 val b = coords.boundsInRoot()
+                                if (overlay != null) {
+                                    val p = coords.positionInWindow()
+                                    val loc = IntArray(2)
+                                    rootView.getLocationOnScreen(loc)
+                                    overlay.onCoverAnchor(
+                                        androidx.compose.ui.geometry.Rect(
+                                            loc[0] + p.x, loc[1] + p.y,
+                                            loc[0] + p.x + coords.size.width,
+                                            loc[1] + p.y + coords.size.height,
+                                        )
+                                    )
+                                }
                                 com.shiyin.music.ui.AnimProbe.record(
                                     "detail:coverPos",
                                     mapOf("top" to b.top, "left" to b.left, "bottom" to b.bottom, "right" to b.right),
@@ -1673,7 +1678,7 @@ internal fun AlbumDetail(
                                             visible = overlay.visible,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
                                                 if (overlay.scrolling) tween(0)
-                                                else tween(Motion.FlightMs, easing = Motion.Standard)
+                                                else com.shiyin.music.ui.Flight.spec
                                             },
                                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                                         )
@@ -2670,9 +2675,7 @@ internal fun ArtistDetail(
                         Modifier.sharedElementWithCallerManagedVisibility(
                             rememberSharedContentState(key = overlay.heroKey),
                             visible = overlay.visible,
-                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                tween(Motion.FlightMs, easing = Motion.Standard)
-                            },
+                            boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                             clipInOverlayDuringTransition = requireNotNull(overlayClip),
                         )
                     } else Modifier

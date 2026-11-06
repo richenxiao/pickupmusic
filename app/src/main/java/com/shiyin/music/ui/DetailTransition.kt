@@ -105,6 +105,10 @@ internal data class PlaylistOverlaySpec(
     /** 详情列表正在滚动：此时两端共享元素不参与转场（避免滚动中反复形变）。 */
     val scrolling: Boolean = false,
     val pageActive: Boolean = true,
+    /** 统一飞行层接管期间隐藏详情静态封面。 */
+    val coverHidden: Boolean = false,
+    /** 详情封面的屏幕矩形（手写飞行层落点）。 */
+    val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )
