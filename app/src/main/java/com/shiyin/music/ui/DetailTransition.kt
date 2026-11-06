@@ -31,6 +31,20 @@ internal fun libFlightKey(itemKey: String) = "lib-$itemKey"
 /** 覆盖层进入/静止/退出三阶段；用于其余元素的错开动画与退出编排。 */
 internal enum class OverlayPhase { Entering, Idle, Exiting }
 
+/**
+ * 标题飞行的**共享切分**：前 [prefixLen] 个字由飞行体画，其余交给详情端真实标题。
+ *
+ * 为什么必须共享：飞行体与真实标题是两次独立排版，各画一半必然在交界处对不齐
+ * （实测第一行尾部与真实标题整差错开 20px，交接那帧突跳）。改成"尾部就是真实标题
+ * 本身、只把前缀设成透明"后，尾部全程由真实排版绘制，位置不可能偏。
+ *
+ * [tailAlpha] 是尾部（真实标题后半段）的不透明度：进入 0.4d 后渐显、退出 0.35d 内淡出。
+ */
+data class TextFlyState(
+    val prefixLen: Int,
+    val tailAlpha: Float,
+)
+
 enum class DetailType { Album, Playlist, Artist }
 
 /** 统一详情覆盖层的目标；sourceTab 决定详情打开期间是否要抑制音乐库内部的详情。 */
@@ -102,6 +116,8 @@ internal data class PlaylistOverlaySpec(
     val visible: Boolean,
     val phase: OverlayPhase,
     val titleHidden: Boolean,
+    /** 标题飞行的共享切分；非空时真实标题只被"透明掉前缀"，尾部由它自己画。 */
+    val titleFly: TextFlyState? = null,
     /** 详情列表正在滚动：此时两端共享元素不参与转场（避免滚动中反复形变）。 */
     val scrolling: Boolean = false,
     val pageActive: Boolean = true,
@@ -121,6 +137,8 @@ internal data class AlbumOverlaySpec(
     val phase: OverlayPhase,
     /** 文字飞行期间详情端标题/歌手名分别隐藏（各自可能不飞）。 */
     val titleHidden: Boolean,
+    /** 标题飞行的共享切分；非空时真实标题只被"透明掉前缀"，尾部由它自己画。 */
+    val titleFly: TextFlyState? = null,
     val artistHidden: Boolean,
     /** home 入口的歌手名在飞：详情歌手名不要套 Staggered（位移会污染锚点）。 */
     val artistFlies: Boolean = false,

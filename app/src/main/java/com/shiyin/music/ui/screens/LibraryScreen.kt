@@ -842,6 +842,22 @@ private fun MixedListRow(
                 PlaylistCover(vm, item.mosaicForPid, 56.dp, item.shape)
             }
         } else if (item.cover != null && !item.isHeart) {
+            // 统一飞行层：飞行期隐藏源封面 + 登记起点矩形 + 绘制计数。
+            //
+            // 登记**必须无条件**（两个分支都挂）。只在 participates 分支登记时，点击帧
+            // 的组合期读 vm.flightSrcRects 只会读到 null —— 参与标记虽在点击时置位，
+            // 但源行要等到这一帧的布局期才回写，宿主已经先读过一次（实测：长名专辑
+            // 点击帧 src 恒为 null，封面全程停在终点，即"封面完全不飞"）。
+            val srcCoverMod = Modifier
+                .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                    if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+                }
+            androidx.compose.runtime.DisposableEffect(flightKey) {
+                onDispose { vm.flightSrcRects.remove(flightKey) }
+            }
             if (participates) {
                 // 阶段 3b：走 AppRoot 外层 scope 的统一覆盖层飞行。
                 with(outerSharedScope) {
@@ -855,13 +871,7 @@ private fun MixedListRow(
                             boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                             clipInOverlayDuringTransition = outerClip,
                         )
-                            // 统一飞行层：飞行期隐藏源封面 + 登记起点矩形 + 绘制计数。
-                            .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
-                            .onGloballyPositioned { coords ->
-                                val b = coords.boundsInRoot()
-                                val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
-                                if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
-                            }
+                            .then(srcCoverMod)
                             .drawCounted(
                                 "srcCover:" + com.shiyin.music.ui.homeCoverKey(flightKey),
                                 visible && vm.detailCoverHiddenKey != flightKey,
@@ -881,6 +891,7 @@ private fun MixedListRow(
                                     tween(450, easing = Motion.EmphasizedDecelerate)
                                 },
                             )
+                            .then(srcCoverMod),
                     )
                 }
             }
@@ -937,16 +948,23 @@ private fun MixedListRow(
                 style = body(15f, FontWeight.SemiBold, c.text),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = if (participates) Modifier
-                    .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+                modifier = Modifier
+                    .then(
+                        if (participates) Modifier
+                            .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+                        else Modifier
+                    )
+                    // 起点锚点**无条件登记**并按 flightKey 归档：点击帧就能取到，
+                    // 文字飞行体第一帧即出现（见 MainViewModel.srcTitleAnchors）。
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
-                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
-                            b.left, b.top, b.width, b.height, 15f,
-                        )
-                    }
-                else Modifier,
+                        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 15f)
+                        if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
+                    },
             )
+            androidx.compose.runtime.DisposableEffect(flightKey) {
+                onDispose { vm.srcTitleAnchors.remove(flightKey) }
+            }
             // 定稿：图钉放**第二行（类型行）的第一个位置**，如 `📌 专辑*周杰伦`
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -982,6 +1000,17 @@ private fun MixedGridCell(
             endRadiusDp = 16f,
         )
     }
+    // 统一飞行层起点矩形：与列表行同理，**无条件登记**（点击帧就要能取到）。
+    val gridSrcCoverMod = Modifier
+        .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+        .onGloballyPositioned { coords ->
+            val b = coords.boundsInRoot()
+            val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+            if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+        }
+    androidx.compose.runtime.DisposableEffect(flightKey) {
+        onDispose { vm.flightSrcRects.remove(flightKey) }
+    }
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
@@ -1016,15 +1045,15 @@ private fun MixedGridCell(
                                 clipInOverlayDuringTransition = outerClip,
                             )
                         }
-                    )
+                    ).then(gridSrcCoverMod)
                 ) { fill() }
             } else {
-                fill()
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).then(gridSrcCoverMod)) { fill() }
             }
         } else if (item.cover != null && !item.isHeart) {
             // 阶段 3b：网格里的专辑以前是首字色块，无法与详情封面做连续形变。
             // 与列表统一改成真实封面，并共享同一个飞行 key。
-            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).then(gridSrcCoverMod)) {
                 CoverArt(
                     item.cover, 130.dp, item.shape, fontSize = 48, fillToParent = true,
                     modifier = if (participates) with(outerSharedScope) {
@@ -1082,15 +1111,17 @@ private fun MixedGridCell(
                 style = body(13.5f, FontWeight.SemiBold, c.text),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = if (participates) Modifier
-                    .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+                modifier = Modifier
+                    .then(
+                        if (participates) Modifier
+                            .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+                        else Modifier
+                    )
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
-                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
-                            b.left, b.top, b.width, b.height, 13.5f,
-                        )
-                    }
-                else Modifier,
+                        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 13.5f)
+                        if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
+                    },
             )
             Text(item.sub, style = body(11.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp), maxLines = 1)
         }
@@ -1242,9 +1273,13 @@ internal fun PlaylistDetail(
             val plLineHeightSp = 34f
             val lc = remember { intArrayOf(0) }
             val tBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
+            // 与专辑标题同一套共享切分：前缀透明交飞行体，尾部由真实标题画。
+            val tf = overlay?.titleFly
+            val prefixLenNow = tf?.prefixLen?.coerceIn(0, pl.name.length) ?: 0
+            val titleAlphaNow = if (overlay?.titleHidden == true && tf == null) 0f else 1f
             val titleMod = if (overlay != null) Modifier
                 .graphicsLayer {
-                    alpha = if (overlay.titleHidden) 0f else 1f
+                    alpha = titleAlphaNow
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                         com.shiyin.music.ui.AnimProbe.record(
                             "detail:title",
@@ -1255,6 +1290,7 @@ internal fun PlaylistDetail(
                                 "alpha" to alpha,
                                 "x" to tBounds[0], "y" to tBounds[1],
                                 "w" to tBounds[2], "h" to tBounds[3],
+                                "prefixLen" to prefixLenNow.toFloat(),
                             ),
                         )
                     }
@@ -1273,7 +1309,21 @@ internal fun PlaylistDetail(
                 }
             else Modifier
             Text(
-                pl.name,
+                if (tf == null) androidx.compose.ui.text.AnnotatedString(pl.name)
+                else androidx.compose.ui.text.AnnotatedString.Builder(pl.name).apply {
+                    if (prefixLenNow > 0) {
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                            0, prefixLenNow,
+                        )
+                    }
+                    addStyle(
+                        androidx.compose.ui.text.SpanStyle(color = c.text.copy(alpha = tf.tailAlpha)),
+                        prefixLenNow, pl.name.length,
+                    )
+                }.toAnnotatedString(),
                 style = body(30f, FontWeight.SemiBold, c.text).copy(lineHeight = plLineHeightSp.sp),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -1795,9 +1845,15 @@ internal fun AlbumDetail(
             val titleLineHeightSp = titleSize * 1.15f
             val lc = remember { intArrayOf(0) }
             val tBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
+            // 标题飞行的共享切分：有它时"隐藏"只作用在前缀上 —— 真实标题继续画尾部，
+            // 尾部位置全程由真实排版决定（飞行体自己画一份尾部实测与真实标题差 20px，
+            // 交接那帧整差错开）。前缀设成透明、由飞行体接管。
+            val tf = overlay?.titleFly
+            val prefixLenNow = tf?.prefixLen?.coerceIn(0, first.album.length) ?: 0
+            val titleAlphaNow = if (overlay?.titleHidden == true && tf == null) 0f else 1f
             val titleMod = if (overlay != null) Modifier
                 .graphicsLayer {
-                    alpha = if (overlay.titleHidden) 0f else 1f
+                    alpha = titleAlphaNow
                     // A11：真实标题的终态参数（每帧记录，alpha 变化不依赖布局回调）。
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                         com.shiyin.music.ui.AnimProbe.record(
@@ -1809,6 +1865,7 @@ internal fun AlbumDetail(
                                 "alpha" to alpha,
                                 "x" to tBounds[0], "y" to tBounds[1],
                                 "w" to tBounds[2], "h" to tBounds[3],
+                                "prefixLen" to prefixLenNow.toFloat(),
                             ),
                         )
                     }
@@ -1827,7 +1884,21 @@ internal fun AlbumDetail(
                 }
             else Modifier
             Text(
-                first.album,
+                if (tf == null) androidx.compose.ui.text.AnnotatedString(first.album)
+                else androidx.compose.ui.text.AnnotatedString.Builder(first.album).apply {
+                    if (prefixLenNow > 0) {
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                            0, prefixLenNow,
+                        )
+                    }
+                    addStyle(
+                        androidx.compose.ui.text.SpanStyle(color = c.text.copy(alpha = tf.tailAlpha)),
+                        prefixLenNow, first.album.length,
+                    )
+                }.toAnnotatedString(),
                 style = body(titleSize, FontWeight.SemiBold, c.text)
                     .copy(lineHeight = titleLineHeightSp.sp),
                 maxLines = 3,

@@ -229,17 +229,22 @@ fun SearchScreen(
                                 style = body(15f, FontWeight.Bold, c.text),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (topArtistParticipates) Modifier
-                                    .graphicsLayer {
-                                        alpha = if (vm.detailTextHiddenKey == topArtistFlight) 0f else 1f
-                                    }
+                                modifier = Modifier
+                                    .then(
+                                        if (topArtistParticipates) Modifier.graphicsLayer {
+                                            alpha = if (vm.detailTextHiddenKey == topArtistFlight) 0f else 1f
+                                        } else Modifier
+                                    )
+                                    // 源锚点按 flightKey 归档、无条件登记（点击帧即可取到）。
                                     .onGloballyPositioned { coords ->
                                         val b = coords.boundsInRoot()
-                                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                        val a = com.shiyin.music.ui.TextAnchor(
                                             b.left, b.top, b.width, b.height, 15f,
                                         )
-                                    }
-                                else Modifier,
+                                        if (vm.srcTitleAnchors[topArtistFlight] != a) {
+                                            vm.srcTitleAnchors[topArtistFlight] = a
+                                        }
+                                    },
                             )
                             Text("歌手", style = body(12.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp))
                         }
@@ -326,17 +331,21 @@ fun SearchScreen(
                                         style = body(14f, FontWeight.Bold, c.text),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = if (albumParticipates) Modifier
-                                            .graphicsLayer {
-                                                alpha = if (vm.detailTextHiddenKey == albumFlight) 0f else 1f
-                                            }
+                                        modifier = Modifier
+                                            .then(
+                                                if (albumParticipates) Modifier.graphicsLayer {
+                                                    alpha = if (vm.detailTextHiddenKey == albumFlight) 0f else 1f
+                                                } else Modifier
+                                            )
                                             .onGloballyPositioned { coords ->
                                                 val b = coords.boundsInRoot()
-                                                vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                                val a = com.shiyin.music.ui.TextAnchor(
                                                     b.left, b.top, b.width, b.height, 14f,
                                                 )
-                                            }
-                                        else Modifier,
+                                                if (vm.srcTitleAnchors[albumFlight] != a) {
+                                                    vm.srcTitleAnchors[albumFlight] = a
+                                                }
+                                            },
                                     )
                                     Text(
                                         "${h.typeZh} · ${h.first.artist}",
@@ -418,17 +427,21 @@ fun SearchScreen(
                                 style = body(15f, FontWeight.Bold, c.text),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (resultAlbumParticipates) Modifier
-                                    .graphicsLayer {
-                                        alpha = if (vm.detailTextHiddenKey == resultAlbumFlight) 0f else 1f
-                                    }
+                                modifier = Modifier
+                                    .then(
+                                        if (resultAlbumParticipates) Modifier.graphicsLayer {
+                                            alpha = if (vm.detailTextHiddenKey == resultAlbumFlight) 0f else 1f
+                                        } else Modifier
+                                    )
                                     .onGloballyPositioned { coords ->
                                         val b = coords.boundsInRoot()
-                                        vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
+                                        val a = com.shiyin.music.ui.TextAnchor(
                                             b.left, b.top, b.width, b.height, 15f,
                                         )
-                                    }
-                                else Modifier,
+                                        if (vm.srcTitleAnchors[resultAlbumFlight] != a) {
+                                            vm.srcTitleAnchors[resultAlbumFlight] = a
+                                        }
+                                    },
                             )
                             Text("$typeCn · $artistDisplay", style = body(12.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

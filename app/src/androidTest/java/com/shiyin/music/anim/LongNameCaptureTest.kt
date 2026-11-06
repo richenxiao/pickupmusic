@@ -19,6 +19,11 @@ import java.io.File
 /**
  * 长名专辑（A11 夹具）进入/退出的逐帧截图，供人工看动画（不出 GIF 断言）。
  * 输出：/sdcard/Android/data/<pkg>/files/animshots/LN_XXX.png
+ *
+ * 同时导出**两份同源数据**（第 0 节：像素 bbox 与飞行体 rect 必须能对上）：
+ *  · LN_XXX.png —— 每帧 decorView 位图（像素证据）
+ *  · LN_probe.txt —— 每帧的 flight:cover / 绘制计数 / Flight 时钟状态（探针证据）
+ *  · LN_state.txt —— 每帧的档位（detailBusy / detailCoverHiddenKey / 源矩形）
  */
 @RunWith(AndroidJUnit4::class)
 class LongNameCaptureTest {
@@ -51,7 +56,7 @@ class LongNameCaptureTest {
         }
         rule.waitForIdle()
         rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
-        Fixtures.seed(ctx, v)
+        val m = Fixtures.seed(ctx, v)
         rule.runOnUiThread { v.libChip = "albums"; v.tab = Tab.Library }
         rule.waitForIdle()
 
@@ -71,15 +76,28 @@ class LongNameCaptureTest {
             println("LONGNAME 红：视口内找不到长名专辑行")
             return
         }
+        println("LONGNAME marker=$m")
+        println("LONGNAME flightKey=${m.albumKey} srcRect=${v.flightSrcRects[m.albumKey]}")
+
+        val state = StringBuilder()
         val rec = MotionRecorder(rule, out, "LN", mainView = { rule.activity.window.decorView })
         rec.begin()
-        rec.step(6)
+        rec.step(6) { f, _ -> state.append("$f t=${com.shiyin.music.ui.Flight.t} key=${com.shiyin.music.ui.Flight.key} busy=${v.detailBusy} hidden=${v.detailCoverHiddenKey} op=${v.openedDetail?.flightKey}\n") }
         println("LONGNAME clickFrame=${rec.frames.size} pt=$bestPt")
         rawClick(bestPt.first, bestPt.second)
-        rec.step(70)
+        rec.step(70) { f, _ -> state.append("$f t=${com.shiyin.music.ui.Flight.t} key=${com.shiyin.music.ui.Flight.key} busy=${v.detailBusy} hidden=${v.detailCoverHiddenKey} op=${v.openedDetail?.flightKey}\n") }
         rule.runOnUiThread { v.requestCloseDetail() }
-        rec.step(60)
+        rec.step(60) { f, _ -> state.append("$f t=${com.shiyin.music.ui.Flight.t} key=${com.shiyin.music.ui.Flight.key} busy=${v.detailBusy} hidden=${v.detailCoverHiddenKey} op=${v.openedDetail?.flightKey}\n") }
         rec.end()
+
+        File(out, "LN_probe.txt").writeText(buildString {
+            rec.rows.forEach { r ->
+                append(r.frame).append('\t').append(r.key).append('\t')
+                append(r.values.entries.joinToString(" ") { "${it.key}=${it.value}" })
+                append('\n')
+            }
+        })
+        File(out, "LN_state.txt").writeText(state.toString())
         println("LONGNAME frames=${rec.frames.size} dir=${out.absolutePath}")
     }
 }

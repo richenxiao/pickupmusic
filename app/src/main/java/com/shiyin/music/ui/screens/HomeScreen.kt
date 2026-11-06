@@ -116,22 +116,34 @@ private fun HomeAlbumEntry(
                 visible && vm.detailCoverHiddenKey != flightKey,
             )
     )
-    val titleMod = if (!participates) Modifier else Modifier
-        .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+    val titleMod = Modifier
+        .then(
+            if (!participates) Modifier
+            else Modifier.graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+        )
+        // 起点锚点按 flightKey 归档、无条件登记：点击帧即可取到（见 srcTitleAnchors）。
         .onGloballyPositioned { coords ->
             val b = coords.boundsInRoot()
-            vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
-                b.left, b.top, b.width, b.height, 12.5f,
-            )
+            val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 12.5f)
+            if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
         }
-    val artistMod = if (!participates) Modifier else Modifier
-        .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+    val artistMod = Modifier
+        .then(
+            if (!participates) Modifier
+            else Modifier.graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
+        )
         .onGloballyPositioned { coords ->
             val b = coords.boundsInRoot()
-            vm.homeArtistAnchor = com.shiyin.music.ui.TextAnchor(
-                b.left, b.top, b.width, b.height, 11f,
-            )
+            val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 11f)
+            if (vm.srcArtistAnchors[flightKey] != a) vm.srcArtistAnchors[flightKey] = a
         }
+    androidx.compose.runtime.DisposableEffect(flightKey) {
+        onDispose {
+            vm.srcTitleAnchors.remove(flightKey)
+            vm.srcArtistAnchors.remove(flightKey)
+            vm.flightSrcRects.remove(flightKey)
+        }
+    }
     // 歌手名颜色：0=列表灰、1=详情棕，两端共用 vm 里的同一个进度。
     val artistColor = if (vm.detailArtistColorKey == key)
         androidx.compose.ui.graphics.lerp(c.n600, c.a700, vm.detailArtistColorProgress)
@@ -301,20 +313,26 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                 modifier = Modifier
                                     .padding(end = 8.dp)
                                     // 「我的喜欢」有详情覆盖层：标签作为文字飞行源锚点，
-                                    // 和首页专辑卡的标题同一套协议（flightKey 匹配才参与）。
+                                    // 和首页专辑卡的标题同一套协议（按 flightKey 归档、
+                                    // 无条件登记 —— 点击帧就能取到）。
                                     .then(
                                         if (cut.flightKey != null && vm.detailFlightKey == cut.flightKey) {
-                                            Modifier
-                                                .graphicsLayer {
-                                                    alpha = if (vm.detailTextHiddenKey == cut.flightKey) 0f else 1f
-                                                }
-                                                .onGloballyPositioned { coords ->
-                                                    val b = coords.boundsInRoot()
-                                                    vm.homeTitleAnchor = com.shiyin.music.ui.TextAnchor(
-                                                        b.left, b.top, b.width, b.height, 12.5f,
-                                                    )
-                                                }
+                                            Modifier.graphicsLayer {
+                                                alpha = if (vm.detailTextHiddenKey == cut.flightKey) 0f else 1f
+                                            }
                                         } else Modifier
+                                    )
+                                    .then(
+                                        if (cut.flightKey != null) Modifier
+                                            .onGloballyPositioned { coords ->
+                                                val b = coords.boundsInRoot()
+                                                val a = com.shiyin.music.ui.TextAnchor(
+                                                    b.left, b.top, b.width, b.height, 12.5f,
+                                                )
+                                                val k = cut.flightKey!!
+                                                if (vm.srcTitleAnchors[k] != a) vm.srcTitleAnchors[k] = a
+                                            }
+                                        else Modifier
                                     ),
                             )
                         }

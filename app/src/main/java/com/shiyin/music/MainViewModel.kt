@@ -1255,9 +1255,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detailTextHiddenKey by mutableStateOf<String?>(null)
     /** 歌手名单独飞行（音乐库专辑行的副标题不是歌手名，只有标题飞）。 */
     var detailArtistTextHiddenKey by mutableStateOf<String?>(null)
-    /** 首页参与转场卡片的文字锚点（由卡片 onGloballyPositioned 写入）。 */
-    var homeTitleAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
-    var homeArtistAnchor by mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null)
+    /**
+     * 源端文字锚点，**按 flightKey 归档**。
+     *
+     * 为什么不是单个字段：源行/卡片只在自己参与转场时才写锚点，而"参与"要到点击那一刻
+     * 才成立；点击帧的组合期读单字段只能读到 null（实测：长名专辑点击帧没有文字飞行体，
+     * 文字在第二帧才出现，看起来"先出现在终点再跳回起点"）。改成归档后，源元素在**平时**
+     * 就登记，点击帧按 key 直接取，第一帧就有锚点。
+     * 元素滚出视野/被回收时由 DisposableEffect 摘除，避免拿陈旧锚点伪装飞行。
+     */
+    val srcTitleAnchors = androidx.compose.runtime.mutableStateMapOf<String, com.shiyin.music.ui.TextAnchor>()
+    val srcArtistAnchors = androidx.compose.runtime.mutableStateMapOf<String, com.shiyin.music.ui.TextAnchor>()
+
+    fun titleAnchorOf(flightKey: String?): com.shiyin.music.ui.TextAnchor? =
+        if (flightKey == null) null else srcTitleAnchors[flightKey]
+
+    fun artistAnchorOf(flightKey: String?): com.shiyin.music.ui.TextAnchor? =
+        if (flightKey == null) null else srcArtistAnchors[flightKey]
 
     // ── 播放页跨窗口封面飞行（P1）────────────────────────────────────────
     /** 播放页大封面在**屏幕坐标**下的矩形（由 PlayerScreen onGloballyPositioned 写入）。 */
@@ -1311,9 +1325,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         batchMoveMode = false
         batchMoveSelected = emptySet()
         hlId = null
-        // 清掉上一次飞行的锚点；本次源卡片/行会在布局后立即写回。
-        homeTitleAnchor = null
-        homeArtistAnchor = null
+        // 锚点按 flightKey 归档，这里**不清**：清掉就等于点击帧没有起点（见 srcTitleAnchors）。
         detailTextHiddenKey = null
         detailArtistTextHiddenKey = null
         detailSourceTab = sourceTab
@@ -1485,9 +1497,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             fastScrim = true,
             behind = artist,
         )
-        // openDetailInternal 会清掉上一轮的锚点，这里再写回本卡片。
-        homeTitleAnchor = titleAnchor
-        homeArtistAnchor = null
+        // 歌手页在打开专辑时会被替换，源锚点没有机会由布局回调写入，这里直接归档。
+        srcTitleAnchors["artist-album-$albumKey"] = titleAnchor
     }
 
     /** 音乐库列表/网格 → 歌手（写真页）。startWidth/radius 由源布局给出。 */
