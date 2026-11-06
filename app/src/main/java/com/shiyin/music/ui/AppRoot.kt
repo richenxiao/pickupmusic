@@ -4405,6 +4405,12 @@ private fun DetailOverlayHost(
         if (target != null) {
             // 进入的可见性/锚点已在组合期置好（见上方同步进入块），这里只跑时钟。
             com.shiyin.music.ui.Flight.play(target.flightKey, exiting = false, scale = motionScale)
+            // 交班前**多留一帧**：play() 在 t 到 1 的那一帧的帧回调里返回，而该帧的组合
+            // 早已按 t≈0.9998 画完 —— 直接撤层的话，飞行体最后一帧的字号是 19.9999sp，
+            // 终端串宽 514px，而真实标题是精确 20sp（538px），交接处凭空差 24px
+            // （实测：同一子串 19.9/19.99/19.9999sp 量得 514，20.0sp 才是 538）。
+            // 多等一帧让飞行体以**精确 t=1** 再画一帧，交接即逐像素对齐。
+            androidx.compose.runtime.withFrameNanos { }
             showTitleFlyer = false
             showArtistFlyer = false
             detailSideTextHidden = false
@@ -4510,6 +4516,8 @@ private fun DetailOverlayHost(
             ) showArtistFlyer = true
             launch {
                 com.shiyin.music.ui.Flight.play(exitingRef.flightKey, exiting = true, scale = motionScale)
+                // 同上：多留一帧，让飞行体以精确 t=1（= 回到卡片终态）再画一帧才撤层。
+                androidx.compose.runtime.withFrameNanos { }
                 showTitleFlyer = false
                 showArtistFlyer = false
                 tgtTitle = null
@@ -4714,6 +4722,12 @@ private fun DetailOverlayHost(
     androidx.compose.runtime.SideEffect {
         vm.detailCoverHiddenKey = if (flyHiding) current.flightKey else null
     }
+    // 退出期间（含飞行结束后到覆盖层被移除之间的那几帧）详情静态封面必须**一直**藏着。
+    // 只按 flyHiding 藏的话，t 到 1 那一帧大封面会在终点重新出现、随后覆盖层才移除 ——
+    // 实测退出末段 111–116 帧大封面在终点复现，观感就是"飞回去之后又弹回来一下"。
+    val exitingCoverHold = visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !noSourceExiting
+    // 详情封面的最终隐藏条件（飞行中 + 退出保持期）。
+    val detailCoverHiddenNow = flyHiding || exitingCoverHold
     if (com.shiyin.music.ui.AnimProbe.enabled) {
         com.shiyin.music.ui.AnimProbe.record(
             "flight:state",
@@ -4842,7 +4856,7 @@ private fun DetailOverlayHost(
                         coverHidden = (current.manualCover &&
                             manualLandedRef?.flightKey != current.flightKey) ||
                             vm.detailCoverHiddenByPlayer ||
-                            flyHiding,
+                            detailCoverHiddenNow,
                         scrolling = vm.detailScrolling,
                         contentAlpha = if (noSourceExiting) wholeExitAlpha else 1f,
                         onCoverAnchor = {
@@ -4871,7 +4885,7 @@ private fun DetailOverlayHost(
                         titleHidden = detailSideTextHidden,
                         titleFly = titleFlyState,
                         scrolling = vm.detailScrolling,
-                        coverHidden = flyHiding,
+                        coverHidden = detailCoverHiddenNow,
                         onCoverAnchor = {
                             tgtCover = it
                             val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
@@ -5144,6 +5158,24 @@ private fun flyerPrefixLen(
     return lo
 }
 
+/**
+ * 诊断用：把第一段的文字在给定字号下量一遍。定位"宽度不随字号线性变化"的悬崖。
+ * 只在探针打开时被调用（release 不跑）。
+ */
+private fun sweepW(
+    segs: List<FlyerSeg>,
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    weight: androidx.compose.ui.text.font.FontWeight,
+    color: androidx.compose.ui.graphics.Color,
+    sizeSp: Float,
+): Float = if (segs.isEmpty()) -1f else measurer.measure(
+    androidx.compose.ui.text.AnnotatedString(segs[0].text),
+    style = com.shiyin.music.ui.components.body(sizeSp, weight, color)
+        .copy(lineHeight = (sizeSp * 1.15f).sp),
+    softWrap = false,
+    maxLines = 1,
+).size.width.toFloat()
+
 /** 文字飞行的一段：前缀在**终端布局**里落在某一行（一段 = 一行）。 */
 private data class FlyerSeg(
     val line: Int,
@@ -5260,6 +5292,16 @@ private fun TextFlyer(
     var fontSizeNow = src.fontSizeSp + (termFontSizeSp - src.fontSizeSp) * p
     var lineHeightNow = if (termLineHeightSp != null)
         srcLineHeightSp + (termLineHeightSp - srcLineHeightSp) * p else null
+    // 渲染器在**终态字号**处有一处非线性台阶：同一子串实测 19.9999sp→514px、20.0sp→538px。
+    // 于是"从下方逼近终态字号"的前缀比终端布局窄 24px（≈一个字），与**静止**的尾部之间
+    // 裂开一个字的空隙（E4；重录帧 30–38 实测 28px，帧 39 才合上）。尾部可见的整个窗口内
+    // 强制用终态字号绘制，前缀宽度即等于终端布局的前缀宽度，接缝归零。两侧各留 0.05 余量，
+    // 让字号跳变发生在尾部还完全透明的时候。
+    val tailVisibleWindow = if (entering) tau >= 0.30f else tau <= 0.40f
+    if (tailVisibleWindow) {
+        fontSizeNow = termFontSizeSp
+        if (termLineHeightSp != null) lineHeightNow = termLineHeightSp
+    }
     if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_FONT_JUMP) && p >= 0.5f) {
         fontSizeNow = termFontSizeSp
         lineHeightNow = termLineHeightSp
@@ -5346,6 +5388,33 @@ private fun TextFlyer(
                     ),
                 "segN" to segs.size.toFloat(),
                 "prefixLenUsed" to n.toFloat(),
+                // 诊断：同一子串在若干字号下的实测宽度（定位"宽度不随字号线性"的悬崖）。
+                "w18" to sweepW(segs, measurer, weight, tgtColor, 18f),
+                "w19" to sweepW(segs, measurer, weight, tgtColor, 19f),
+                "w199" to sweepW(segs, measurer, weight, tgtColor, 19.9f),
+                "w1999" to sweepW(segs, measurer, weight, tgtColor, 19.99f),
+                "w199999" to sweepW(segs, measurer, weight, tgtColor, 19.9999f),
+                "w20" to sweepW(segs, measurer, weight, tgtColor, 20f),
+                "w200001" to sweepW(segs, measurer, weight, tgtColor, 20.0001f),
+                "w21" to sweepW(segs, measurer, weight, tgtColor, 21f),
+                "wSemiBold20" to (
+                    if (segs.isEmpty()) -1f else measurer.measure(
+                        androidx.compose.ui.text.AnnotatedString(segs[0].text),
+                        style = com.shiyin.music.ui.components.body(
+                            20f, androidx.compose.ui.text.font.FontWeight.SemiBold, tgtColor,
+                        ),
+                        softWrap = false, maxLines = 1,
+                    ).size.width.toFloat()
+                    ),
+                "wNormal20" to (
+                    if (segs.isEmpty()) -1f else measurer.measure(
+                        androidx.compose.ui.text.AnnotatedString(segs[0].text),
+                        style = com.shiyin.music.ui.components.body(
+                            20f, androidx.compose.ui.text.font.FontWeight.Normal, tgtColor,
+                        ),
+                        softWrap = false, maxLines = 1,
+                    ).size.width.toFloat()
+                    ),
                 "termW0" to term.size.width.toFloat(),
                 "termLine0End" to (if (term.lineCount > 0) term.getLineEnd(0, visibleEnd = true).toFloat() else -1f),
                 "termLine0Left" to (if (term.lineCount > 0) term.getLineLeft(0) else -1f),
