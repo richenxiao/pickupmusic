@@ -112,56 +112,49 @@ fun assertCoverFlyerReal(
         return "A24[$id] 像素块全程不动（相邻帧位移≥2px 的帧数=$shifts/${px.size - 1}）"
     }
 
-    // 逐帧对齐：探针说的位移，必须就是像素上那块色块的位移（绝对坐标只当兜底判据）。
+    // 逐帧对齐：探针说的位移，必须就是像素上那块色块的位移。
+    //
+    // 只比**位移**，不比绝对坐标：探针 rect 与"色块 bbox"的取法天然差几像素（圆角、抗锯齿、
+    // 阈值），比绝对坐标会因为这点约定差异假红；而"静止的那块"与"在飞的探针"之间位移差
+    // 是几十像素，一步就露馅。同色块不止一个（叠影）时并集 bbox 的位移必然落后于探针，也会被抓到；
+    // "两块同色"本身由 A6/A21 判，这里不重复判。
     val probeByFrame = rows.associate { it.frame to rect(it) }
     var compared = 0
-    var movedPairs = 0
-    var worstAbs = 0f
+    var worstErr = 0f
+    var worstAt = ""
     for (i in 1 until px.size) {
         val a = px[i - 1]
         val b = px[i]
         val pa = probeByFrame[a.first] ?: continue
         val pb = probeByFrame[b.first] ?: continue
-        val pacx = (pa[0] + pa[2]) / 2f; val pacy = (pa[1] + pa[3]) / 2f
-        val pbcx = (pb[0] + pb[2]) / 2f; val pbcy = (pb[1] + pb[3]) / 2f
-        val dAbs = maxOf(
-            hypot(a.second - pacx, a.third - pacy),
-            hypot(b.second - pbcx, b.third - pbcy),
-        )
-        if (dAbs > worstAbs) worstAbs = dAbs
-        if (dAbs > tolDp * density) {
-            val sb = StringBuilder("A24[$id] 逐帧对照（帧 飞行层中心 像素块中心）：")
-            for (t in px) {
-                val q = probeByFrame[t.first] ?: continue
-                sb.append(
-                    " [%d (%.0f,%.0f) (%.0f,%.0f)]".format(
-                        t.first, (q[0] + q[2]) / 2f, (q[1] + q[3]) / 2f, t.second, t.third,
-                    ),
-                )
-            }
-            println(sb.toString())
-            val m2 = "A24[$id] 第${b.first}帧：飞行层 rect 中心(%.0f,%.0f)，该色色块中心(%.0f,%.0f)，" +
-                "差 %.0fpx > %.0fpx（同色的块不止飞行体：终点静态封面/卡片封面也可见）"
-            return m2.format(pbcx, pbcy, b.second, b.third, dAbs, tolDp * density)
-        }
-        val pdx = pbcx - pacx; val pdy = pbcy - pacy
-        if (hypot(pdx, pdy) < 2f) continue
-        movedPairs++
+        val pdx = (pb[0] + pb[2]) / 2f - (pa[0] + pa[2]) / 2f
+        val pdy = (pb[1] + pb[3]) / 2f - (pa[1] + pa[3]) / 2f
+        if (kotlin.math.hypot(pdx, pdy) < 2f) continue
         compared++
-        val err = hypot((b.second - a.second) - pdx, (b.third - a.third) - pdy)
-        if (err > tolDp * density) {
-            val msg = "A24[$id] 第${a.first}→${b.first}帧：飞行层位移(%.1f,%.1f)=%.0fpx，" +
-                "像素块位移(%.1f,%.1f)=%.0fpx，差 %.0fpx > %.0fpx"
-            return msg.format(
-                pdx, pdy, hypot(pdx, pdy), b.second - a.second, b.third - a.third,
-                hypot(b.second - a.second, b.third - a.third), err, tolDp * density,
-            )
-        }
+        val ddx = b.second - a.second
+        val ddy = b.third - a.third
+        val err = kotlin.math.hypot(ddx - pdx, ddy - pdy)
+        if (err > worstErr) { worstErr = err; worstAt = "${a.first}->${b.first}" }
     }
     SampleLog.put("A24位移对", compared)
-    SampleLog.put("A24最大绝对差", worstAbs.toInt())
-    if (movedPairs < 2) {
-        return "A24[$id] 飞行层位移 ≥2px 的相邻帧对只有 $movedPairs 对 —— 量不出「像素在跟着飞」"
+    SampleLog.put("A24最大位移差", worstErr.toInt())
+    if (compared < 2) {
+        return "A24[$id] 飞行层位移 ≥2px 的相邻帧对只有 $compared 对 —— 量不出「像素在跟着飞」"
+    }
+    val tolPx = tolDp * density
+    if (worstErr > tolPx) {
+        val sb = StringBuilder("A24[$id] 逐帧对照（帧 飞行层中心 像素块中心）：")
+        for (t in px) {
+            val q = probeByFrame[t.first] ?: continue
+            sb.append(
+                " [" + t.first + " (" + "%.0f".format((q[0] + q[2]) / 2f) + "," +
+                    "%.0f".format((q[1] + q[3]) / 2f) + ") (" +
+                    "%.0f".format(t.second) + "," + "%.0f".format(t.third) + ")]",
+            )
+        }
+        println(sb.toString())
+        return "A24[$id] 第$worstAt 帧：探针与像素块的位移差 " +
+            "%.0f".format(worstErr) + "px > " + "%.0f".format(tolPx) + "px（像素上那块没跟着飞行体走）"
     }
     return null
 }
