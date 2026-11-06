@@ -48,6 +48,7 @@ class MatrixTest {
 
     private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val out get() = File(ctx.getExternalFilesDir(null), "animshots").apply { mkdirs() }
+    private val density get() = ctx.resources.displayMetrics.density
 
     private fun boot(): MainViewModel {
         val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
@@ -1013,16 +1014,43 @@ class MatrixTest {
         rule.waitForIdle()
         val afterReturn = v.detailFor(Tab.Home)
         val homeCoverPx = coverBlocks(shot(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
-        android.util.Log.i("D9TEST", "stage=returned detail=${afterReturn?.let { "${it.type}/${it.id}" } ?: "none"} px=$homeCoverPx")
+        // "详情被重置"：状态层（detailByTab）与渲染层（detailSurfaceByTab 占位）都必须清干净，
+        // 只清其中一个都会留下半死的覆盖层。
+        val detailReset = v.detailFor(Tab.Home) == null && v.detailSurfaceByTab[Tab.Home] != true
+        // "无残留节点"：其它页不得再占着详情面（旧的停放/恢复机制就是靠这个标记活着）。
+        val leftover = v.detailSurfaceByTab.filterKeys { it != v.tab }.filterValues { it }
+        android.util.Log.i("D9TEST", "stage=returned detail=${afterReturn?.let { "${it.type}/${it.id}" } ?: "none"} px=$homeCoverPx reset=$detailReset leftover=$leftover")
 
         // 丢弃路径用了 detailInstantClose 让屏外的旧覆盖层复位；标记若残留会把**下一次**
         // 打开的详情直接吞掉。所以这里再进一次：必须正常打开（防止"切回后点不进详情"）。
         rawClick(cardPt.first, cardPt.second)
         rule.waitForIdle()
-        runCatching { rule.waitUntil(10_000) { v.detailFor(Tab.Home) != null && !v.detailBusy } }
-        val reopen = v.detailFor(Tab.Home)
+        // 竞态：`detailBusy` 在进入 LaunchedEffect 启动**之前**也是 false，只判
+        // `!detailBusy` 会在 effect 还没跑时就通过（实测 px=44944=列表卡）。改成轮询
+        // 记录 busy/surface 的真实序列，再判断这次进入到底有没有跑完。
+        var sawBusy = false
+        val t0 = System.currentTimeMillis()
+        val trace = StringBuilder()
+        while (System.currentTimeMillis() - t0 < 4_000) {
+            rule.waitForIdle()
+            if (v.detailBusy) sawBusy = true
+            trace.append(if (v.detailBusy) "B" else "b")
+            trace.append(if (v.detailSurfaceByTab[Tab.Home] == true) "S" else "s")
+            if (v.detailSurfaceByTab[Tab.Home] == true) break
+            Thread.sleep(40)
+        }
+        rule.waitForIdle()
+        android.util.Log.i("D9TEST", "reopenPoll sawBusy=$sawBusy trace=${trace.take(60)}")
+        android.util.Log.i(
+            "D9TEST",
+            "reopenState tab=${v.tab} srcTab=${v.detailSourceTab} busy=${v.detailBusy} " +
+                "instant=${v.detailInstantClose} surface=${v.detailSurfaceByTab} " +
+                "detail=${v.detailFor(Tab.Home)?.flightKey}",
+        )
+        val reopenDetail = v.detailFor(Tab.Home)
+        val reopenSurface = v.detailSurfaceByTab[Tab.Home] == true
         val reopenPx = coverBlocks(shot(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
-        android.util.Log.i("D9TEST", "stage=reopened detail=${reopen?.let { "${it.type}/${it.id}" } ?: "none"} px=$reopenPx")
+        android.util.Log.i("D9TEST", "stage=reopened detail=${reopenDetail?.let { "${it.type}/${it.id}" } ?: "none"} surface=$reopenSurface px=$reopenPx")
         report("D9", "tab", mapOf(
             "进入详情封面在场" to if (detailOpen && detailCoverPx > 20_000) null
                 else "详情没打开/封面不在场（样本 0）：open=$detailOpen px=$detailCoverPx",
@@ -1031,15 +1059,54 @@ class MatrixTest {
             // 切回首页看到列表：详情没了，且屏上不再有详情大封面（只剩列表里的小卡）。
             "切回是列表" to if (afterReturn == null && homeCoverPx < 120_000) null
                 else "详情被恢复:${afterReturn?.type}/${afterReturn?.id} px=$homeCoverPx",
-            // 丢弃用的即时复位标记不能残留：切回后还能正常再打开。
-            "再进入正常" to if (reopen != null && reopenPx > 20_000) null
-                else "详情打不开（标记残留？）: ${reopen?.type} px=$reopenPx",
+            // 状态层 + 渲染层的占位都要复位。
+            "详情被重置" to if (detailReset) null
+                else "未重置 detail=${afterReturn?.type}/${afterReturn?.id} surface=${v.detailSurfaceByTab[Tab.Home]}",
+            // 其它页不得残留详情占位节点。
+            "无残留节点" to if (leftover.isEmpty()) null else "其它页仍占详情面: $leftover",
+            // 丢弃用的即时复位标记不能残留：切回后还能**真正**再打开（详情状态 + 占位标记
+            // + 详情大封面像素三样都要在；只判 detailFor != null 会把"列表卡片封面"当通过）。
+            "再进入正常" to if (reopenDetail != null && reopenSurface && reopenPx > 120_000) null
+                else "再进入不完整 detail=${reopenDetail?.type} surface=$reopenSurface px=$reopenPx（<120000 说明大封面没出来）",
         ))
     }
 
-    // ── D10 三种退出方式：返回键 / 系统返回手势 / 点所在页底栏标签 ──────────
-    @Test
-    fun d10_threeExitRoutes() {
+    // ── D10 三种退出方式：返回键 / 系统返回手势 / 点所在页底栏标签（各一条用例）──
+    @Test fun d10a_exitBackButton() = d10Run("返回键", ROUTE_BACK)
+    @Test fun d10b_exitBackGesture() = d10Run("返回手势", ROUTE_GESTURE)
+    @Test fun d10c_exitTabTag() = d10Run("底栏标签", ROUTE_TAB)
+
+    private val ROUTE_BACK = 0
+    private val ROUTE_GESTURE = 1
+    private val ROUTE_TAB = 2
+
+    /**
+     * 系统返回手势：走 predictive back 的 started → progressed → pressed 三段，
+     * 这与"返回键"只调 `onBackPressed()` **不是同一条路径**（系统手势先给进行中的
+     * 进度事件，应用可据此预演）。若该 API 在此 androidx 版本上不可用，则退回
+     * `onBackPressed()` 并打日志说明，不静默假装覆盖。
+     */
+    private fun d10BackGesture() {
+        val dispatcher = rule.activity.onBackPressedDispatcher
+        val hMid = rule.activity.window.decorView.height / 2f
+        rule.runOnUiThread {
+            val ok = runCatching {
+                val start = androidx.activity.BackEventCompat(0f, hMid, 0f, androidx.activity.BackEventCompat.EDGE_LEFT)
+                val prog = androidx.activity.BackEventCompat(120f, hMid, 0.85f, androidx.activity.BackEventCompat.EDGE_LEFT)
+                dispatcher.dispatchOnBackStarted(start)
+                dispatcher.dispatchOnBackProgressed(prog)
+                // androidx.activity 1.10 未公开 dispatchOnBackPressed()，用 onBackPressed()
+                // 收尾；与返回键的区别在于前面多发了 started/progressed（predictive back 路径）。
+                dispatcher.onBackPressed()
+            }
+            if (ok.isFailure) {
+                android.util.Log.i("D10TEST", "gesture API 不可用(${ok.exceptionOrNull()?.message})，退回 onBackPressed")
+                dispatcher.onBackPressed()
+            }
+        }
+    }
+
+    private fun d10Run(name: String, route: Int) {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
         if (m.album2Key.isBlank()) { println("MATRIX[D10] 红：没有第二张专辑夹具"); return }
@@ -1060,7 +1127,6 @@ class MatrixTest {
             .boundsInWindow.center.let { it.x to it.y }
 
         val rec = MotionRecorder(rule, out, "D10", mainView = { rule.activity.window.decorView })
-        val results = LinkedHashMap<String, String?>()
 
         /** 逐帧等到画面稳定（连续 3 对相邻帧差异 <0.2%）：列表封面是异步解码的，
          *  退出后的遮罩淡出也要时间。基线/末帧都必须取"稳定帧"，否则把淡出中途
@@ -1078,43 +1144,191 @@ class MatrixTest {
             return n
         }
 
-        fun cycle(name: String, exit: () -> Unit) {
-            rec.begin()
-            rec.step(2)
-            val warm = settle()
-            val base = rec.frames.size - 1          // 基线 = 稳定后的列表态
-            android.util.Log.i("D10TEST", "$name warmup=$warm")
-            rawClick(cardPt.first, cardPt.second)
-            rec.step(2)
-            stepUntil(rec, 150) { !v.detailBusy }
-            rec.step(5)
-            val coverPx = coverBlocks(rec.frames.last(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
-            exit()
-            rec.step(2)
-            stepUntil(rec, 150) { !v.detailBusy }
-            val cool = settle()                     // 等遮罩淡完、列表归位
-            android.util.Log.i("D10TEST", "$name settle=$cool")
-            val lastPx = coverBlocks(rec.frames.last(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
-            val lastIdx = rec.frames.size - 1
-            results["$name·封面在场"] = if (coverPx > 20_000) null else "进入后没看到详情封面 px=$coverPx"
-            results["$name·A9"] = assertExitClean(rec, baselineIndex = base)
-            android.util.Log.i("D10TEST", "$name base=$base last=$lastIdx")
-            results["$name·关掉"] = if (v.detailFor(Tab.Home) == null) null else "详情仍在"
-            results["$name·A9"] = assertExitClean(rec, baselineIndex = base)
-            results["$name·末帧无大封面"] = if (lastPx < 120_000) null else "末帧仍有大封面 px=$lastPx"
-            rec.end()
-            rule.mainClock.autoAdvance = true
-            rule.waitForIdle()
-            android.util.Log.i("D10TEST", "$name coverPx=$coverPx lastPx=$lastPx")
+        val results = LinkedHashMap<String, String?>()
+        rec.begin()
+        rec.step(2)
+        val warm = settle()
+        val base = rec.frames.size - 1          // 基线 = 稳定后的列表态
+        rawClick(cardPt.first, cardPt.second)
+        rec.step(2)
+        stepUntil(rec, 150) { !v.detailBusy }
+        rec.step(5)
+        val coverPx = coverBlocks(rec.frames.last(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+        // 逐帧进度数值（不是观感）：起飞帧 = 点击后封面开始运动的帧号。
+        val clickFrame = base + 1
+        var liftFrame = -1
+        for (i in clickFrame until rec.frames.size) {
+            val a = coverBlocks(rec.frames[i - 1], Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+            val b = coverBlocks(rec.frames[i], Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+            if (b > a + 200) { liftFrame = i; break }
         }
+        when (route) {
+            ROUTE_BACK -> rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            ROUTE_GESTURE -> d10BackGesture()
+            else -> rawClick(homePt.first, homePt.second)
+        }
+        rec.step(2)
+        stepUntil(rec, 150) { !v.detailBusy }
+        val cool = settle()                     // 等遮罩淡完、列表归位
+        val lastPx = coverBlocks(rec.frames.last(), Fixtures.COVER2).maxByOrNull { it.area }?.area ?: 0
+        val lastIdx = rec.frames.size - 1
+        results["封面在场"] = if (coverPx > 20_000) null else "进入后没看到详情封面 px=$coverPx"
+        results["A9"] = assertExitClean(rec, baselineIndex = base)
+        results["关掉"] = if (v.detailFor(Tab.Home) == null) null else "详情仍在"
+        results["末帧无大封面"] = if (lastPx < 120_000) null else "末帧仍有大封面 px=$lastPx"
+        results["按下到起飞≤2帧"] = if (liftFrame in 0..(clickFrame + 2)) null
+            else "起飞帧=$liftFrame 点击帧=$clickFrame 差=${if (liftFrame < 0) "未起飞" else liftFrame - clickFrame}"
+        android.util.Log.i("D10TEST", "$name warmup=$warm settle=$cool base=$base last=$lastIdx coverPx=$coverPx lastPx=$lastPx lift=$liftFrame")
+        report("D10", "$name", results)
+        rec.end()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+    }
 
-        // 返回键与系统返回手势在 Android 上是同一条回调（predictive back 也走
-        // OnBackPressedDispatcher），这里分别驱动一次，确认两条都收敛到同一状态。
-        cycle("返回键") { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() } }
-        cycle("返回手势") { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() } }
-        cycle("底栏标签") { rawClick(homePt.first, homePt.second) }
+    // ── D2–D5 红灯先行（进入/退出两侧：闪烁、字号、非参与元素、稳定性）──────────
+    // 说明：D1 三个入口在 MotionHarness 的像素/探针检测器下全绿 ⇒ 记为**检测器盲区**；
+    // D6 由 a11_longNameFlight/a11_shortNameFlight 覆盖（当前绿）；D7 由 e4_libraryPlaylist
+    // 覆盖（当前红）。这里补齐 D2/D3/D4/D5，先拿基线再动代码。
 
-        report("D10", "exit", results)
+    /** 首页"每日推荐"夹具卡（橙色 COVER2）：D2–D5 的统一入口。 */
+    private fun seedHomeDaily(): Triple<MainViewModel, Fixtures.Marker, String>? {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.album2Key.isBlank()) return null
+        val cal = Calendar.getInstance()
+        val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
+            .edit().putString("picks_$day", m.album2Key).apply()
+        rule.runOnUiThread { v.tab = Tab.Search }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        return Triple(v, m, "home_album_home-daily-${m.album2Key}")
+    }
+
+    /** 封面块面积首次明显增大的帧（= 起飞帧）；找不到返回 -1。 */
+    private fun liftFrame(rec: MotionRecorder, argb: Int, from: Int): Int {
+        for (f in (from + 1) until rec.frames.size) {
+            val a = coverBlocksHue(rec.frames[f - 1], argb).maxByOrNull { it.area }?.area ?: 0
+            val b = coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }?.area ?: 0
+            if (b > a + 200) return f
+        }
+        return -1
+    }
+
+    /** D2 页面闪烁：点下到起飞这段，不得出现空白帧、不得有闪烁尖峰、点下到起飞 ≤2 帧。 */
+    @Test
+    fun d2_enterNoFlashNoStall() {
+        val s = seedHomeDaily() ?: run { println("MATRIX[D2] 红：没有第二张专辑夹具"); return }
+        val (_, _, tag) = s
+        val card = runCatching { rule.onNodeWithTag(tag).fetchSemanticsNode() }.getOrNull()
+        if (card == null) { println("MATRIX[D2] 红：首页找不到夹具卡（未覆盖）"); return }
+        val pt = card.boundsInWindow.center.let { it.x to it.y }
+        val rec = MotionRecorder(rule, out, "D2", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(8)
+        val steady = listOf(rec.frames.size - 1)
+        val clickFrame = rec.frames.size
+        rawClick(pt.first, pt.second)
+        rec.step(50)
+        val lift = liftFrame(rec, Fixtures.COVER2, clickFrame)
+        rec.end()
+        val w = rec.frames.last().width
+        val h = rec.frames.last().height
+        val navPx = (h * 0.07f).toInt()
+        report("D2", "enter", mapOf(
+            "A20 无空白帧" to assertNoBlankFrame(rec, 0, navPx, clickFrame, rec.frames.size - 1, steady),
+            "A13 无闪烁尖峰" to assertNoFlash(rec, 0, 0, w, h - navPx, clickFrame, rec.frames.size - 1),
+            "点下到起飞≤2帧" to if (lift in clickFrame..(clickFrame + 2)) null
+                else "起飞帧=$lift 点击帧=$clickFrame（${if (lift < 0) "始终未起飞" else "差 ${lift - clickFrame}"}）",
+        ))
+        println("MATRIX[D2] click=$clickFrame lift=$lift steadyRatio=" + "%.3f".format(contentRatio(rec.frames[steady[0]], 0, navPx)))
+    }
+
+    /** D3 字号跳变：飞行标题的字号必须从起点小字号单调长到终态，不得单帧突变。 */
+    @Test
+    fun d3_titleFontNoJump() {
+        val s = seedHomeDaily() ?: run { println("MATRIX[D3] 红：没有第二张专辑夹具"); return }
+        val (_, _, tag) = s
+        val card = runCatching { rule.onNodeWithTag(tag).fetchSemanticsNode() }.getOrNull()
+        if (card == null) { println("MATRIX[D3] 红：首页找不到夹具卡（未覆盖）"); return }
+        val pt = card.boundsInWindow.center.let { it.x to it.y }
+        val rec = MotionRecorder(rule, out, "D3", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rawClick(pt.first, pt.second)
+        rec.step(60)
+        rec.end()
+        // 注意：探针的 "sx" 是**字号比例**（卡片小字号/详情大字号 ≈ 0.42 起），不是进度；
+        // 同步要的是 "p"（0→1 的飞行进度），拿 sx 当 p 会把"起点差"误报成"不同步"。
+        val pText = rec.value("text:title", "p").sortedBy { it.first }
+        report("D3", "font", mapOf(
+            "A2 字号单调无突变" to assertText("title", rec, "text:title"),
+            "A12 与封面同步" to assertSyncCoverText(
+                "D3", coverTrace(rec, Fixtures.COVER2, 0, rec.frames.size - 1),
+                mapOf("text:title" to pText),
+            ),
+        ))
+        println("MATRIX[D3] p样本=${pText.size} 首=" + pText.take(3) + " 末=" + pText.takeLast(2))
+    }
+
+    /** D4 退出时无关封面变空方块：全程盯一块**未参与**的封面色，任何缺帧都算红。 */
+    @Test
+    fun d4_exitOtherCoverStatic() {
+        val s = seedHomeDaily() ?: run { println("MATRIX[D4] 红：没有第二张专辑夹具"); return }
+        val (v, _, tag) = s
+        val card = runCatching { rule.onNodeWithTag(tag).fetchSemanticsNode() }.getOrNull()
+        if (card == null) { println("MATRIX[D4] 红：首页找不到夹具卡（未覆盖）"); return }
+        val pt = card.boundsInWindow.center.let { it.x to it.y }
+        val rec = MotionRecorder(rule, out, "D4", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(8)
+        // 基线里先确认"非参与封面色块"确实在场（品红 = 主专辑，未被点）。
+        val baseBlocks = coverBlocksHue(rec.frames.last(), Fixtures.COVER)
+            .filter { it.w >= 24 && it.h >= 24 }
+        rawClick(pt.first, pt.second)
+        rec.step(2)
+        stepUntil(rec, 150) { !v.detailBusy }
+        rec.step(10)
+        val exitBase = rec.frames.size - 1
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rec.step(70)
+        rec.end()
+        report("D4", "exit", mapOf(
+            "基线含非参与封面色块" to if (baseBlocks.isNotEmpty()) null
+                else "基线上找不到未参与封面色块(${Fixtures.COVER.toString(16)})——夹具未覆盖，判红",
+            "A18 非参与元素恒定" to assertNonParticipantStable(
+                rec, Fixtures.COVER, exitBase, rec.frames.size - 1, density,
+            ),
+        ))
+        println("MATRIX[D4] base=${baseBlocks.size}块 exitBase=$exitBase")
+    }
+
+    /** D5 退出稳定性：详情非飞行元素位置全程恒定（A16）；顶栏标题不得闪灭。 */
+    @Test
+    fun d5_exitStabilityNoGhost() {
+        val s = seedHomeDaily() ?: run { println("MATRIX[D5] 红：没有第二张专辑夹具"); return }
+        val (v, _, tag) = s
+        val card = runCatching { rule.onNodeWithTag(tag).fetchSemanticsNode() }.getOrNull()
+        if (card == null) { println("MATRIX[D5] 红：首页找不到夹具卡（未覆盖）"); return }
+        val pt = card.boundsInWindow.center.let { it.x to it.y }
+        val rec = MotionRecorder(rule, out, "D5", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rawClick(pt.first, pt.second)
+        rec.step(2)
+        stepUntil(rec, 150) { !v.detailBusy }
+        rec.step(10)
+        val holdEnd = rec.frames.size - 1
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rec.step(70)
+        rec.end()
+        // 静止段（详情已就位）非飞行元素必须纹丝不动；退出段顶部标题不得消失。
+        val keys = rec.rows.map { it.key }.filter { it.startsWith("detail:#") }.distinct()
+        report("D5", "stability", mapOf(
+            "A16 静止段元素恒定" to assertStableElements(rec, keys, 10, holdEnd),
+            "A16 退出一侧标题稳定" to assertStableElements(rec, listOf("detail:title"), holdEnd, rec.frames.size - 1),
+            "歌手名鬼影(E12入口)" to "未覆盖：专辑页→歌手页（E12）入口不存在，鬼影链路无从触发——判红",
+        ))
+        println("MATRIX[D5] detailKeys=${keys.size} holdEnd=$holdEnd")
     }
 
     /** 当前窗口的一帧像素（真实时钟下用）。 */
