@@ -4096,6 +4096,8 @@ private fun DetailOverlayHost(
     // 这条手写层在**点击帧**就能按统一时钟画，封面与文字同 p。
     var flySrc by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var flyDst by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    // 绘制计数用的节点身份（同节点一帧内被 draw 多次只算 1 份）。
+    val flyToken = remember { Any() }
     var hostOriginScreen by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     // 文字锚点用 boundsInRoot（root 坐标）；文字飞行层挂在 host 的普通内容层，
     // offset 相对 host 内容原点 —— 必须减掉 host 在 root 中的原点，否则文字
@@ -4935,6 +4937,12 @@ private fun DetailOverlayHost(
             ) {
                 Canvas(Modifier.fillMaxSize()) {
                     val q = flyQ
+                    // 绘制计数：飞行体 / 源封面 / 详情封面用不同 id，飞行帧必须
+                    // 飞行体=1 份、两端=0 份（D1/D4/D5 叠影判据）。
+                    com.shiyin.music.ui.AnimProbe.draw(
+                        "flyerCover:" + com.shiyin.music.ui.homeCoverKey(current.flightKey),
+                        flyToken,
+                    )
                     val l = a.left + (b.left - a.left) * q
                     val t = a.top + (b.top - a.top) * q
                     val r = a.right + (b.right - a.right) * q

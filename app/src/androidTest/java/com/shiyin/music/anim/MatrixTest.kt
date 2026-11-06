@@ -820,6 +820,9 @@ class MatrixTest {
         report("D1", "reenter", mapOf(
             "A21" to assertSingleCoverAllFrames(rec, Fixtures.COVER),
         ))
+        // sharedElement 两端本来就是两个节点，draw 闭包两边都会跑 —— 计数恒 >1 但不代表
+        // 看得见两份（像素判据 A21 为绿）。这里只做记录，用于手写飞行层路径的对照。
+        println("MATRIX[D1] 绘制计数(记录)=${drawGhosts()}")
         println("MATRIX[D1] 帧数=${rec.frames.size} 最终 opened=${v.openedDetail != null}")
     }
 
@@ -1214,6 +1217,48 @@ class MatrixTest {
      * 色块跟踪会锁到大图（实测 560×592 的整块页面区域，封面动了它不动）。
      * 飞行层探针记录的是绘制用的真实矩形，和文字侧的 "p" 探针同源，可逐帧对齐。
      */
+    /** 手写飞行层在飞的每一帧：飞行体只能画 1 份，两端静态封面必须 0 份。 */
+    private fun drawGhostsDuringFlight(rec: MotionRecorder): String? {
+        val flightFrames = rec.series("flight:cover").map { it.frame }.toSet()
+        if (flightFrames.isEmpty()) return "红：没有飞行层样本（盲区）"
+        val all = com.shiyin.music.ui.AnimProbe.rows().filter { it.key.startsWith("draw:") }
+        // 基准 = 一帧内"画一次"会被记几次。逐帧检测自己也会把整棵树 draw 一次
+        // （MotionRecorder 截帧），所以基准通常是 2：应用一遍 + 截帧一遍。
+        val baseline = all.filter { it.frame !in flightFrames }
+            .mapNotNull { it.values["n"]?.toInt()?.takeIf { n -> n > 0 } }
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: 1
+        val rows = all.filter { it.frame in flightFrames }
+        val flyer = rows.filter { it.key.startsWith("draw:flyerCover:") }
+        val src = rows.filter { it.key.startsWith("draw:srcCover:") }
+        val detail = rows.filter { it.key.startsWith("draw:detailCover:") }
+        val flyerBad = flyer.filter { (it.values["n"] ?: 0f) > baseline }
+        val srcBad = src.filter { (it.values["n"] ?: 0f) > 0f }
+        val detailBad = detail.filter { (it.values["n"] ?: 0f) > 0f }
+        return when {
+            flyerBad.isNotEmpty() -> "叠影 飞行体 ${flyerBad.take(3).map { "${it.frame}x${it.values["n"]}" }} > 基准 $baseline"
+            srcBad.isNotEmpty() -> "叠影 源封面未隐藏 ${srcBad.take(4).map { it.frame }}"
+            detailBad.isNotEmpty() -> "叠影 详情封面未隐藏 ${detailBad.take(4).map { it.frame }}"
+            flyer.isEmpty() -> "红：飞行帧上没有飞行体绘制记录"
+            else -> {
+                println("MATRIX[D2] A22明细=飞行帧 ${flightFrames.size}，飞行体=基准 $baseline 份/帧，源封面 0 份")
+                null
+            }
+        }
+    }
+
+    /** 绘制计数器汇总：同一 id 同一帧出现 >1 次 = 叠影。 */
+    private fun drawGhosts(): String {
+        val rows = com.shiyin.music.ui.AnimProbe.rows().filter { it.key.startsWith("draw:cover") }
+        val bad = rows.groupBy { it.key }.flatMap { (k, rs) ->
+            rs.groupBy { it.frame }
+                .filterValues { v -> v.any { (it.values["n"] ?: 0f) > 1f } }
+                .map { "${k.removePrefix("draw:")}@${it.key}" }
+        }
+        val ids = rows.map { it.key }.distinct().size
+        return if (bad.isEmpty()) "ok(样本 ${rows.size} 行 / $ids 个 id)"
+        else "叠影 ${bad.take(6)}"
+    }
+
     private fun liftFrame(rec: MotionRecorder, from: Int): Int {
         val t = probeCoverTrace(rec)
         val base = t.firstOrNull { it.frame >= from } ?: return -1
@@ -1271,6 +1316,7 @@ class MatrixTest {
         val navPx = (h * 0.07f).toInt()
         report("D2", "enter", mapOf(
             "A20 无空白帧" to assertNoBlankFrame(rec, 0, navPx, clickFrame, rec.frames.size - 1, steady),
+            "A22 无叠影" to drawGhostsDuringFlight(rec),
             "A13 无闪烁尖峰" to assertNoFlash(rec, 0, 0, w, h - navPx, clickFrame, rec.frames.size - 1),
             "点下到起飞≤2帧" to if (lift in clickFrame..(clickFrame + 2)) null
                 else "起飞帧=$lift 点击帧=$clickFrame（${if (lift < 0) "始终未起飞" else "差 ${lift - clickFrame}"}）",

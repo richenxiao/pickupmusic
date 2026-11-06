@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.shiyin.music.ui.components.clickableNoRipple
+import com.shiyin.music.ui.drawCounted
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,6 +111,10 @@ private fun HomeAlbumEntry(
                 val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
                 if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
             }
+            .drawCounted(
+                "srcCover:" + com.shiyin.music.ui.homeCoverKey(flightKey),
+                visible && vm.detailCoverHiddenKey != flightKey,
+            )
     )
     val titleMod = if (!participates) Modifier else Modifier
         .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }

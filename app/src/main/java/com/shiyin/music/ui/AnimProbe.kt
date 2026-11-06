@@ -1,5 +1,7 @@
 package com.shiyin.music.ui
 
+import androidx.compose.ui.draw.drawWithContent
+
 /**
  * 转场逐帧检测探针。
  *
@@ -61,6 +63,40 @@ object AnimProbe {
 
     fun rows(): List<Row> = synchronized(lock) { ArrayList(rows) }
 
+    // ── 绘制计数器（D1/D4/D5 叠影判据）────────────────────────────────────
+    // 每个真实绘制点每帧登记一次 id；同一 id 在一帧内出现 >1 次 = 同一元素被画了两份
+    // （两份都半透明也算）。与像素判据配合使用：像素证明"看到两个"，计数证明"画了两个"。
+    private val drawCounts = HashMap<String, Int>()
+    private val frameTokens = HashSet<Any>()
+    private var drawFrame = Int.MIN_VALUE
+
+    /**
+     * [token] 是**绘制节点身份**（每个 composable 实例一个）。同一节点一帧内被
+     * draw 多次（应用一遍 + 测试截帧一遍、或 graphicsLayer 重绘）只算 1 次；
+     * 同一 id 出现两个不同 token 才是真的画了两份。
+     */
+    fun draw(id: String, token: Any) {
+        if (!enabled) return
+        synchronized(lock) {
+            if (drawFrame != frame) {
+                drawFrame = frame
+                drawCounts.clear()
+                frameTokens.clear()
+            }
+            if (!frameTokens.add(token)) return
+            val n = (drawCounts[id] ?: 0) + 1
+            drawCounts[id] = n
+            // 这里**不能**走 record() 的同帧去重：同帧同 id 的第二个节点正是要抓的叠影。
+            rows.add(Row(frame, "draw:$id", mapOf("n" to n.toFloat())))
+        }
+    }
+
+    /** 某 id 每帧的最大绘制次数（帧号 → 次数）。 */
+    fun maxDraws(id: String): Map<Int, Int> = rows()
+        .filter { it.key == "draw:$id" }
+        .groupBy { it.frame }
+        .mapValues { (_, rs) -> rs.maxOf { (it.values["n"] ?: 0f).toInt() } }
+
     fun clear() = synchronized(lock) { rows.clear() }
 
     /** 取某 key 的全部记录，按写入顺序。 */
@@ -93,4 +129,21 @@ object AnimProbe {
     const val INJ_SINGLE_LINE = 1 shl 11
 
     fun has(mask: Int): Boolean = injection and mask != 0
+}
+
+/**
+ * 在真正绘制内容时登记一次 [id]（[visible] 为 false 时不登记 —— 被藏起来的元素
+ * 仍然会走 draw 闭包，不能算"画了一份"）。
+ */
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.drawCounted(
+    id: String?,
+    visible: Boolean = true,
+): androidx.compose.ui.Modifier {
+    if (id == null || !AnimProbe.enabled) return this
+    val token = androidx.compose.runtime.remember { Any() }
+    return androidx.compose.ui.Modifier.drawWithContent {
+        if (visible) AnimProbe.draw(id, token)
+        drawContent()
+    }
 }

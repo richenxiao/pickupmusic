@@ -101,6 +101,7 @@ import com.shiyin.music.ui.components.CoverArt
 import com.shiyin.music.ui.components.CoverRatio
 import com.shiyin.music.ui.components.SwipeToPin
 import com.shiyin.music.ui.components.clickableNoRipple
+import com.shiyin.music.ui.drawCounted
 import com.shiyin.music.ui.components.CoverArtMosaic
 import com.shiyin.music.ui.components.DialogAction
 import com.shiyin.music.ui.components.DialogActionsRow
@@ -853,7 +854,18 @@ private fun MixedListRow(
                             visible = visible,
                             boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
                             clipInOverlayDuringTransition = outerClip,
-                        ),
+                        )
+                            // 统一飞行层：飞行期隐藏源封面 + 登记起点矩形 + 绘制计数。
+                            .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+                            .onGloballyPositioned { coords ->
+                                val b = coords.boundsInRoot()
+                                val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                                if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+                            }
+                            .drawCounted(
+                                "srcCover:" + com.shiyin.music.ui.homeCoverKey(flightKey),
+                                visible && vm.detailCoverHiddenKey != flightKey,
+                            ),
                     )
                 }
             } else {
