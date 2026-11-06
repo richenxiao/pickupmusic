@@ -127,6 +127,12 @@ object AnimProbe {
     const val INJ_TERMINAL_FONT_SMALL = 1 shl 10
     /** M12 飞行期间始终排成一行、落地才换行 → 应被 A11 抓到。 */
     const val INJ_SINGLE_LINE = 1 shl 11
+    /**
+     * M20 关掉飞行层（`flySrc` 恒 null，两端静态元素不再隐藏、飞行体从不组合）
+     * → 应被 A23"飞行层从未组合"抓到。这是 2026-11 那轮"封面根本没飞、断言却全绿"
+     * 的复现：像素上仍能看到一块同色封面（就是终点那张静止的），只有飞行层探针能证伪。
+     */
+    const val INJ_FLYER_OFF = 1 shl 12
 
     fun has(mask: Int): Boolean = injection and mask != 0
 }

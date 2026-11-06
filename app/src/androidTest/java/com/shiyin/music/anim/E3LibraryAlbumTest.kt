@@ -99,14 +99,18 @@ class E3LibraryAlbumTest {
         rec.step(5)
         val enterEnd = rec.frames.size
 
-        val enterPts = (0 until enterEnd).mapNotNull { f ->
-            findBlocks(rec.frames[f], Fixtures.COVER).maxByOrNull { it.area }?.let { it.cx to it.cy }
-        }
+        // 飞行体轨迹**只认飞行层探针**：像素"最大色块"在飞行层没组合时就是终点那张
+        // 静止封面，A1 对静止也判绿 —— 2026-11 那轮假绿的成因。
+        val enterPts = coverFlyerTrack(rec).filter { it.first in 0 until enterEnd }.map { it.second to it.third }
         println("SPIKE-E3 enter coverPts=${enterPts.size} first=${enterPts.firstOrNull()} last=${enterPts.lastOrNull()}")
         println("SPIKE-E3 enter A1=${assertTrack("cover", enterPts, 2f)}")
         println("SPIKE-E3 enter A2=${assertText("title", rec, "text:title")}")
         println("SPIKE-E3 enter A6=${assertSingleCover("cover", rec, Fixtures.COVER, enterEnd / 3, enterEnd - 1)}")
         println("SPIKE-E3 enter A3=${assertStaggerEnter(rec, tolFrames = 4)}")
+        println("SPIKE-E3 enter A23飞行层=${assertFlightLayerComposed("E3", rec, 0, enterEnd - 1)}")
+        println("SPIKE-E3 enter A24封面真飞=${assertCoverFlyerReal("E3", rec, Fixtures.COVER, 0, enterEnd - 1, 2f)}")
+        println("SPIKE-E3 enter A25文字真飞=${assertTextFlyerReal("E3", rec, "text:title", 0, enterEnd - 1)}")
+        println("SPIKE-E3 enter 样本 flight:state=${rec.series("flight:state").size} flight:cover=${rec.series("flight:cover").size} text:title=${rec.series("text:title").size}")
         val lastEnter = findBlocks(rec.frames[enterEnd - 1], Fixtures.COVER)
         println("SPIKE-E3 enter 末帧封面=$lastEnter opened=${v.openedDetail != null}")
 
@@ -120,9 +124,7 @@ class E3LibraryAlbumTest {
         rec.step(20)
         rec.end()
 
-        val exitPts = (exitBase until rec.frames.size).mapNotNull { f ->
-            findBlocks(rec.frames[f], Fixtures.COVER).maxByOrNull { it.area }?.let { it.cx to it.cy }
-        }
+        val exitPts = coverFlyerTrack(rec).filter { it.first in exitBase until rec.frames.size }.map { it.second to it.third }
         for (f in exitBase until rec.frames.size) {
             val b = findBlocks(rec.frames[f], Fixtures.COVER).maxByOrNull { it.area }
             println("E3 exit f=$f block=$b")
@@ -130,6 +132,8 @@ class E3LibraryAlbumTest {
         println("SPIKE-E3 exit coverPts=${exitPts.size} first=${exitPts.firstOrNull()} last=${exitPts.lastOrNull()}")
         println("SPIKE-E3 exit A1=${assertTrack("coverExit", exitPts, 2f)}")
         println("SPIKE-E3 exit A4=${assertStaggerExit(rec, exitBase)}")
+        println("SPIKE-E3 exit A23飞行层=${assertFlightLayerComposed("E3exit", rec, exitBase, rec.frames.size - 1)}")
+        println("SPIKE-E3 exit A24封面真飞=${assertCoverFlyerReal("E3exit", rec, Fixtures.COVER, exitBase, rec.frames.size - 1, 2f)}")
         val endBlocks = findBlocks(rec.frames.last(), Fixtures.COVER)
         println("SPIKE-E3 exit 末帧封面=$endBlocks （期望回到列表行附近，或已消失）")
         println("SPIKE-E3 framesAt=$out")

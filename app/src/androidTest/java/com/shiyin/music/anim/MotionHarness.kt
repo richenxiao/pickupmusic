@@ -212,6 +212,7 @@ fun coverBlocksHue(bmp: Bitmap, argb: Int): List<Block> =
  * 真正的瞬移是一帧走完几乎整条路径（~100%），0.35× 仍能稳稳抓到，且与缓动无关。
  */
 fun assertTrack(id: String, pts: List<Pair<Float, Float>>, density: Float): String? {
+    SampleLog.put("A1", pts.size)
     if (pts.size < 3) return "A1[$id] 采样点不足 (${pts.size})"
     val (sx, sy) = pts.first()
     val (tx, ty) = pts.last()
@@ -239,6 +240,7 @@ fun assertTrack(id: String, pts: List<Pair<Float, Float>>, density: Float): Stri
 /** A2 文字：字号单调趋向终点；可见实例数 ≤1；色相单向。 */
 fun assertText(id: String, rec: MotionRecorder, key: String): String? {
     val s = rec.value(key, "sx")
+    SampleLog.put("A2", s.size)
     if (s.size < 3) return "A2[$id] 探针样本不足 (${s.size})"
     val vals = s.map { it.second }
     val rising = vals.last() > vals.first()
@@ -269,6 +271,7 @@ fun assertText(id: String, rec: MotionRecorder, key: String): String? {
  */
 fun assertLanding(rec: MotionRecorder, key: String): String? {
     val s = rec.series(key)
+    SampleLog.put("A5", s.size)
     if (s.isEmpty()) return "A5[$key] 无探针记录"
     val last = s.last()
     val p = last.values["p"] ?: return "A5[$key] 探针缺 p"
@@ -314,6 +317,7 @@ fun trackPoints(rec: MotionRecorder, key: String): List<Pair<Float, Float>> {
 
 /** A6 同一封面每帧可见色块数 ≤1。 */
 fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to: Int): String? {
+    SampleLog.put("A6", (to - from + 1).coerceAtLeast(0))
     for (f in from..to) {
         val bs = coverBlocks(rec.frames[f], argb)
         if (bs.size > 1) return "A6[$id] 第${f}帧出现 ${bs.size} 块封面 $bs"

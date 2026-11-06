@@ -4115,11 +4115,16 @@ private fun DetailOverlayHost(
         phase = com.shiyin.music.ui.OverlayPhase.Entering
         com.shiyin.music.ui.Flight.arm(open.flightKey, exiting = false)
         // 源封面 = 点击那一帧卡片的布局矩形（root 坐标 → 宿主坐标）。
-        flySrc = vm.flightSrcRects[open.flightKey]?.let { r ->
-            val o = hostOriginRoot
-            androidx.compose.ui.geometry.Rect(
-                r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
-            )
+        // M20：直接掐掉飞行层（flySrc 恒 null）——两端静态元素不再隐藏、飞行体从不组合。
+        flySrc = if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_FLYER_OFF)) {
+            null
+        } else {
+            vm.flightSrcRects[open.flightKey]?.let { r ->
+                val o = hostOriginRoot
+                androidx.compose.ui.geometry.Rect(
+                    r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
+                )
+            }
         }
         // 目标还没量到之前先按源画：第一帧就从卡片位置开始，不留空洞。
         flyDst = flySrc

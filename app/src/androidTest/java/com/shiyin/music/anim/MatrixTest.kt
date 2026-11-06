@@ -79,11 +79,24 @@ class MatrixTest {
 
     private fun report(tag: String, part: String, results: Map<String, String?>) {
         val red = results.filterValues { it != null }
+        // 样本数：每条断言自己登记的（SampleLog）。n=0 是**红灯前兆**——0 样本的"绿"等于没判。
+        val n = SampleLog.takeAll()
         println(
             "MATRIX[$tag] $part=${if (red.isEmpty()) "绿" else "红"} " +
-                results.entries.joinToString(" ") { (k, v) -> "$k=${v ?: "ok"}" }
+                results.entries.joinToString(" ") { (k, v) -> "$k=${v ?: "ok"}[n=${n[k] ?: n[k.substringBefore(' ')] ?: 0}]" }
         )
     }
+
+    /** 飞行层三连：是否组合过(A23) / 封面真的在飞(A24) / 文字真的在飞(A25)。 */
+    private fun flyerCells(
+        rec: MotionRecorder,
+        argb: Int,
+        from: Int,
+        to: Int,
+    ): Map<String, String?> = linkedMapOf(
+        "A23飞行层" to assertFlightLayerComposed("flyer", rec, from, to),
+        "A24封面真飞" to assertCoverFlyerReal("flyer", rec, argb, from, to, 2f),
+    )
 
     /**
      * 直接往 decorView 注入点击。录制期间 Compose 的 `mainClock.autoAdvance=false`，
@@ -123,16 +136,21 @@ class MatrixTest {
         return base
     }
 
-    private fun track(rec: MotionRecorder, argb: Int, from: Int, to: Int) =
-        (from..to).mapNotNull { f ->
-            coverBlocks(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
-        }
+    /**
+     * 封面/写真飞行体轨迹：**只认飞行层探针**（真实用于绘制的那份 rect）。
+     *
+     * 旧实现取"该色面积最大的块"，而飞行层没组合时终点那张**静止**封面正好是最大块：
+     * 于是断言拿到一条不动的轨迹，A1 只看单调/直线，静止也单调 ⇒ 全绿假象（2026-11）。
+     * 探针没有记录就返回空表 → A1 报"采样点不足"变红，这正是要的。
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun track(rec: MotionRecorder, argb: Int, from: Int, to: Int): List<Pair<Float, Float>> =
+        coverFlyerTrack(rec).filter { it.first in from..to }.map { it.second to it.third }
 
-    /** 歌手写真在退出时整页淡出，绝对 RGB 会漏检，用色相通道。 */
-    private fun trackHue(rec: MotionRecorder, argb: Int, from: Int, to: Int) =
-        (from..to).mapNotNull { f ->
-            coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
-        }
+    /** 歌手写真同理：退出时整页淡出，像素侧本就不可靠，一律改用探针。 */
+    @Suppress("UNUSED_PARAMETER")
+    private fun trackHue(rec: MotionRecorder, argb: Int, from: Int, to: Int): List<Pair<Float, Float>> =
+        track(rec, argb, from, to)
 
     // ── E1 首页 → 专辑 ─────────────────────────────────────────────
     @Test
@@ -169,13 +187,13 @@ class MatrixTest {
             "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
             "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
-        ))
+        ) + flyerCells(rec, Fixtures.COVER2, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
         report("E1", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER2, exitBase, rec.frames.size - 1), 2f),
             "A4" to assertStaggerExit(rec, exitBase),
-        ))
+        ) + flyerCells(rec, Fixtures.COVER2, exitBase, rec.frames.size - 1))
     }
 
     // ── X2 封面滚出视野后再返回（专辑/歌单）────────────────────────
@@ -489,10 +507,10 @@ class MatrixTest {
             "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
             "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
-        ))
+        ) + flyerCells(rec, Fixtures.PLAYLIST, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
-        report("E2", "exit", mapOf("A4" to assertStaggerExit(rec, exitBase)))
+        report("E2", "exit", mapOf("A4" to assertStaggerExit(rec, exitBase)) + flyerCells(rec, Fixtures.PLAYLIST, exitBase, rec.frames.size - 1))
     }
 
     // ── E4 音乐库 → 歌单 ─────────────────────────────────────────
@@ -516,7 +534,7 @@ class MatrixTest {
             "A1封面" to assertTrack("cover", track(rec, Fixtures.PLAYLIST, 0, enterEnd - 1), 2f),
             "A6" to assertSingleCover("cover", rec, Fixtures.PLAYLIST, 0, enterEnd - 1),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
-        ))
+        ) + flyerCells(rec, Fixtures.PLAYLIST, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
         for (f in exitBase..rec.frames.size - 1) {
@@ -527,7 +545,7 @@ class MatrixTest {
         report("E4", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.PLAYLIST, exitBase, rec.frames.size - 1), 2f),
             "A4" to assertStaggerExit(rec, exitBase),
-        ))
+        ) + flyerCells(rec, Fixtures.PLAYLIST, exitBase, rec.frames.size - 1))
     }
 
     // ── E6 搜索 → 歌手 ───────────────────────────────────────────
@@ -553,12 +571,12 @@ class MatrixTest {
             "A1写真" to assertTrack("artistPhoto", trackHue(rec, Fixtures.ARTIST, 0, enterEnd - 1), 2f),
             "A6" to assertSingleCover("artistPhoto", rec, Fixtures.ARTIST, 0, enterEnd - 1),
             "A8" to assertPhotoUnderButtons(rec),
-        ))
+        ) + flyerCells(rec, Fixtures.ARTIST, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
         report("E6歌手", "exit", mapOf(
             "A1写真" to assertTrack("artistPhotoExit", trackHue(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1), 2f),
-        ))
+        ) + flyerCells(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1))
     }
 
     // ── E6 搜索 → 专辑 ───────────────────────────────────────────
@@ -582,12 +600,12 @@ class MatrixTest {
             "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER, 0, enterEnd - 1), 2f),
             "A6" to assertSingleCover("cover", rec, Fixtures.COVER, 0, enterEnd - 1),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
-        ))
+        ) + flyerCells(rec, Fixtures.COVER, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
         report("E6专辑", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER, exitBase, rec.frames.size - 1), 2f),
-        ))
+        ) + flyerCells(rec, Fixtures.COVER, exitBase, rec.frames.size - 1))
     }
 
     // ── E8/E9 播放页封面/标题 → 专辑 ─────────────────────────────
@@ -638,7 +656,7 @@ class MatrixTest {
         report("E10", "enter", mapOf(
             "A1手写层" to assertManualFlight(rec),
             "A8" to assertPhotoUnderButtons(rec),
-        ))
+        ) + flyerCells(rec, Fixtures.ARTIST, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
         // 播放页入口没有共享源：退出=整层淡出，不飞回（代码路径 noSourceCover），

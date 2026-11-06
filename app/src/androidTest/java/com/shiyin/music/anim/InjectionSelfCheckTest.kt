@@ -93,6 +93,10 @@ class InjectionSelfCheckTest {
         val a6 = assertSingleCover("cover", rec, Fixtures.COVER, 0, rec.frames.size - 1)
         val a11 = assertHandoff(rec, "text:title", "detail:title")
         val a11n = rec.series("text:title").size + rec.series("detail:title").size
+        // A23 是"飞行层是否组合过"的地基判据：正常注入下它必须**保持绿**（红说明注入
+        // 顺手把飞行层整个打掉了，那这条注入就不能用来分辨别的断言）。
+        val a23 = assertFlightLayerComposed("base", rec, 0, rec.frames.size - 1)
+        val fstateN = rec.series("flight:state").size
         val hits = buildList {
             if (a1 != null) add("A1封面")
             if (a1t != null) add("A1文字")
@@ -105,7 +109,7 @@ class InjectionSelfCheckTest {
         println(
             "INJ[$name] 抓到=$hits${if (hits.isEmpty()) " **没抓到**" else ""}\n" +
                 "     A1封面=$a1\n     A1文字=$a1t\n     A2=$a2\n     A3=$a3\n     A5=$a5\n     A6=$a6\n" +
-                "     A11=$a11 (样本=$a11n)"
+                "     A11=$a11 (样本=$a11n)\n     A23飞行层=$a23 (样本=$fstateN)"
         )
     }
 
@@ -119,6 +123,37 @@ class InjectionSelfCheckTest {
     @Test fun m7_photoAboveButtons() = bootAndOpenArtist("M7 写真压到按钮之上", AnimProbe.INJ_PHOTO_ABOVE_BUTTONS)
     @Test fun m11_terminalFontSmall() = bootAndOpen("M11 终态字号小8%", AnimProbe.INJ_TERMINAL_FONT_SMALL)
     @Test fun m12_singleLine() = bootAndOpen("M12 飞行期间单行落地才换行", AnimProbe.INJ_SINGLE_LINE)
+
+    /**
+     * M20：关掉飞行层（`flySrc` 恒 null）。这正是 2026-11 那轮"封面根本没飞、断言却全绿"
+     * 的复现。判据：A23 必须报"飞行层从未组合"；同时把**旧口径**（像素最大色块 + A1）
+     * 一起打出来 —— 它对这种注入天然免疫，这就是旧绿灯不可信的直接证据。
+     */
+    @Test
+    fun m20_flyerOff() {
+        val (v, row) = bootSeedRow() ?: run {
+            println("INJ[M20] SKIP：找不到专辑行"); return
+        }
+        val (rec, enterBase) = enterScrollExit(v, row, "INJ_M20", AnimProbe.INJ_FLYER_OFF, Fixtures.COVER)
+        val a23 = assertFlightLayerComposed("M20", rec, 0, enterBase - 1)
+        val a24 = assertCoverFlyerReal("M20", rec, Fixtures.COVER, 0, enterBase - 1, 2f)
+        val a23x = assertFlightLayerComposed("M20exit", rec, enterBase, rec.frames.size - 1)
+        val hits = buildList {
+            if (a23 != null) add("A23")
+            if (a24 != null) add("A24")
+            if (a23x != null) add("A23退出")
+        }
+        println(
+            "INJ[M20 关掉飞行层] 抓到=$hits${if (hits.isEmpty()) " **没抓到**" else ""}\n" +
+                "     A23=$a23\n     A24=$a24\n     A23退出=$a23x"
+        )
+        val oldPts = (0 until enterBase).mapNotNull { f ->
+            findBlocks(rec.frames[f], Fixtures.COVER).maxByOrNull { it.area }?.let { it.cx to it.cy }
+        }
+        println(
+            "INJ[M20] 旧口径对照（像素最大色块，不参与判定）样本=${oldPts.size} A1=${assertTrack("old", oldPts, 2f)}"
+        )
+    }
 
     // ── M8/M9/M10：退出一侧（需要跑完整"进入→退出"）───────────────
     private fun bootSeedRow(): Pair<MainViewModel, androidx.compose.ui.test.SemanticsNodeInteraction>? {

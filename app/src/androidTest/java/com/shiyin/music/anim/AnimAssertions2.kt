@@ -159,6 +159,8 @@ fun assertSyncCoverText(
     tolP: Float = 0.02f,
     eps: Float = 0.02f,
 ): String? {
+    SampleLog.put("A12封面", trace.size)
+    SampleLog.put("A12文字", texts.values.sumOf { it.size })
     if (trace.size < 4) return "A12[$id] 封面像素样本不足 (${trace.size})"
     val w0 = trace.first().w.toFloat(); val w1 = trace.last().w.toFloat()
     if (abs(w1 - w0) < 4f) return "A12[$id] 封面起止宽度几乎相同(%.0f→%.0f)，量不出进度".format(w0, w1)
@@ -197,6 +199,7 @@ fun assertNoFlash(
     spike: Float = 3f,
     floor: Float = 0.04f,
 ): String? {
+    SampleLog.put("A13", (to - from).coerceAtLeast(0))
     if (to - from < 4) return "A13 可判帧不足 (${to - from})"
     val diffs = ArrayList<Float>()
     for (f in (from + 1)..to) if (f in rec.frames.indices) diffs += regionDiffPublic(rec.frames[f - 1], rec.frames[f], l, t, r, b)
@@ -221,6 +224,7 @@ fun assertNoJitter(
     tolPx: Float = 2f,
     frameMs: Float = 16f,
 ): String? {
+    SampleLog.put("A14", trace.size)
     if (trace.size < 4) return "A14[$id] 样本不足 (${trace.size})"
     val x0 = trace.first().cx; val x1 = trace.last().cx
     val span = x1 - x0
@@ -251,6 +255,7 @@ fun assertStableElements(
     to: Int,
     posTolPx: Float = 1.5f,
 ): String? {
+    SampleLog.put("A16", keys.size)
     var checked = 0
     for (k in keys) {
         val series = rec.series(k).filter { it.frame in from..to }
@@ -290,6 +295,7 @@ fun assertNonParticipantStable(
     areaTolFrac: Float = 0.2f,
     minSide: Int = 24,
 ): String? {
+    SampleLog.put("A18", (to - from + 1).coerceAtLeast(0))
     if (to < from) return "A18 无可判帧"
     var anchor: CoverTrace? = null
     val missing = ArrayList<Int>()
@@ -333,6 +339,7 @@ fun assertNoBlankFrame(
     steady: List<Int>,
     minFrac: Float = 0.3f,
 ): String? {
+    SampleLog.put("A20", (to - from + 1).coerceAtLeast(0))
     val refs = steady.filter { it in rec.frames.indices }.map { contentRatio(rec.frames[it], topPx, bottomPx) }
     if (refs.isEmpty()) return "A20 没有稳态帧可作参照 (0)"
     val ref = refs.min()
