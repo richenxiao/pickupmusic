@@ -1044,7 +1044,7 @@ class MatrixTest {
         android.util.Log.i(
             "D9TEST",
             "reopenState tab=${v.tab} srcTab=${v.detailSourceTab} busy=${v.detailBusy} " +
-                "instant=${v.detailInstantClose} surface=${v.detailSurfaceByTab} " +
+                "instantTabs=${v.detailInstantCloseTabs} surface=${v.detailSurfaceByTab} " +
                 "detail=${v.detailFor(Tab.Home)?.flightKey}",
         )
         val reopenDetail = v.detailFor(Tab.Home)

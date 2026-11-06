@@ -425,10 +425,15 @@ fun AppRoot(vm: MainViewModel) {
                             key == "stats" -> Box(pad) { com.shiyin.music.ui.screens.ListeningStatsScreen(vm) }
                             key == "updates" -> Box(pad) { com.shiyin.music.ui.screens.YourUpdatesScreen(vm) }
                             // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
-                            key == "tabs" -> TabPager(vm, sharedScope, pagerOffset) { fromIdx ->
-                                // D9：切页动画结束，除当前页外其它页的详情**直接丢弃**
-                                // （不再暂存/恢复）。旧详情层已随页面滑出视野，从这里复位。
-                                vm.discardOtherDetails(vm.tab)
+                            key == "tabs" -> TabPager(
+                                vm, sharedScope, pagerOffset,
+                                // 1a：切页一开始就把旧页详情丢掉，并把 detailTab 立刻切到
+                                // 新页 —— 旧宿主当场销毁，详情不飞回、不随页面平移。
+                                onSwitchStart = {
+                                    detailTab = vm.tab
+                                    vm.discardOtherDetails(vm.tab)
+                                },
+                            ) { fromIdx ->
                                 detailTab = vm.tab
                                 Diag.d("FlyDebug", "tabSettled from=$fromIdx to=${vm.tab}")
                             }
@@ -3937,6 +3942,8 @@ private fun TabPager(
     sharedScope: androidx.compose.animation.SharedTransitionScope,
     /** 当前"浮点页码"（0=首页 1=搜索 2=音乐库），详情层据此跟着页面平移。 */
     pagerOffset: androidx.compose.runtime.MutableFloatState,
+    /** 切页动画开始：旧页详情当场丢弃（1a）。 */
+    onSwitchStart: () -> Unit,
     /** 切页动画结束：旧页详情这时才收起。 */
     onSettled: (fromIndex: Int) -> Unit,
 ) {
@@ -3969,6 +3976,9 @@ private fun TabPager(
         val fromIdx = visible
         from = visible
         to = target
+        // 1a：切页**开始那一刻**就丢弃旧页详情，并让 detailTab 立刻跟着切过去——
+        // 旧页宿主当场销毁，详情既不飞回也不随页面平移；页面照常滑。
+        onSwitchStart()
         t.snapTo(0f)
         t.animateTo(
             targetValue = 1f,
@@ -4338,34 +4348,13 @@ private fun DetailOverlayHost(
             // 否则封面还在飞时目的地已经显示真实标题（进入"错乱/半路渲染"）。
             // 播放页入口没有文字飞行，不要隐藏（由整层淡出处理）。
             if (open?.manualCover != true || open.manualNoSheet) detailSideTextHidden = true
-            kotlinx.coroutines.withTimeoutOrNull(400L) {
-                androidx.compose.runtime.snapshotFlow {
-                    tgtTitle != null && vm.homeTitleAnchor != null
-                }.first { it }
-            }
-            // 给歌手源锚点一个同帧机会；没有就只飞标题。
-            kotlinx.coroutines.withTimeoutOrNull(80L) {
-                androidx.compose.runtime.snapshotFlow { vm.homeArtistAnchor != null }.first { it }
-            }
+            // 1b：文字与封面**同帧**起飞 —— 不再等锚点稳定。终态用详情页这一帧刚测好的
+            // 布局（等一帧布局即可拿到）；此前这里是"等 tgtTitle 且 homeTitleAnchor
+            // 最多 400ms"+"等歌手锚点 80ms"+"等连续 2 帧不变 ≤50ms"三重等待，实测让文字
+            // 比封面晚 3 帧（D3 基线：文字首个运动帧 7 vs 封面 4）。
+            androidx.compose.runtime.withFrameNanos { }
             val srcT = vm.homeTitleAnchor
             val srcA = vm.homeArtistAnchor
-            // §11.9：等终点锚点稳定最多 2 帧 / 50ms，超时按实时锚点起飞。
-            // 旧实现等 3 帧（最长 600ms），文字比封面晚约 50ms 才动。
-            var stableFrames = 0
-            var lastT: com.shiyin.music.ui.TextAnchor? = null
-            var lastA: com.shiyin.music.ui.TextAnchor? = null
-            kotlinx.coroutines.withTimeoutOrNull(50L) {
-                while (true) {
-                    androidx.compose.runtime.withFrameNanos { }
-                    val t = tgtTitle
-                    val a = tgtArtist
-                    if (t == lastT && a == lastA) stableFrames++ else stableFrames = 0
-                    lastT = t
-                    lastA = a
-                    if (stableFrames >= 2) break
-                }
-            }
-            if (open?.manualCover != true || open.manualNoSheet) detailSideTextHidden = true
             flyerEntering = true
             kotlinx.coroutines.coroutineScope {
                 if (srcT != null && tgtTitle != null) {
@@ -4441,8 +4430,7 @@ private fun DetailOverlayHost(
                 vm.detailBusy = false
                 return@LaunchedEffect
             }
-            if (vm.detailInstantClose) {
-                vm.detailInstantClose = false
+            if (vm.consumeDetailInstantClose(tab)) {
                 shown = null
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetailSurface(tab, false)
@@ -4482,8 +4470,7 @@ private fun DetailOverlayHost(
                 vm.detailBusy = false
             }
         } else if (shown != null) {
-            if (vm.detailInstantClose) {
-                vm.detailInstantClose = false
+            if (vm.consumeDetailInstantClose(tab)) {
                 shown = null
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetailSurface(tab, false)

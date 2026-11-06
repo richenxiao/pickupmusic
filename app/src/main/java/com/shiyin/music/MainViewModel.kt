@@ -1166,20 +1166,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         set(value) { detailByTab = detailByTab + (tab to value) }
 
     /**
-     * D9（2026-11-05 用户定稿）：切页动画结束时，**除当前页外其它页的详情一律丢弃**。
+     * 1a（2026-11-06）：切到别的底栏标签时，其它页的详情**直接丢弃**：不飞回、不随
+     * 页面平移，页面照常切换；切回原页是列表。
      *
-     * 旧行为是把它们"暂存"起来（parkedDetails），切回该页时再静默恢复 —— 用户实测
-     * 这是错的：详情应该跟着旧页一起滑出视野、滑完就在屏外重置，切回原页要看到
-     * **列表**。所以这里直接丢弃，并置 [detailInstantClose] 让那个待在屏外的覆盖层
-     * 立即复位（不播退出飞行：它已随页面滑出视野，不需要再演一遍）。
+     * 只在覆盖层已滑出视野后再复位是不够的 —— 那时旧页宿主已不在组合里，消息没人接。
+     * 改成在**切页开始那一刻**由调用方把 `detailTab` 直接切到新页（旧页宿主当场销毁，
+     * 其 remember 状态随之消失），这里只清数据、不置任何旗标：全局一次性旗标会被
+     * "下一次打开"消费掉，正是 D9 回归（切页后同一张打不开）的成因。
      */
     fun discardOtherDetails(keep: Tab) {
         val others = detailByTab.filterKeys { it != keep }
         if (others.isEmpty()) return
         com.shiyin.music.ui.Diag.d("FlyDebug", "discardOthers keep=$keep others=${others.keys}")
-        // 只有那个覆盖层**确实在屏上**过（占用过详情面）才需要即时复位标记；
-        // 否则标记会留着，把下一次打开的详情直接吞掉。
-        if (others.keys.any { detailSurfaceByTab[it] == true }) detailInstantClose = true
         detailByTab = detailByTab - others.keys
         others.keys.forEach { detailSurfaceByTab = detailSurfaceByTab - it }
     }
@@ -1206,8 +1204,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val detailSurfaceActive: Boolean
         get() = detailSurfaceByTab[detailSourceTab ?: tab] == true
     var detailSourceTab by mutableStateOf<Tab?>(null)
-    /** 底栏切 tab 时用：立即移除覆盖层，不播飞行。 */
-    var detailInstantClose by mutableStateOf(false)
+    /**
+     * 1a：需要"立即复位、不播退出动画"的**页**集合（不是全局布尔）。
+     *
+     * 全局一次性旗标一旦被置上，谁先看见谁消费；置旗标的那页不在屏上时没人消费，
+     * 旗标就留到下一次打开、把它整个吞掉（D9 回归实测）。按页作用域化后，只有
+     * 那一页自己的宿主会消费它。
+     */
+    var detailInstantCloseTabs by mutableStateOf<Set<Tab>>(emptySet())
+        private set
+    fun markDetailInstantClose(t: Tab) {
+        detailInstantCloseTabs = detailInstantCloseTabs + t
+    }
+    /** 只消费自己这一页的标记；返回 true 表示本次要"瞬时复位"。 */
+    fun consumeDetailInstantClose(t: Tab): Boolean {
+        if (t !in detailInstantCloseTabs) return false
+        detailInstantCloseTabs = detailInstantCloseTabs - t
+        return true
+    }
     /** 歌手名颜色插值：0=列表灰、1=详情棕；两端文字共用同一个进度。 */
     var detailArtistColorKey by mutableStateOf<String?>(null)
     var detailArtistColorProgress by mutableStateOf(0f)
@@ -1492,16 +1506,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (openedDetail != null) openedDetail = null
     }
 
-    /** 底栏切 tab：立即移除覆盖层（源卡片已不在视野内，不伪造飞行）。 */
-    fun closeDetailInstant() {
-        detailInstantClose = true
-        openedDetail = null
-    }
-
     /** 其他入口要走原路由时，覆盖层立即让位，避免两份详情并存。 */
     private fun closeOverlayForRouteChange() {
         if (openedDetail != null || detailSurfaceActive) {
-            detailInstantClose = true
+            markDetailInstantClose(tab)
             openedDetail = null
         }
     }
