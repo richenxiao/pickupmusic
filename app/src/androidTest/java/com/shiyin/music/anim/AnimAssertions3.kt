@@ -140,9 +140,9 @@ fun assertCoverFlyerReal(
                 )
             }
             println(sb.toString())
-            return "A24[$id] 第${b.first}帧：飞行层 rect 中心(%.0f,%.0f)，像素色块中心(%.0f,%.0f)，" +
-                "差 %.0fpx > %.0fpx（像素上那块不是飞行体）"
-                .format(pbcx, pbcy, b.second, b.third, dAbs, tolDp * density)
+            val m2 = "A24[$id] 第${b.first}帧：飞行层 rect 中心(%.0f,%.0f)，该色色块中心(%.0f,%.0f)，" +
+                "差 %.0fpx > %.0fpx（同色的块不止飞行体：终点静态封面/卡片封面也可见）"
+            return m2.format(pbcx, pbcy, b.second, b.third, dAbs, tolDp * density)
         }
         val pdx = pbcx - pacx; val pdy = pbcy - pacy
         if (hypot(pdx, pdy) < 2f) continue

@@ -4402,6 +4402,10 @@ private fun DetailOverlayHost(
         } ?: flySrc
         detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
         flyerEntering = false
+        // 与进入侧同一个教训：这两个开关若留给 LaunchedEffect 去置位，退出第 1–3 帧
+        // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
+        showTitleFlyer = vm.titleAnchorOf(closing.flightKey) != null
+        showArtistFlyer = vm.artistAnchorOf(closing.flightKey) != null
     }
 
     // 文字飞行 + 统一时钟：标题/歌手共用 Flight.geometryP，与封面同帧同进度。
@@ -4525,8 +4529,10 @@ private fun DetailOverlayHost(
                 androidx.compose.runtime.withFrameNanos { }
                 showTitleFlyer = false
                 showArtistFlyer = false
-                tgtTitle = null
-                tgtArtist = null
+                // 这里**不能**清 tgtTitle/tgtArtist：退出时飞行体的起点锚就是详情标题的
+                // 当前位置，而详情标题的 onGloballyPositioned 只在布局变化时才回调 —— 清掉
+                // 之后它不会再补一次，退出前 3 帧 showTitleFlyer=true 却没有终点锚 ⇒ 标题行
+                // 整段空白（实测帧 76–78 空白、帧 79 才回来）。下一次进入的开头会重新清+量。
             }
             artistExitStarted = exitingRef.type == com.shiyin.music.ui.DetailType.Artist
             // 播放页入口没有共享源：整层淡出（延迟 0.2d + 0.5d），不飞封面、
@@ -4634,9 +4640,15 @@ private fun DetailOverlayHost(
     val hasTailLayer = current.type == com.shiyin.music.ui.DetailType.Album ||
         current.type == com.shiyin.music.ui.DetailType.Playlist
     val tauNow = com.shiyin.music.ui.Flight.t.coerceIn(0f, 1f)
+    // 退出方向：尾部层/前缀透明也要等飞行体能画（否则真实标题的**前缀**先变透明、
+    // 飞行体下一帧才画 ⇒ 一帧空洞，实测帧 78 head 墨迹 0）。进入方向不等 ——
+    // 进入时终点本就该是空的，等一帧反而会让真实标题先出现在终点（E2）。
+    val flyerReadyForHandoff = visualPhase != com.shiyin.music.ui.OverlayPhase.Exiting ||
+        (showTitleFlyer && tgtTitle != null && srcTitleAnchor != null)
     val titleFlyState: com.shiyin.music.ui.TextFlyState? =
         if (hasTailLayer && titlePrefixLen != null && tgtTitle != null &&
-            detailSideTextHidden && com.shiyin.music.ui.Flight.key == current.flightKey
+            detailSideTextHidden && com.shiyin.music.ui.Flight.key == current.flightKey &&
+            flyerReadyForHandoff
         ) {
             com.shiyin.music.ui.TextFlyState(
                 prefixLen = titlePrefixLen,
@@ -4644,6 +4656,14 @@ private fun DetailOverlayHost(
                 else (1f - tauNow / 0.35f).coerceIn(0f, 1f),
             )
         } else null
+    // 退出方向："隐藏真实标题"必须等飞行体**真的能画**。退出第 1–2 帧源行锚点还没登记
+    // （源页刚组合出来），飞行体组合不出来；此时若已经把真实标题藏掉，标题行会整段空白
+    // （实测帧 76–77 空白、帧 79 才回来）。进入方向不需要这条 —— 进入时终点本来就该是空的。
+    // 判据要与飞行体的**组合条件**完全一致（见下方统一飞行层：showTitleFlyer && tgtTitle &&
+    // srcTitleAnchor），否则会出现"真实标题已藏、飞行体还没画"的一帧空洞（实测帧 78 头部 0 墨迹）。
+    val titleFlyerComposable = showTitleFlyer && tgtTitle != null && srcTitleAnchor != null
+    val titleHiddenNow = detailSideTextHidden &&
+        !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !titleFlyerComposable)
     // 飞行体画多少字：有尾部层时只画前缀，否则画全文（歌手页/歌手名仍走整段飞行）。
     val titleFlyerPrefixLen =
         if (hasTailLayer && titlePrefixLen != null) titlePrefixLen else titleText.length
@@ -4720,9 +4740,10 @@ private fun DetailOverlayHost(
         }
     // pageActive：只有前台那一页的宿主可以画飞行层。每页都常驻一个宿主，
     // 两个宿主各画一份就会在卡片位置留一个静态副本（实测 E4 退出 112×112 残影）。
-    val flyHiding = pageActive && flySrc != null && flyTiles.isNotEmpty() && flyDst != null &&
+    val flyArmed = pageActive && flySrc != null && flyDst != null &&
         com.shiyin.music.ui.Flight.key == current.flightKey &&
         com.shiyin.music.ui.Flight.t < 1f
+    val flyHiding = flyArmed && flyTiles.isNotEmpty()
     // 飞行层接管时两端静态封面都藏起来：源卡片看 detailCoverHiddenKey，详情页看 coverHidden。
     androidx.compose.runtime.SideEffect {
         vm.detailCoverHiddenKey = if (flyHiding) current.flightKey else null
@@ -4731,8 +4752,11 @@ private fun DetailOverlayHost(
     // 只按 flyHiding 藏的话，t 到 1 那一帧大封面会在终点重新出现、随后覆盖层才移除 ——
     // 实测退出末段 111–116 帧大封面在终点复现，观感就是"飞回去之后又弹回来一下"。
     val exitingCoverHold = visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !noSourceExiting
-    // 详情封面的最终隐藏条件（飞行中 + 退出保持期）。
-    val detailCoverHiddenNow = flyHiding || exitingCoverHold
+    // 详情封面的最终隐藏条件：飞行**一武装**就藏（不等 flyTiles 就绪）。
+    // 等 flyTiles 会晚一帧，那一帧里终点已经有整张详情封面 ⇒ 点击帧同色块两块（实测 E1 帧 0：
+    // 480×480 终点封面 + 212×212 卡片封面）。源卡片那一侧仍按 flyHiding（要等飞行体能画了
+    // 再藏，否则卡片位置会先空一帧）。
+    val detailCoverHiddenNow = flyArmed || exitingCoverHold
     if (com.shiyin.music.ui.AnimProbe.enabled) {
         com.shiyin.music.ui.AnimProbe.record(
             "flight:state",
@@ -4746,6 +4770,11 @@ private fun DetailOverlayHost(
                 "sr" to (flySrc?.right ?: -1f), "sb" to (flySrc?.bottom ?: -1f),
                 "dl" to (flyDst?.left ?: -1f), "dt" to (flyDst?.top ?: -1f),
                 "dr" to (flyDst?.right ?: -1f), "db" to (flyDst?.bottom ?: -1f),
+                // 诊断：退出第 1 帧标题整段空白时，到底卡在哪一个前置条件上。
+                "tt" to (if (tgtTitle != null) 1f else 0f),
+                "sa" to (if (vm.titleAnchorOf(current.flightKey) != null) 1f else 0f),
+                "sf" to (if (showTitleFlyer) 1f else 0f),
+                "h2" to (if (detailSideTextHidden) 1f else 0f),
             ),
         )
     }
@@ -4847,11 +4876,11 @@ private fun DetailOverlayHost(
                         phase = visualPhase,
                         noSourceExit = noSourceExiting,
                         pageActive = pageActive,
-                        titleHidden = detailSideTextHidden,
+                        titleHidden = titleHiddenNow,
                         titleFly = titleFlyState,
                         // 音乐库入口歌手名不飞：不要跟着标题一起隐藏，
                         // 否则要等标题飞完才出现（用户实测"渲染很慢/卡卡的"）。
-                        artistHidden = detailSideTextHidden && current.artistFlies,
+                        artistHidden = titleHiddenNow && current.artistFlies,
                         artistFlies = current.artistFlies,
                         coverTrackId = current.coverTrackId,
                         // 手写飞行未落定前从第一帧就隐藏详情封面（避免进入闪一帧）；
@@ -4887,7 +4916,7 @@ private fun DetailOverlayHost(
                         coverKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
                         phase = phase,
-                        titleHidden = detailSideTextHidden,
+                        titleHidden = titleHiddenNow,
                         titleFly = titleFlyState,
                         scrolling = vm.detailScrolling,
                         coverHidden = detailCoverHiddenNow,
