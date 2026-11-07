@@ -9,17 +9,20 @@ package com.shiyin.music.anim
  * 调用点加参数，也就不存在"漏填"的格子。
  *
  * 用法：断言函数体里 `SampleLog.put("A1", pts.size)`；report() 打印后 `takeAll()` 清空。
+ * 同一个 id 在一格内可能被登记多次（比如 A1 既判封面又判文字），按**登记顺序**排队，
+ * report() 再按标签出现顺序逐个取走 —— 2026-11 之前 report 用整串标签去查
+ * （`A1封面` 查不到 `A1`），所有格子都印成 n=0，等于把样本数这一栏作废了。
  */
 object SampleLog {
-    private val map = LinkedHashMap<String, Int>()
+    private val map = LinkedHashMap<String, MutableList<Int>>()
 
     fun put(id: String, n: Int) {
-        map[id] = n
+        map.getOrPut(id) { ArrayList() }.add(n)
     }
 
-    /** 取走并清空（每次 report 一格后调用）。同格内同类断言取最大值累积。 */
-    fun takeAll(): Map<String, Int> {
-        val copy = LinkedHashMap(map)
+    /** 取走并清空（每次 report 一格后调用）。每个 id 一个按登记顺序排列的样本数列表。 */
+    fun takeAll(): Map<String, List<Int>> {
+        val copy = map.mapValues { it.value.toList() }
         map.clear()
         return copy
     }

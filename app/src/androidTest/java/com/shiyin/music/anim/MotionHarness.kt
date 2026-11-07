@@ -85,6 +85,24 @@ class MotionRecorder(
     fun end() {
         AnimProbe.enabled = false
         AnimProbe.frame = -1
+        // 落盘探针：红灯要能指着"哪一帧哪个值"说话，不能只有一句结论。
+        dumpProbe()
+    }
+
+    /** 把本次录制的所有探针行写到 `outDir/probe_<tag>.txt`（adb pull 可取）。 */
+    fun dumpProbe() {
+        val dir = outDir ?: return
+        val f = java.io.File(dir, "probe_$tag.txt")
+        f.bufferedWriter().use { w ->
+            for (r in rows) {
+                val sb = StringBuilder()
+                sb.append(r.frame).append('\t').append(r.key).append('\t')
+                sb.append(r.values.entries.joinToString(" ") { (k, v) -> "$k=$v" })
+                w.write(sb.toString())
+                w.newLine()
+            }
+        }
+        println("PROBE[$tag] 探针已写入 ${f.absolutePath}（${rows.size} 行）")
     }
 
     // ── 探针查询 ─────────────────────────────────────────────
@@ -333,11 +351,13 @@ fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to:
 fun assertStaggerEnter(rec: MotionRecorder, frameMs: Float = 16f, tolFrames: Int = 2): String? {
     val d = com.shiyin.music.ui.theme.Motion.FlightMs.toFloat()
     val keys = rec.rows.map { it.key }.filter { it.startsWith("detail:#") }.distinct()
+    var checked = 0
     if (keys.isEmpty()) return "A3 没有 detail:#* 探针记录 —— Staggered 没被走到或探针没挂上"
     for (k in keys) {
         val index = k.removePrefix("detail:#").toIntOrNull() ?: continue
         val series = rec.value(k, "alpha").sortedBy { it.first }
         if (series.isEmpty()) continue
+        checked += series.size
         // 允许出现的最早帧 = (0.3d + index*45ms) / 帧时长
         val allowMs = d * com.shiyin.music.ui.theme.Motion.EnterStaggerStartF +
             index * com.shiyin.music.ui.theme.Motion.StaggerMs
@@ -348,6 +368,7 @@ fun assertStaggerEnter(rec: MotionRecorder, frameMs: Float = 16f, tolFrames: Int
             }
         }
     }
+    SampleLog.put("A3", checked)
     return null
 }
 
@@ -406,9 +427,11 @@ fun assertStaggerExit(rec: MotionRecorder, exitBase: Int): String? {
         if (series.first().second < 0.5f) continue
         val dropped = series.take(4).any { it.second < series.first().second - 0.01f }
         if (!dropped) {
+            SampleLog.put("A4", checked)
             return "A4[$k] 退出后前 4 帧 alpha 未下降（首=%s）".format(series.take(4))
         }
     }
+    SampleLog.put("A4", checked)
     return if (checked == 0) "A4 没有在退出时可见的 detail 元素可判" else null
 }
 
@@ -695,6 +718,7 @@ fun assertPhotoUnderButtons(rec: MotionRecorder): String? {
  * 叠影的典型形态是"详情静态封面已经画出来 + 飞行层还在飞"两块同屏。
  */
 fun assertSingleCoverAllFrames(rec: MotionRecorder, argb: Int, minSide: Int = 40): String? {
+    SampleLog.put("A21", rec.frames.size)
     rec.frames.forEachIndexed { f, bmp ->
         val blocks = coverBlocks(bmp, argb).filter { it.w >= minSide && it.h >= minSide }
         if (blocks.size > 1) {

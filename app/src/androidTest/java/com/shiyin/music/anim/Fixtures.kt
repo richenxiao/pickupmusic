@@ -107,10 +107,26 @@ object Fixtures {
         val artists = listOfNotNull(firstArtist, libArtists.firstOrNull { it != firstArtist })
         val plTracks = tracks.take(6)
 
-        // 第二张专辑：曲数第二多的另一张，给它另一种纯色封面。首页「每日推荐」用它，
-        // 这样即使「最近播放」里有夹具主力专辑，也不会同屏出现两张同色封面。
-        val album2Group = byAlbum.entries.filter { it.key != albumId }
-            .maxByOrNull { it.value.size }?.value
+        // 第二张专辑：曲数第二多的另一张，给它另一种纯色封面。首页「每日推荐」用它。
+        //
+        // 必须是**不在「最近播放」里**的专辑：否则同一张专辑会同时出现在首页的
+        // 「最近播放」行和「每日推荐」卡上，屏幕上出现两个同色封面块 —— A6「飞行期间
+        // 只能有一块封面」会把那张**没有参与转场**的静态卡判成叠影（实测 E1 帧 0：
+        // (146,1164) 飞行体 + (620,738) 最近播放行第三张，同一张 F.T.W）。
+        // 这不是动画缺陷，是夹具没造干净：原先只写了注释"保证不在最近播放里"，
+        // 实际没做任何排除，而设备上这张专辑本来就有播放历史。
+        val recentAlbumIds = vm.recentIds.mapNotNull { vm.trackById(it)?.albumId }.toSet()
+        val otherAlbums = byAlbum.entries.filter { it.key != albumId }
+        val album2Group = (
+            otherAlbums.filter { it.key !in recentAlbumIds }.ifEmpty { otherAlbums }
+                .maxByOrNull { it.value.size }
+            )?.value
+        if (album2Group != null) {
+            val picked = album2Group.first().albumId
+            if (picked in recentAlbumIds) {
+                println("FIXTURE 警告：库里的第二张专辑全都在「最近播放」里，A6 会因同色静态卡假红")
+            }
+        }
         val album2First = album2Group?.first()
         val cover2Url = solidPng(ctx, "cover2", COVER2)
 
@@ -121,6 +137,16 @@ object Fixtures {
 
         runBlocking {
             val dao = AppDatabase.get(ctx).dao()
+            // 先清掉上一轮夹具留下的封面覆盖：album2 是按"是否在最近播放里"选出来的，
+            // 设备播放历史一变就可能换人；老那张专辑会一直挂着纯色封面 ⇒ 首页多出一块
+            // 同色静态卡，A6 又假红。只清 coverUri 指向本夹具目录、且不是本次要写的那两张。
+            val fixtureRoot = File(ctx.filesDir, "fixtures").absolutePath
+            val keepIds = setOf(albumId, album2First?.albumId ?: -1L)
+            dao.allAlbumInfoOverride()
+                .filter {
+                    it.coverUri.isNotBlank() && it.coverUri.contains(fixtureRoot) && it.albumId !in keepIds
+                }
+                .forEach { dao.deleteAlbumInfoOverride(it.albumId) }
             // 自定义专辑封面走 album_info_override.coverUri（**不是** album_art_cache：
             // 那张表是自动源/取色用的，解析链里排在"用户自定义"之后，写了也不生效——
             // 这是实测出来的：只写 album_art_cache 时详情显示的仍是内嵌真实封面）。

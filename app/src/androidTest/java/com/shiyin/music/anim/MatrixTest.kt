@@ -6,6 +6,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.up
 import androidx.compose.ui.test.center
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -77,15 +80,46 @@ class MatrixTest {
         return n
     }
 
+    /** 找不到卡片时把首页现有的 test tag 全倒出来：区分"还在骨架"与"key 对不上"。 */
+    private fun dumpHomeTags(want: String) {
+        val root = runCatching { rule.onRoot(useUnmergedTree = true).fetchSemanticsNode() }
+            .getOrNull() ?: return
+        val all = ArrayList<String>()
+        fun walk(n: SemanticsNode) {
+            n.config.getOrNull(SemanticsProperties.TestTag)?.let { all += it }
+            n.children.forEach { walk(it) }
+        }
+        walk(root)
+        val home = all.filter { it.startsWith("home_album_") }
+        println(
+            "MATRIX[E1] 诊断 want='home_album_home-daily-$want' " +
+                "首页卡片 tag=${home.take(12)}（共 ${home.size}） 全屏 tag 数=${all.size}"
+        )
+    }
+
     private fun report(tag: String, part: String, results: Map<String, String?>) {
         val red = results.filterValues { it != null }
         // 样本数：每条断言自己登记的（SampleLog）。n=0 是**红灯前兆**——0 样本的"绿"等于没判。
+        // 标签名带后缀（`A1封面` / `A24封面真飞`），登记 id 只有 `A1` / `A24`：先按 `A<数字>`
+        // 前缀归一，再按标签出现顺序把该 id 的多次登记逐个取走（同格里 A1 既判封面又判文字）。
         val n = SampleLog.takeAll()
+        val cursor = HashMap<String, Int>()
         println(
             "MATRIX[$tag] $part=${if (red.isEmpty()) "绿" else "红"} " +
-                results.entries.joinToString(" ") { (k, v) -> "$k=${v ?: "ok"}[n=${n[k] ?: n[k.substringBefore(' ')] ?: 0}]" }
+                results.entries.joinToString(" ") { (k, v) ->
+                    val id = assertId(k)
+                    val list = n[id]
+                    val i = cursor[id] ?: 0
+                    cursor[id] = i + 1
+                    val cnt = list?.getOrNull(i) ?: list?.lastOrNull() ?: 0
+                    "$k=${v ?: "ok"}[n=$cnt]"
+                }
         )
     }
+
+    /** `A1封面` / `A24封面真飞` / `A16 退出一侧标题稳定` → `A1` / `A24` / `A16`。 */
+    private fun assertId(label: String): String =
+        Regex("^A\\d+").find(label)?.value ?: label
 
     /** 飞行层三连：是否组合过(A23) / 封面真的在飞(A24) / 文字真的在飞(A25)。 */
     private fun flyerCells(
@@ -170,12 +204,21 @@ class MatrixTest {
         rule.runOnUiThread { v.tab = Tab.Home }
         rule.waitForIdle()
 
+        // 「每日推荐」先出骨架、等封面预载（最多 300ms IO）才出卡片；`waitForIdle` 不等
+        // 这段协程，直接 fetch 会偶发"找不到卡片"（实测冷启动后第一次跑就撞上）。
+        val cardMatcher = rule.onNodeWithTag("home_album_home-daily-${m.album2Key}")
+        runCatching {
+            rule.waitUntil(10_000) {
+                runCatching { cardMatcher.fetchSemanticsNode() }.isSuccess
+            }
+        }
         val card = runCatching {
-            rule.onNodeWithTag("home_album_home-daily-${m.album2Key}").fetchSemanticsNode()
-            rule.onNodeWithTag("home_album_home-daily-${m.album2Key}")
+            cardMatcher.fetchSemanticsNode()
+            cardMatcher
         }.getOrNull()
         if (card == null) {
             println("MATRIX[E1] 红：首页找不到夹具专辑卡片（每日推荐缓存未命中）")
+            dumpHomeTags(m.album2Key)
             return
         }
         val rec = MotionRecorder(rule, out, "E1", mainView = { rule.activity.window.decorView })

@@ -93,17 +93,16 @@ private fun HomeAlbumEntry(
     // 覆盖层之上（实测：F.T.W 的「龍胆紫」浮在详情日期行上）。
     val participates = vm.detailFlightKey == flightKey
     val bounds = com.shiyin.music.ui.Flight.boundsTransform
-    val coverMod = (if (!participates) Modifier else with(sharedScope) {
-        Modifier.sharedElementWithCallerManagedVisibility(
-            rememberSharedContentState(key = com.shiyin.music.ui.homeCoverKey(flightKey)),
-            visible = visible,
-            boundsTransform = bounds,
-            clipInOverlayDuringTransition = clip,
-        )
-    }).then(
-        Modifier
-            // 统一飞行层接管期间藏起源封面（与详情端不同时可见）。
-            .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+    // 2026-11：封面飞行已由 AppRoot 的统一飞行层接管（点击帧即起飞，两端静态封面各自
+    // 隐藏）。此时再挂 sharedElement 会**多画一份**：SharedTransitionScope 的 overlay
+    // 画的是元素内容本身，绕过了上面那个 `graphicsLayer{alpha=0}`，于是终点位置出现一张
+    // 恒定的整张封面（实测 E1/D1c：帧 0 起 480×480 @(120,252) 全程不动，探针却是 alpha=0）。
+    // 配对路径的封面也一并摘掉（见 LibraryScreen / PlaylistDetail）。
+    val coverMod = Modifier
+        .then(
+            Modifier
+                // 统一飞行层接管期间藏起源封面（与详情端不同时可见）。
+                .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
             // 登记源封面矩形：点击那一刻的快照就是飞行起点（不等 sharedElement 注册）。
             // 必须**所有卡片**都登记 —— 参与标记是在点击时才有值的，等它出现再测就晚了。
             .onGloballyPositioned { coords ->

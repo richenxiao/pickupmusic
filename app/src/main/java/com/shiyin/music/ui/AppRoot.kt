@@ -4775,6 +4775,11 @@ private fun DetailOverlayHost(
                 "sa" to (if (vm.titleAnchorOf(current.flightKey) != null) 1f else 0f),
                 "sf" to (if (showTitleFlyer) 1f else 0f),
                 "h2" to (if (detailSideTextHidden) 1f else 0f),
+                // 诊断：首页入口点击帧出现"两块同色封面"时，卡在哪一个前置条件上。
+                "fa" to (if (flyArmed) 1f else 0f),
+                "ch" to (if (detailCoverHiddenNow) 1f else 0f),
+                "pa" to (if (pageActive) 1f else 0f),
+                "t1" to com.shiyin.music.ui.Flight.t,
             ),
         )
     }
