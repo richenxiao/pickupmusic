@@ -65,13 +65,20 @@ class MatrixTest {
         return v
     }
 
+    /**
+     * 按文本找**真实可见的那一行**：必须用 `boundsInRoot`（真实矩形）并排除退化尺寸。
+     * 2026-11-07 坑：同一段文字能匹配到多个语义节点，其中有的实际矩形是 `(0,0,0,0)`，
+     * 但 `getUnclippedBoundsInRoot()` 会给出"看似合理"的非零矩形 ⇒ 旧写法选中它、
+     * 点它的中心 = 点 (0,0)，整场转场根本没发生（E5 实测 flight:state 全程 0 行）。
+     */
     private fun visibleText(title: String, minTop: Float = 0f) =
         rule.onAllNodesWithText(text = title).fetchSemanticsNodes().indices
             .map { rule.onAllNodesWithText(text = title)[it] }
             .firstOrNull {
-                val r = it.getUnclippedBoundsInRoot()
-                r.left.value >= 0f && r.right.value <= 360f &&
-                    r.top.value >= minTop && r.bottom.value <= 800f
+                val b = it.fetchSemanticsNode().boundsInRoot
+                b.width > 24f && b.height > 12f &&
+                    b.left >= 0f && b.right <= 720f &&
+                    b.top >= minTop * density && b.bottom <= 1600f
             }
 
     private fun stepUntil(rec: MotionRecorder, cap: Int, done: () -> Boolean): Int {
@@ -642,6 +649,8 @@ class MatrixTest {
         report("E6专辑", "enter", mapOf(
             "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER, 0, enterEnd - 1), 2f),
             "A6" to assertSingleCover("cover", rec, Fixtures.COVER, 0, enterEnd - 1),
+            "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
+            "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
         ) + flyerCells(rec, Fixtures.COVER, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
@@ -754,12 +763,36 @@ class MatrixTest {
         val albumCard = rule.onNodeWithTag(cardTag)
         val rec = MotionRecorder(rule, out, "E11", mainView = { rule.activity.window.decorView })
         rec.begin()
-        enter(v, rec) { albumCard.performClick() }
-        report("E11", "enter", mapOf("A1手写层" to assertManualFlight(rec)))
-        exit(v, rec)
+        // 先录几帧**点击前**的画面：① A6 的基线（歌手页「热门」行里本来就合法地摆着
+        // 同一张专辑的封面）；② 退出后"歌手页原样"的参照帧。
+        // 必须录够 —— 只录 1 帧时页面还在自settle（实测帧 0→2 自己就差 1.5%，集中在
+        // 写真/热门行），拿它当参照会把页面自身加载误差算成"没恢复原样"。
+        rec.step(6)
+        val refFrame = 5
+        val enterEnd = enter(v, rec) { albumCard.performClick() }
+        // 2026-11-07 迁移：歌手页专辑卡改走统一飞行层，判据随之从"手写层"换成飞行层三连。
+        report("E11", "enter", mapOf(
+            "A1封面" to assertTrack("cover", track(rec, Fixtures.COVER, refFrame + 1, enterEnd - 1), 2f),
+            "A6" to assertNoNewCover("cover", rec, Fixtures.COVER, refFrame, refFrame + 1, enterEnd - 1),
+            "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
+            "A2" to assertText("title", rec, "text:title"),
+            "A3" to assertStaggerEnter(rec, tolFrames = 4),
+        ) + flyerCells(rec, Fixtures.COVER, refFrame + 1, enterEnd - 1))
+        val exitBase = exit(v, rec)
         rec.end()
         val endHasCover = coverBlocks(rec.frames.last(), Fixtures.COVER).any { it.w >= 400 && it.h >= 400 }
-        report("E11", "exit", mapOf("末帧大封面" to if (endHasCover) "退出后仍有大封面块" else null))
+        // 退出后歌手页必须**原样**回来：参照帧是点击前已 settle 的那一帧（整块歌手页），
+        // 末帧是回程落定后。像素差小 ⇒ 非参与元素（歌手名、其他专辑卡、热门行）
+        // 位置与像素都没变 —— 不抖、不空方块、不白闪。
+        val backDiff = frameDiffRatio(rec.frames[refFrame], rec.frames.last())
+        println("MATRIX[E11] exit 回程像素差=%.3f%%".format(backDiff * 100f))
+        report("E11", "exit", mapOf(
+            "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER, exitBase, rec.frames.size - 1), 2f),
+            "末帧大封面" to if (endHasCover) "退出后仍有大封面块" else null,
+            "歌手页原样" to if (backDiff > 0.01f) {
+                "退出末帧与进入前像素差 %.1f%%（歌手页未原样恢复）".format(backDiff * 100f)
+            } else null,
+        ) + flyerCells(rec, Fixtures.COVER, exitBase, rec.frames.size - 1))
     }
 
     // ── A11 长名文字飞行（专辑页 2–3 行）────────────────────────────

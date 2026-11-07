@@ -4678,6 +4678,14 @@ private fun DetailOverlayHost(
     val flyArt = if (flyCoverTrack != null) {
         com.shiyin.music.ui.components.rememberAlbumArt(flyCoverTrack, 320.dp)
     } else null
+    // 歌手写真：与详情页用**同一个 URL、同一个尺寸**取图（详情页是 360dp），
+    // 这样 `rememberCandidateArt` 的首帧同步内存命中与详情页一致 —— 飞行第一帧就有位图，
+    // 不会出现"只有名字在飞、写真不动"。URL 由 vm.artistImage 给（夹具/override 已写过）。
+    val flyArtistArt = if (current.type == com.shiyin.music.ui.DetailType.Artist) {
+        com.shiyin.music.ui.components.rememberCandidateArt(
+            vm.artistImage(current.id).ifBlank { null }, 360.dp,
+        )
+    } else null
     // 歌单：与列表/详情同一套拼图规则（最多 4 张不同专辑、1–2 张竖切、3–4 张 2×2）。
     val flyPlTracks = if (current.type == com.shiyin.music.ui.DetailType.Playlist) {
         remember(current.id, vm.playlistTracks[current.id]) {
@@ -4736,6 +4744,8 @@ private fun DetailOverlayHost(
                     }
                 }
             }
+            com.shiyin.music.ui.DetailType.Artist ->
+                flyArtistArt?.let { listOf(it to FULL) } ?: emptyList()
             else -> emptyList()
         }
     // pageActive：只有前台那一页的宿主可以画飞行层。每页都常驻一个宿主，
@@ -4954,8 +4964,11 @@ private fun DetailOverlayHost(
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
                         pageActive = pageActive,
                         // 播放页入口：手写飞行落定前隐藏写真，落定后显示。
-                        coverHidden = current.manualCover &&
-                            manualLandedRef?.flightKey != current.flightKey,
+                        // 列表入口（音乐库/歌手页卡片）走统一飞行层：一武装就藏写真，
+                        // 与专辑封面同一条判据，避免起点/终点同时可见。
+                        coverHidden = (current.manualCover &&
+                            manualLandedRef?.flightKey != current.flightKey) ||
+                            detailCoverHiddenNow,
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
@@ -5066,7 +5079,16 @@ private fun DetailOverlayHost(
                     val t = a.top + (b.top - a.top) * q
                     val r = a.right + (b.right - a.right) * q
                     val bt = a.bottom + (b.bottom - a.bottom) * q
-                    val radius = 16.dp.toPx()
+                    // 圆角：歌手写真落点是**无圆角**的全宽写真，飞行期必须从源头像的圆角
+                    // （列表行 28dp / 网格 12dp）收到 0 —— 原先这条由 OverlayClip 插值，
+                    // 飞行体接管后得自己来，否则整段飞行都是 16dp 圆角、落定瞬间方角一闪。
+                    // 专辑/歌单两端都是 16dp，维持常量（它们已有逐帧验收，不在本轮范围）。
+                    val radiusDp = if (current.type == com.shiyin.music.ui.DetailType.Artist) {
+                        val rs = current.startRadiusDp
+                        val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
+                        rs * (1f - qq)
+                    } else 16f
+                    val radius = radiusDp.dp.toPx()
                     val path = androidx.compose.ui.graphics.Path().apply {
                         addRoundRect(
                             androidx.compose.ui.geometry.RoundRect(

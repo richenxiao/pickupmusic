@@ -56,13 +56,63 @@ class SmokeTest {
         return v
     }
 
+    /** 同 MatrixTest：必须用 `boundsInRoot` 排掉 (0,0,0,0) 的退化语义节点，否则点到 (0,0)。 */
     private fun visibleText(title: String) =
         rule.onAllNodesWithText(text = title).fetchSemanticsNodes().indices
             .map { rule.onAllNodesWithText(text = title)[it] }
             .firstOrNull {
-                val r = it.getUnclippedBoundsInRoot()
-                r.left.value >= 0f && r.right.value <= 360f && r.top.value >= 0f && r.bottom.value <= 800f
+                val b = it.fetchSemanticsNode().boundsInRoot
+                b.width > 24f && b.height > 12f &&
+                    b.left >= 0f && b.right <= 720f && b.top >= 0f && b.bottom <= 1600f
             }
+
+    /**
+     * 2026-11-07 用户报障：九维《趣味小常识》点头部的「九维」，弹出「选择歌手」，
+     * 里面列着**只在第 1 首里 feat 一句**的 Ijapa。
+     *
+     * 根因是**显示改了、点击没改**：头部显示走 `albumArtistLabel`（专辑作者，已排 feat），
+     * 点击却走 `goArtistOf(first.id)` —— 第 1 首的原始作者串「九维, Ijapa」。
+     * 本用例把"点击也必须同源"钉死：凡弹窗里出现非专辑作者的名字，即判红。
+     */
+    @Test
+    fun albumHeaderArtistTapSkipsFeatGuest() {
+        val v = boot()
+        val featTrack = v.tracksRaw.firstOrNull {
+            it.albumId > 0 && com.shiyin.music.data.MediaScanner.splitArtists(it.artist).size >= 2
+        }
+        if (featTrack == null) {
+            println("SMOKE[歌手点击] 跳过：库里没有多作者曲目")
+            return
+        }
+        val key = com.shiyin.music.data.albumKeyOf(featTrack.album, featTrack.artist, featTrack.albumId)
+        val albumTracks = v.albumOrder(key)
+        if (albumTracks.isEmpty()) {
+            println("SMOKE[歌手点击] 跳过：albumOrder('$key') 为空")
+            return
+        }
+        val albumArtists = v.albumArtistSet(albumTracks)
+        // 走真实路径：先进专辑页（库内路由），再点头部歌手名所调的那个入口。
+        rule.runOnUiThread { v.openAlbum(key) }
+        rule.waitUntil(30_000) { v.openedDetail != null && !v.detailBusy }
+        rule.runOnUiThread { v.goAlbumArtistOf(key) }
+        rule.waitForIdle()
+        val picker = v.artistPickerFor
+        val opened = v.openedDetail
+            ?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist }?.id
+        val strangers = picker?.filter { it !in albumArtists }.orEmpty()
+        println(
+            "SMOKE[歌手点击] 专辑=${featTrack.album} 首曲作者=${featTrack.artist} " +
+                "专辑作者=$albumArtists 弹窗=$picker 打开=$opened " +
+                (if (strangers.isEmpty()) "绿" else "红：非专辑作者也进了弹窗 $strangers")
+        )
+        org.junit.Assert.assertTrue(
+            "「选择歌手」里出现非专辑作者（正是 feat 客串）：$strangers（专辑作者=$albumArtists）",
+            strangers.isEmpty(),
+        )
+        if (opened != null) {
+            org.junit.Assert.assertTrue("打开的歌手页不是专辑作者之一：$opened", opened in albumArtists)
+        }
+    }
 
     @Test
     fun albumEditEntryWorks() {

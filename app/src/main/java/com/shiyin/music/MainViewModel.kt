@@ -1471,8 +1471,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 歌手页专辑卡 → 专辑详情：用手写封面飞行（歌手页在打开专辑时会被替换，
-     * 没有共享元素源），源矩形/标题锚点由专辑卡点击时给出。
+     * 歌手页专辑卡 → 专辑详情：**走 AppRoot 统一飞行层**（与列表入口同一条路）。
+     *
+     * 2026-11-07 迁移：原先走手写层（manualCover=true + playerCoverRectScreen），
+     * 与统一层的起点归档是两套机制、两套隐藏判据；现在源矩形直接归档进
+     * [flightSrcRects]，飞行体/隐藏/回程全部由统一层负责（退出时统一层读
+     * flightExitTo = flightSrcRects[flightKey]）。
      */
     fun openAlbumFromArtistFlight(
         albumKey: String,
@@ -1482,17 +1486,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist } ?: return
         val first = albumOrder(albumKey).firstOrNull() ?: return
         detailReturnTo = artist
-        playerCoverRectScreen = coverRect
-        playerCoverTrackId = first.id
-        // 旧歌手详情先让位；手写飞行用刚抓到的卡片矩形，不依赖它继续组合。
+        // 旧歌手详情先让位；飞行用刚抓到的卡片矩形，不依赖它继续组合。
         openedDetail = null
+        flightSrcRects["artist-album-$albumKey"] = coverRect
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Album,
             albumKey,
             "artist-album-$albumKey",
             Tab.Library,
             coverTrackId = first.id,
-            manualCover = true,
+            manualCover = false,
             manualNoSheet = true,
             fastScrim = true,
             behind = artist,
@@ -1638,6 +1641,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // lyrics runtime
     var lyState by mutableStateOf(LyState.Idle)
     /**
+     * 「识别中 → 已有歌词」转变的一次性事件计数(单调递增,UI 只比较是否变化)。
+     *
+     * 为什么必须是事件而不是状态:卡片入场动画只能在**这个转变发生的那一帧**播一次。
+     * 若改成"当前有没有歌词"这类状态,则"进入一首本就有歌词的歌"(首帧即歌词)、
+     * 列表滚回来重新组合、普通重组都会重新播一遍。
+     *
+     * 判定口径见 [currentLyrics] 的 setter:只有"识别中(lyState==Searching)时首次
+     * 拿到歌词"才算转变——直接载入(已存/内嵌/同名 lrc/导入)与重匹配(旧歌词还在)
+     * 都不算。
+     */
+    var lyricsRevealToken by mutableIntStateOf(0)
+        private set
+    /**
      * 当前歌词。**写入即触发一次 hash 搬键**（见 [maybeMigrateLyricsHash]）。
      *
      * 为什么挂在 setter 而不是各个加载点：歌词有 6 条加载路径（已存 / 内嵌 ID3 / 同名 .lrc /
@@ -1647,6 +1663,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var currentLyrics: LoadedLyrics?
         get() = currentLyricsState.value
         private set(value) {
+            // 「识别中→已有歌词」的一次性事件:识别中(lyState==Searching)时首次拿到
+            // 歌词才自增。直接载入的 6 条路径(已存/内嵌/lrc/导入…)在赋歌词时 lyState
+            // 是 Idle,重匹配时旧歌词还在(prev!=null),都不触发 —— 卡片不播入场动画。
+            if (value != null && currentLyricsState.value == null && lyState == LyState.Searching) {
+                lyricsRevealToken++
+            }
             currentLyricsState.value = value
             value?.let { maybeMigrateLyricsHash(it) }
         }
@@ -9158,6 +9180,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // can pick exactly which collaborator's page they meant to land on.
             artistPickerFor = artists
         }
+    }
+
+    /**
+     * 专辑页头部歌手名的点击：**与头部显示同一个来源**（[albumArtistSet]）。
+     *
+     * 2026-11-07 用户实测：九维《趣味小常识》点头部的「九维」，弹出「选择歌手」，
+     * 里面列着**只在第 1 首里 feat 一句**的 Ijapa。原因是**显示**早已换成专辑作者
+     * （2026-10-28 修过），**点击**却还在用 [goArtistOf] 的 `first.id` —— 那是第 1 首
+     * 曲目的原始作者串「九维, Ijapa」，照原样拆出两位。用户原话：
+     * 「不要识别客串的歌手进入专辑制作，他就一首歌」。
+     *
+     * 现在两边同源：头部显示几位，点开就是那几位；真的多于一位才弹选择器。
+     */
+    fun goAlbumArtistOf(albumKey: String) {
+        val tracks = albumOrder(albumKey)
+        if (tracks.isEmpty()) return
+        val artists = albumArtistSet(tracks).filter { it.isNotBlank() }
+        if (artists.isEmpty()) return
+        closeOverlays()
+        if (artists.size == 1) openArtistDetailDirect(artists.first())
+        else artistPickerFor = artists
     }
 
     // ── v1.1/v1.5 favorites + toast ────────────────────────────────────────

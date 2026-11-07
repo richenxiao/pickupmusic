@@ -333,12 +333,44 @@ fun trackPoints(rec: MotionRecorder, key: String): List<Pair<Float, Float>> {
     }
 }
 
+
 /** A6 同一封面每帧可见色块数 ≤1。 */
 fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to: Int): String? {
     SampleLog.put("A6", (to - from + 1).coerceAtLeast(0))
     for (f in from..to) {
         val bs = coverBlocks(rec.frames[f], argb)
         if (bs.size > 1) return "A6[$id] 第${f}帧出现 ${bs.size} 块封面 $bs"
+    }
+    return null
+}
+
+/**
+ * A6 的**基线版**：飞行期间同色块数不得超过"点击前那一帧"的块数。
+ *
+ * 为什么需要另一版：`assertSingleCover` 硬编码"只能有 1 块"，可同一个颜色本来就可能
+ * 合法地出现在屏幕别处 —— 实测 E11 歌手页的「热门」两行就是**同一张专辑**的封面，
+ * 于是第 0 帧合法地有 3 块（热门两行 + 专辑栏那张卡，后者随即被飞行体接管）。
+ * 那是静态 UI 不是叠影，可硬编码版会判红。
+ *
+ * 判据换成"起飞后不得**多出一份**"：真叠影（起点/终点同时可见、或多画一份 overlay 副本，
+ * 见首页那次 480×480 双影）必然让块数 +1，照样抓得到；而合法静态副本一直是那么多。
+ * 调用方必须**先录一帧点击前的画面**当基线（[baselineFrame]）。
+ */
+fun assertNoNewCover(
+    id: String,
+    rec: MotionRecorder,
+    argb: Int,
+    baselineFrame: Int,
+    from: Int,
+    to: Int,
+): String? {
+    SampleLog.put("A6", (to - from + 1).coerceAtLeast(0))
+    val base = coverBlocks(rec.frames[baselineFrame], argb).size
+    for (f in from..to) {
+        val bs = coverBlocks(rec.frames[f], argb)
+        if (bs.size > base) {
+            return "A6[$id] 第${f}帧同色封面块 ${bs.size} 个 > 点击前基线 $base 个 $bs（多出一份=叠影）"
+        }
     }
     return null
 }

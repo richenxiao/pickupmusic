@@ -48,12 +48,22 @@ class E5LibraryArtistTest {
         return v
     }
 
+    /**
+     * 按文本找**真实可见的那一行**。
+     *
+     * 2026-11-07 实测坑：同一个歌手名能匹配到 3 个语义节点，前两个的实际矩形是
+     * `(0,0,0,0)`（未撑开的占位/隐藏节点），但 `getUnclippedBoundsInRoot()` 会给出
+     * 一个"看似合理"的非零矩形 ⇒ 旧写法选中它、点它的中心 = 点 **(0,0)**，
+     * 整场转场根本没发生（`flight:state` 全程 0 行，帧 6 还停在歌手列表）。
+     * 判据必须用 `boundsInRoot`（真实矩形）并排除退化尺寸。
+     */
     private fun visibleText(title: String) =
         rule.onAllNodesWithText(text = title).fetchSemanticsNodes().indices
             .map { rule.onAllNodesWithText(text = title)[it] }
             .firstOrNull {
-                val r = it.getUnclippedBoundsInRoot()
-                r.left.value >= 0f && r.right.value <= 360f && r.top.value >= 0f && r.bottom.value <= 800f
+                val b = it.fetchSemanticsNode().boundsInRoot
+                b.width > 24f && b.height > 12f &&
+                    b.left >= 0f && b.right <= 720f && b.top >= 0f && b.bottom <= 1600f
             }
 
     private fun stepUntil(rec: MotionRecorder, cap: Int, what: String, done: () -> Boolean): Int {
@@ -66,10 +76,12 @@ class E5LibraryArtistTest {
         return n
     }
 
-    private fun trackOf(rec: MotionRecorder, argb: Int, from: Int, to: Int) =
-        (from..to).mapNotNull { f ->
-            coverBlocksHue(rec.frames[f], argb).maxByOrNull { it.area }?.let { it.cx to it.cy }
-        }
+    /**
+     * 飞行体轨迹**只认飞行层探针**（`flight:cover`）。旧的"像素最大色块"在飞行层没组合时
+     * 拿到的就是终点那张静止写真，对静止也判绿 —— 2026-11 那轮假绿的成因（见 AnimAssertions3）。
+     */
+    private fun flyerPts(rec: MotionRecorder, from: Int, to: Int) =
+        coverFlyerTrack(rec).filter { it.first in from..to }.map { it.second to it.third }
 
     @Test
     fun enterAndExit() {
@@ -93,6 +105,15 @@ class E5LibraryArtistTest {
             return
         }
         println("E5 tappedBounds=${tapped.getUnclippedBoundsInRoot()} otherBounds=${other.getUnclippedBoundsInRoot()}")
+        // 诊断：按文本找到的节点到底有哪些、各自的 root 矩形是什么。
+        // 2026-11-07 实测：点下去什么都没发生（flight:state 全程 0 行、帧 6 仍是歌手列表），
+        // 说明点击落点不在那一行上 —— 先看清有几个同名节点、各自在哪。
+        rule.onAllNodesWithText(m.artists[0]).fetchSemanticsNodes().forEachIndexed { i, n ->
+            println("E5 node0[$i] boundsPx=${n.boundsInRoot}")
+        }
+        rule.onAllNodesWithText(m.artists[1]).fetchSemanticsNodes().forEachIndexed { i, n ->
+            println("E5 node1[$i] boundsPx=${n.boundsInRoot}")
+        }
 
         val rec = MotionRecorder(rule, out, "E5")
         rec.begin()
@@ -102,12 +123,16 @@ class E5LibraryArtistTest {
         stepUntil(rec, 150, "enter-idle") { !v.detailBusy }
         rec.step(5)
         val enterEnd = rec.frames.size
-        val enterPts = trackOf(rec, Fixtures.ARTIST, 0, enterEnd - 1)
+        val enterPts = flyerPts(rec, 0, enterEnd - 1)
         println("E5 enter photoPts=${enterPts.size} first=${enterPts.firstOrNull()} last=${enterPts.lastOrNull()}")
         println("E5 enter A1=${assertTrack("artistPhoto", enterPts, 2f)}")
         println("E5 enter A6=${assertSingleCover("artistPhoto", rec, Fixtures.ARTIST, 0, enterEnd - 1)}")
         println("E5 enter A7=${assertOtherRowStatic(rec, Fixtures.ARTIST2, 0, enterEnd - 1, 2f)}")
         println("E5 enter A8=${assertPhotoUnderButtons(rec)}")
+        println("E5 enter A23飞行层=${assertFlightLayerComposed("E5", rec, 0, enterEnd - 1)}")
+        println("E5 enter A24写真真飞=${assertCoverFlyerReal("E5", rec, Fixtures.ARTIST, 0, enterEnd - 1, 2f)}")
+        println("E5 enter A25文字真飞=${assertTextFlyerReal("E5", rec, "text:title", 0, enterEnd - 1)}")
+        println("E5 enter 样本 flight:state=${rec.series("flight:state").size} flight:cover=${rec.series("flight:cover").size} text:title=${rec.series("text:title").size}")
 
         val exitBase = rec.frames.size
         rule.runOnUiThread { v.requestCloseDetail() }
@@ -118,10 +143,12 @@ class E5LibraryArtistTest {
         rec.step(45)
         rec.end()
 
-        val exitPts = trackOf(rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1)
+        val exitPts = flyerPts(rec, exitBase, rec.frames.size - 1)
         println("E5 exit photoPts=${exitPts.size} first=${exitPts.firstOrNull()} last=${exitPts.lastOrNull()}")
         println("E5 exit A1=${assertTrack("artistPhotoExit", exitPts, 2f)}")
         println("E5 exit A7=${assertOtherRowStatic(rec, Fixtures.ARTIST2, exitBase, rec.frames.size - 1, 2f)}")
+        println("E5 exit A23飞行层=${assertFlightLayerComposed("E5exit", rec, exitBase, rec.frames.size - 1)}")
+        println("E5 exit A24写真真飞=${assertCoverFlyerReal("E5exit", rec, Fixtures.ARTIST, exitBase, rec.frames.size - 1, 2f)}")
         println("E5 framesAt=$out")
     }
 }

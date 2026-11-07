@@ -896,21 +896,23 @@ private fun MixedListRow(
                 }
             }
         } else if (item.photoName != null) {
+            // 2026-11-07：歌手行头像改走 AppRoot 的统一飞行层（与专辑/歌单行同一套）。
+            // 原先这里只有 sharedElement、源矩形从不登记 ⇒ 统一飞行层拿不到起点，
+            // 整段转场由 SharedTransitionScope 的 ClockSpec 自己画；而那条路会在终点
+            // 多画一份不透明整张写真（overlay 画元素内容，绕过 graphicsLayer 的 alpha，
+            // 与首页封面双影同一个成因，见 HomeScreen 同一处注释）。
+            androidx.compose.runtime.DisposableEffect(flightKey) {
+                onDispose { vm.flightSrcRects.remove(flightKey) }
+            }
             Box(
                 Modifier
                     .size(56.dp)
-                    .then(
-                        if (participates) with(outerSharedScope) {
-                            Modifier.sharedElementWithCallerManagedVisibility(
-                                rememberSharedContentState(
-                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
-                                ),
-                                visible = visible,
-                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
-                                clipInOverlayDuringTransition = outerClip,
-                            )
-                        } else Modifier
-                    )
+                    .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                        if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+                    }
                     .shadowSm(item.shape).clip(item.shape).background(item.bg),
                 contentAlignment = Alignment.Center,
             ) { ArtistAvatarContent(vm, item.photoName, item.initial, item.fg, 22f) }
@@ -1073,18 +1075,7 @@ private fun MixedGridCell(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .then(
-                        if (participates) with(outerSharedScope) {
-                            Modifier.sharedElementWithCallerManagedVisibility(
-                                rememberSharedContentState(
-                                    key = com.shiyin.music.ui.homeCoverKey(flightKey)
-                                ),
-                                visible = visible,
-                                boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
-                                clipInOverlayDuringTransition = outerClip,
-                            )
-                        } else Modifier
-                    )
+                    .then(gridSrcCoverMod)
                     .shadowSm(item.shape)
                     .clip(item.shape)
                     .let { if (item.isHeart) it.background(heartBrush()) else it.background(item.bg) },
@@ -1974,8 +1965,11 @@ internal fun AlbumDetail(
                         )
                     }
                 else Modifier
+                // 2026-11-07：点击必须与**显示**同源。原来走 goArtistOf(first.id)，
+                // 那是第 1 首曲目的原始作者串（「九维, Ijapa」），于是只客串一首的
+                // Ijapa 也被列进选择器 —— 头部显示明明只有「九维」。
                 val artistClick = if (overlay?.artistHidden == true) Modifier
-                    else Modifier.clickable { vm.goArtistOf(first.id) }
+                    else Modifier.clickable { vm.goAlbumArtistOf(key) }
                 // 歌手名正在飞（home 卡片）：不能套 Staggered 的位移，否则
                 // onGloballyPositioned 的终点锚点会跟着 22dp 上浮动画漂移。
                 val artistLabel: @Composable () -> Unit = {
@@ -2753,16 +2747,10 @@ internal fun ArtistDetail(
                         )
                     }
                 }
-                .then(
-                    if (overlay != null) with(requireNotNull(sharedScope)) {
-                        Modifier.sharedElementWithCallerManagedVisibility(
-                            rememberSharedContentState(key = overlay.heroKey),
-                            visible = overlay.visible,
-                            boundsTransform = com.shiyin.music.ui.Flight.boundsTransform,
-                            clipInOverlayDuringTransition = requireNotNull(overlayClip),
-                        )
-                    } else Modifier
-                )
+                // 2026-11-07：写真飞行改由 AppRoot 统一飞行层接管，这里**不再挂 sharedElement**。
+                // SharedTransitionScope 的 overlay 画的是元素内容本身，绕过上面那个
+                // `graphicsLayer{alpha=0}` ⇒ 终点会多出一份不透明整张写真（与首页封面双影同因）。
+                // 源侧（音乐库行 / 歌手页卡片）同时登记 flightSrcRects 提供起点。
                 .onGloballyPositioned { coords ->
                     if (overlay != null) {
                         val p = coords.positionInWindow()
@@ -2919,8 +2907,10 @@ internal fun ArtistDetail(
                                         .graphicsLayer {
                                             // 手写飞行层就位（detailManualFlyerKey）之前保持卡片可见，
                                             // 否则起飞前那一两帧卡片空白、屏幕上没有任何封面。
+                                            // 统一飞行层武装（detailCoverHiddenKey）时同样隐藏。
                                             alpha = if ((vm.detailFlightKey == "artist-album-$albKey" &&
                                                 vm.detailManualFlyerKey == "artist-album-$albKey") ||
+                                                vm.detailCoverHiddenKey == "artist-album-$albKey" ||
                                                 vm.artistReturnFlight
                                             ) 0f else 1f
                                         }
@@ -2933,6 +2923,13 @@ internal fun ArtistDetail(
                                                 loc[0] + p.x + coords.size.width,
                                                 loc[1] + p.y + coords.size.height,
                                             )
+                                            // 统一飞行层的起点（root 坐标）：无条件登记，点击帧即取。
+                                            val bRoot = coords.boundsInRoot()
+                                            val k = "artist-album-$albKey"
+                                            val rRoot = androidx.compose.ui.geometry.Rect(
+                                                bRoot.left, bRoot.top, bRoot.right, bRoot.bottom,
+                                            )
+                                            if (vm.flightSrcRects[k] != rRoot) vm.flightSrcRects[k] = rRoot
                                         },
                                 )
                                 Text(
