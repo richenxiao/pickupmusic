@@ -669,6 +669,81 @@ class MatrixTest {
         ) + flyerCells(rec, Fixtures.COVER, exitBase, rec.frames.size - 1))
     }
 
+    // ── E12 专辑页点歌手名 → 歌手页（名字飞过去 / 飞回来）+ E13 点来时那张专辑卡=返回 ──
+    @Test
+    fun e12_albumArtistName() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        val tracks = v.albumOrder(m.albumKey)
+        val artist = v.albumArtistSet(tracks).singleOrNull()
+        if (artist == null) {
+            println("MATRIX[E12] 红：夹具专辑没有唯一专辑歌手（albumArtistSet=${v.albumArtistSet(tracks)}）")
+            return
+        }
+        val flightKey = "album-artist-$artist"
+        rule.runOnUiThread {
+            v.libChip = "albums"
+            v.tab = Tab.Library
+            v.openLibraryAlbumDetail(m.albumKey, com.shiyin.music.ui.libFlightKey("album:${m.albumKey}"))
+        }
+        rule.waitUntil(30_000) { v.openedDetail != null && !v.detailBusy }
+        rule.waitForIdle()
+        // 源锚点必须已经在位（专辑页作为底层会登记它），否则飞行没有起点。
+        val srcAnchor = v.srcTitleAnchors[flightKey]
+        if (srcAnchor == null || srcAnchor.width <= 0f) {
+            println("MATRIX[E12] 红：专辑页没登记歌手名源锚点 key=$flightKey（keys=${v.srcTitleAnchors.keys})")
+            return
+        }
+        val rec = MotionRecorder(rule, out, "E12", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        // 先录几帧点击前的画面：A26 的反向自检要用它证明"这个矩形里本来真有名字"。
+        rec.step(3)
+        val enterEnd = enter(v, rec) { rule.runOnUiThread { v.goAlbumArtistOf(m.albumKey) } }
+        val openedKey = v.openedDetail?.flightKey
+        val isArtistPage = v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist
+        report("E12", "enter", mapOf(
+            "打开的是歌手页" to if (isArtistPage && openedKey == flightKey) null
+                else "点歌手名后打开的详情 type=${v.openedDetail?.type} key=$openedKey（期望 Artist/$flightKey）",
+            "A1文字" to assertTrack("name", trackPoints(rec, "text:title", 0, enterEnd - 1), 2f),
+            "A2" to assertText("name", rec, "text:title"),
+            "A25文字真飞" to assertTextFlyerReal("name", rec, "text:title", 0, enterEnd - 1),
+            // 点击前该矩形里确实有字 —— 证明 A26 的矩形与检测器不是空转（否则绿是假绿）。
+            "A26自检(点击前有字)" to darkPresent(rec, srcAnchor, 0, 2),
+            // 本入口的源页（专辑页）在飞行期间被移到返回栈底层并卸载，这个矩形上出现的
+            // 暗像素属于**歌手页自己的内容**，像素口径无法区分"源端残留"与"详情页内容"
+            // ⇒ 鬼影在本入口是**盲区**，用录制帧人眼复核，不写成"没问题"。
+            "歌手名鬼影" to "盲区：源页飞行期间已卸载，矩形口径无法分辨源端残留（见 E12_0NN.png 人眼复核）",
+        ))
+
+        // E13：歌手页里点**来时那张专辑卡** = 返回（回到专辑页），不是叠新专辑详情。
+        // 走 VM 入口（冻结时钟下点不动控件，见 [MainViewModel.tapArtistAlbumCardReturn]）。
+        val rec2 = MotionRecorder(rule, out, "E13", mainView = { rule.activity.window.decorView })
+        rec2.begin()
+        rec2.step(3)
+        var promoted = false
+        rule.runOnUiThread { promoted = v.tapArtistAlbumCardReturn(m.albumKey) }
+        rec2.step(2)
+        // 条件等待而不是"等 busy"：底层升位发生在整段退出动画**末尾**
+        // （AppRoot 在 exit 完成后才 setDetail(tab, behind)），只等 detailBusy 会提前
+        // 往下走（实测 openedDetail 仍是 null，假红）。
+        var waited = 0
+        while (waited < 150 && v.openedDetail?.id != m.albumKey) { rec2.step(1); waited++ }
+        rec2.step(12)
+        rec2.end()
+        val back = v.openedDetail
+        report("E13", "card=back", mapOf(
+            "点走的是返回" to if (promoted) null else "tapArtistAlbumCardReturn 返回 false（detailBehind=${v.detailBehind?.type}/${v.detailBehind?.id}）",
+            "回到来时那张专辑" to if (back?.type == com.shiyin.music.ui.DetailType.Album && back.id == m.albumKey) null
+                else "点专辑卡后 openedDetail=${back?.type}/${back?.id}（期望 Album/${m.albumKey}）—— 又叠了一层新详情",
+            "A1文字回程" to assertTrack(
+                "nameBack",
+                trackPoints(rec2, "text:title", 3, rec2.frames.size - 1),
+                2f,
+            ),
+            "A25回程真飞" to assertTextFlyerReal("nameBack", rec2, "text:title", 3, rec2.frames.size - 1),
+        ))
+    }
+
     // ── E8/E9 播放页封面/标题 → 专辑 ─────────────────────────────
     private fun playerToAlbum(tag: String, focus: Boolean) {
         val v = boot()

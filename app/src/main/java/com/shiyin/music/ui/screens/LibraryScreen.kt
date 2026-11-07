@@ -1970,13 +1970,28 @@ internal fun AlbumDetail(
                 // Ijapa 也被列进选择器 —— 头部显示明明只有「九维」。
                 val artistClick = if (overlay?.artistHidden == true) Modifier
                     else Modifier.clickable { vm.goAlbumArtistOf(key) }
+                // E12：专辑页 → 歌手页，歌手名由统一飞行层的 **title 飞行体**飞过去
+                // （歌手页的落点是写真左下角的大字）。源锚点按固定 key 归档：进、退两个
+                // 方向读同一份；专辑页作为底层留在返回栈里，名字因此能飞回原位。
+                // 只登记单一专辑歌手——多歌手会弹选择器，没有唯一的飞行目标。
+                // **不要**在 dispose 时清掉它：E12 的点击一发生，专辑页就被移到返回栈
+                // 底层并卸载，清理会把刚登记好的起点锚点一起带走（实测飞行体 0 样本、
+                // 名字根本不起飞）。锚点按 flightKey 常驻，重新布局时会被覆写。
+                val albumSingleArtist = remember(tracks) { vm.albumArtistSet(tracks).singleOrNull() }
+                val artistFlightKey = albumSingleArtist?.let { "album-artist-$it" }
+                val artistSrcAnchor = Modifier.onGloballyPositioned { coords ->
+                    val fk = artistFlightKey ?: return@onGloballyPositioned
+                    val b = coords.boundsInRoot()
+                    val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 16f)
+                    if (vm.srcTitleAnchors[fk] != a) vm.srcTitleAnchors[fk] = a
+                }
                 // 歌手名正在飞（home 卡片）：不能套 Staggered 的位移，否则
                 // onGloballyPositioned 的终点锚点会跟着 22dp 上浮动画漂移。
                 val artistLabel: @Composable () -> Unit = {
                     Text(
                         albumArtistLabel.ifBlank { first.artist },
                         style = body(16f, FontWeight.Medium, artistColor),
-                        modifier = artistShared.then(artistClick),
+                        modifier = artistShared.then(artistClick).then(artistSrcAnchor),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { artistLc[0] = it.lineCount },
@@ -2878,8 +2893,9 @@ internal fun ArtistDetail(
                             var cardTitleAnchor by remember(albKey) { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
                             val cardView = androidx.compose.ui.platform.LocalView.current
                             Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickableNoRipple {
-                                // 歌手页 → 专辑：手写封面从这张卡飞到专辑详情顶部，返回栈仍回歌手页。
-                                if (overlay != null) {
+                                // E13：这张卡就是**来时那张专辑**（E12 从专辑页过来的）⇒
+                                // 点它 = 返回，不该再叠一层新的专辑详情。判据在 VM 里（可测）。
+                                if (!vm.tapArtistAlbumCardReturn(albKey) && overlay != null) {
                                     // 详情栈底层会用同一份歌手页，先把滚动位置写回快照。
                                     vm.saveArtistUiState(
                                         name,

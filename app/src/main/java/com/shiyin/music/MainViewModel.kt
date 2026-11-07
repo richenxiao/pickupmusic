@@ -1525,9 +1525,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun requestCloseDetail() {
         if (detailBusy) return
         if (detailBehind != null) {
-            detailPromoteBehind = true
-            artistReturnFlight = true
-            openedDetail = null
+            promoteBehind()
             return
         }
         val back = detailReturnTo
@@ -9197,14 +9195,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *
      * 现在两边同源：头部显示几位，点开就是那几位；真的多于一位才弹选择器。
      */
+    /**
+     * 专辑页点歌手名 → 歌手页（E12）。
+     *
+     * 专辑页**留在 detailBehind 里**（与「歌手页→专辑」同一条返回栈），于是：
+     * ① 歌手名按统一飞行层的 title 飞行体飞过去（源锚点 key = `album-artist-<名>`，
+     *    由专辑页的歌手名 Text 无条件登记），落点是歌手页写真左下角的大字；
+     * ② 返回时底层升位，名字飞回专辑页原来的位置；
+     * ③ 歌手页里再点**来时那张专辑卡** = 返回（E13，见 [promoteBehind]）。
+     */
     fun goAlbumArtistOf(albumKey: String) {
         val tracks = albumOrder(albumKey)
         if (tracks.isEmpty()) return
         val artists = albumArtistSet(tracks).filter { it.isNotBlank() }
         if (artists.isEmpty()) return
-        closeOverlays()
-        if (artists.size == 1) openArtistDetailDirect(artists.first())
-        else artistPickerFor = artists
+        val name = artists.first()
+        if (artists.size > 1) {
+            closeOverlays()
+            artistPickerFor = artists
+            return
+        }
+        val album = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Album }
+        if (album == null) {
+            closeOverlays()
+            openArtistDetailDirect(name)
+            return
+        }
+        detailReturnTo = album
+        detailBehind = album
+        // 底层（专辑页）先让位：飞行体用已登记的锚点，不依赖它继续组合。
+        openedDetail = null
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Artist, name, "album-artist-$name", album.sourceTab,
+            fastScrim = true,
+            manualNoSheet = true,
+            behind = album,
+        )
+    }
+
+    /** 底层升位：返回时把返回栈里的上一层直接抬回前台（不再新建详情）。 */
+    fun promoteBehind() {
+        if (detailBehind == null || detailBusy) return
+        detailPromoteBehind = true
+        artistReturnFlight = true
+        openedDetail = null
+    }
+
+    /**
+     * 歌手页专辑栏点某张卡（E13）：**这张卡就是来时那张专辑** ⇒ 当作返回，返回 true。
+     *
+     * 判据放在 VM 而不是 composable 里，是为了能被测试直接调用——Compose 的点击在
+     * 冻结时钟下点不动（performClick/waitForIdle 会等一个不推进的时钟），项目里
+     * E8/E9/E10 同理都改成调"点击处理器所调的那一个 VM 入口"。
+     */
+    fun tapArtistAlbumCardReturn(albumKey: String): Boolean {
+        val behind = detailBehind ?: return false
+        if (behind.type != com.shiyin.music.ui.DetailType.Album || behind.id != albumKey) return false
+        promoteBehind()
+        return true
     }
 
     // ── v1.1/v1.5 favorites + toast ────────────────────────────────────────

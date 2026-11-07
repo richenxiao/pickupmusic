@@ -349,6 +349,52 @@ fun trackPoints(rec: MotionRecorder, key: String, from: Int, to: Int): List<Pair
     }
 }
 
+/** 帧 [f] 在 [anchor] 矩形内的暗像素占比（文字一定是暗色）。 */
+private fun darkRatio(
+    rec: MotionRecorder,
+    anchor: com.shiyin.music.ui.TextAnchor,
+    f: Int,
+): Float {
+    if (f < 0 || f >= rec.frames.size) return 0f
+    val b = rec.frames[f]
+    val x0 = anchor.x.toInt().coerceAtLeast(0)
+    val y0 = anchor.y.toInt().coerceAtLeast(0)
+    val x1 = (anchor.x + anchor.width).toInt().coerceAtMost(b.width)
+    val y1 = (anchor.y + anchor.height).toInt().coerceAtMost(b.height)
+    if (x1 <= x0 || y1 <= y0) return 0f
+    // 一次 getPixels 取整块：逐点 getPixel 是 JNI 调用，几千点也会明显拖慢测试。
+    val w = x1 - x0
+    val h = y1 - y0
+    val px = IntArray(w * h)
+    b.getPixels(px, 0, w, x0, y0, w, h)
+    var dark = 0
+    for (p in px) {
+        val lum = (android.graphics.Color.red(p) * 299 + android.graphics.Color.green(p) * 587 +
+            android.graphics.Color.blue(p) * 114) / 1000
+        if (lum < 110) dark++
+    }
+    return dark.toFloat() / px.size
+}
+
+/**
+ * A26 的反向自检：点击前那一帧，同一个矩形里**必须**真的有字。
+ *
+ * 没有这条，A26 可能是"矩形取歪了/名字根本不在那儿"的假绿。
+ */
+fun darkPresent(
+    rec: MotionRecorder,
+    anchor: com.shiyin.music.ui.TextAnchor,
+    from: Int,
+    to: Int,
+): String? {
+    SampleLog.put("A26", (to - from + 1).coerceAtLeast(0))
+    if (anchor.width <= 0f || anchor.height <= 0f) return "A26 自检：源锚点尺寸为 0（未登记）"
+    for (f in from..to) {
+        if (darkRatio(rec, anchor, f) > 0.006f) return null
+    }
+    return "A26 自检：[$from,$to] 帧里源位置一直是空的 —— 矩形取歪了或名字不在那儿，A26 的绿不算数"
+}
+
 /** A6 同一封面每帧可见色块数 ≤1。 */
 fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to: Int): String? {
     SampleLog.put("A6", (to - from + 1).coerceAtLeast(0))
