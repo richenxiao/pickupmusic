@@ -65,17 +65,10 @@ private data class TopAlbumHit(
 @Composable
 fun SearchScreen(
     vm: MainViewModel,
-    sharedScope: androidx.compose.animation.SharedTransitionScope,
 ) {
     val c = LocalOrganic.current
     val query = vm.q
     val searchDensity = androidx.compose.ui.platform.LocalDensity.current
-    val searchScreenWpx = with(searchDensity) {
-        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx()
-    }
-    // 搜索入口的共享 key：按入口实例区分（同一专辑可能同时出现在"歌手热专"和结果列表）。
-    fun searchFlight(startWidth: Float, startRadius: Float) =
-        com.shiyin.music.ui.coverOverlayClip(startWidth, searchScreenWpx, startRadius, 0f)
     // v4.3: fuzzy search — 繁简互通 / 空格灵活 / 编辑距离容错，结果按相关度排序。
     // lib() 带缓存，列表实例不变时 remember 直接命中缓存，输入过程零重复计算。
     val lib = vm.lib()
@@ -172,7 +165,12 @@ fun SearchScreen(
                     val (bg, fg) = coverPalette((artistMatch.hashCode() and 0x7fffffff) % 8 + 1)
                     val topArtistFlight = "search-top-artist-$artistMatch"
                     val topArtistParticipates = vm.detailFlightKey == topArtistFlight
-                    val topArtistVisible = vm.openedDetail?.flightKey != topArtistFlight
+                    androidx.compose.runtime.DisposableEffect(topArtistFlight) {
+                        onDispose {
+                            vm.flightSrcRects.remove(topArtistFlight)
+                            vm.srcTitleAnchors.remove(topArtistFlight)
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .clickableNoRipple {
@@ -188,24 +186,7 @@ fun SearchScreen(
                     ) {
                         Box(
                             Modifier.size(56.dp).shadowSm(CircleShape).clip(CircleShape).background(bg)
-                                .then(
-                                    if (topArtistParticipates) with(sharedScope) {
-                                        Modifier.sharedElementWithCallerManagedVisibility(
-                                            rememberSharedContentState(
-                                                key = com.shiyin.music.ui.homeCoverKey(topArtistFlight),
-                                            ),
-                                            visible = topArtistVisible,
-                                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                                androidx.compose.animation.core.tween(
-                                                    com.shiyin.music.ui.theme.Motion.FlightMs,
-                                                    easing = com.shiyin.music.ui.theme.Motion.Standard,
-                                                )
-                                            },
-                                            clipInOverlayDuringTransition =
-                                                searchFlight(56f * searchDensity.density, 28f),
-                                        )
-                                    } else Modifier
-                                ),
+                                .flySrcCover(vm, topArtistFlight),
                             contentAlignment = Alignment.Center,
                         ) {
                             ArtistAvatarContent(vm, artistMatch, artistMatch.first().uppercase(), fg, 22f)
@@ -289,7 +270,13 @@ fun SearchScreen(
                         for (h in artistAlbums) {
                             val albumFlight = "search-artist-album-${h.key}"
                             val albumParticipates = vm.detailFlightKey == albumFlight
-                            val albumVisible = vm.openedDetail?.flightKey != albumFlight
+                            androidx.compose.runtime.DisposableEffect(albumFlight) {
+                                onDispose {
+                                    vm.flightSrcRects.remove(albumFlight)
+                                    vm.srcTitleAnchors.remove(albumFlight)
+                                    vm.srcArtistAnchors.remove(albumFlight)
+                                }
+                            }
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -306,24 +293,7 @@ fun SearchScreen(
                                 com.shiyin.music.ui.components.CoverArt(
                                     h.first, 46.dp, RoundedCornerShape(8.dp), fontSize = 18,
                                     modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
-                                        .then(
-                                            if (albumParticipates) with(sharedScope) {
-                                                Modifier.sharedElementWithCallerManagedVisibility(
-                                                    rememberSharedContentState(
-                                                        key = com.shiyin.music.ui.homeCoverKey(albumFlight),
-                                                    ),
-                                                    visible = albumVisible,
-                                                    boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                                        androidx.compose.animation.core.tween(
-                                                            com.shiyin.music.ui.theme.Motion.FlightMs,
-                                                            easing = com.shiyin.music.ui.theme.Motion.Standard,
-                                                        )
-                                                    },
-                                                    clipInOverlayDuringTransition =
-                                                        searchFlight(46f * searchDensity.density, 8f),
-                                                )
-                                            } else Modifier
-                                        ),
+                                        .flySrcCover(vm, albumFlight),
                                 )
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -347,12 +317,21 @@ fun SearchScreen(
                                                 }
                                             },
                                     )
-                                    Text(
-                                        "${h.typeZh} · ${h.first.artist}",
-                                        style = body(11.5f, FontWeight.Normal, c.n600),
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
+                                    // 前缀与歌手名分开成两个 Text：歌手名要单独登记起点锚点
+                                    // （统一飞行层按锚点起飞），合成一个 Text 量不到它自己的框。
+                                    Row(Modifier.padding(top = 2.dp)) {
+                                        Text(
+                                            "${h.typeZh} · ",
+                                            style = body(11.5f, FontWeight.Normal, c.n600),
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            h.first.artist,
+                                            style = body(11.5f, FontWeight.Normal, c.n600),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.flySrcArtist(vm, albumFlight, 11.5f),
+                                        )
+                                    }
                                 }
                                 OIcon(Lucide.ChevronRight, 16.dp, c.n400)
                             }
@@ -388,7 +367,13 @@ fun SearchScreen(
                         com.shiyin.music.data.albumKeyOf(t.album, t.artist, t.albumId)
                     val resultAlbumFlight = "search-result-album-$resultAlbumKey"
                     val resultAlbumParticipates = vm.detailFlightKey == resultAlbumFlight
-                    val resultAlbumVisible = vm.openedDetail?.flightKey != resultAlbumFlight
+                    androidx.compose.runtime.DisposableEffect(resultAlbumFlight) {
+                        onDispose {
+                            vm.flightSrcRects.remove(resultAlbumFlight)
+                            vm.srcTitleAnchors.remove(resultAlbumFlight)
+                            vm.srcArtistAnchors.remove(resultAlbumFlight)
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .clickableNoRipple {
@@ -402,24 +387,7 @@ fun SearchScreen(
                         CoverArt(
                             t, 56.dp, RoundedCornerShape(8.dp), fontSize = 22,
                             modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
-                                .then(
-                                    if (resultAlbumParticipates) with(sharedScope) {
-                                        Modifier.sharedElementWithCallerManagedVisibility(
-                                            rememberSharedContentState(
-                                                key = com.shiyin.music.ui.homeCoverKey(resultAlbumFlight),
-                                            ),
-                                            visible = resultAlbumVisible,
-                                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                                androidx.compose.animation.core.tween(
-                                                    com.shiyin.music.ui.theme.Motion.FlightMs,
-                                                    easing = com.shiyin.music.ui.theme.Motion.Standard,
-                                                )
-                                            },
-                                            clipInOverlayDuringTransition =
-                                                searchFlight(56f * searchDensity.density, 8f),
-                                        )
-                                    } else Modifier
-                                ),
+                                .flySrcCover(vm, resultAlbumFlight),
                         )
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -443,7 +411,19 @@ fun SearchScreen(
                                         }
                                     },
                             )
-                            Text("$typeCn · $artistDisplay", style = body(12.5f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.padding(top = 2.dp)) {
+                                Text(
+                                    "$typeCn · ",
+                                    style = body(12.5f, FontWeight.Normal, c.n600),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    artistDisplay,
+                                    style = body(12.5f, FontWeight.Normal, c.n600),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.flySrcArtist(vm, resultAlbumFlight, 12.5f),
+                                )
+                            }
                         }
                         OIcon(Lucide.ChevronRight, 17.dp, c.n400)
                     }
@@ -535,6 +515,29 @@ fun SearchScreen(
         }
     }
 }
+
+/**
+ * 入口迁移到统一飞行层（v1.5.0 第 5 轮）：源卡只做两件事——按 flightKey 登记起飞矩形、
+ * 转场期间把自己藏起来，飞行本体由 DetailOverlayHost 画。
+ *
+ * 旧的 `sharedElementWithCallerManagedVisibility` 已全部删掉：共享元素覆盖层会把元素内容
+ * 自己画一遍，**绕过**外层的 graphicsLayer(alpha=0)，于是终点会多出一份（叠影）。
+ */
+private fun Modifier.flySrcCover(vm: MainViewModel, flightKey: String): Modifier = this
+    .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+    .onGloballyPositioned { coords ->
+        val b = coords.boundsInRoot()
+        val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+        if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+    }
+
+/** 文字源锚点：只登记几何（给飞行层画文字用），是否参与由详情侧的 artistFlies 决定。 */
+private fun Modifier.flySrcArtist(vm: MainViewModel, flightKey: String, fontSize: Float): Modifier =
+    this.onGloballyPositioned { coords ->
+        val b = coords.boundsInRoot()
+        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, fontSize)
+        if (vm.srcArtistAnchors[flightKey] != a) vm.srcArtistAnchors[flightKey] = a
+    }
 
 @Composable
 private fun SearchTile(

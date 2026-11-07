@@ -333,6 +333,21 @@ fun trackPoints(rec: MotionRecorder, key: String): List<Pair<Float, Float>> {
     }
 }
 
+/**
+ * 同上，但**只取 [from, to] 帧窗内的点**。
+ *
+ * 必须按帧窗裁剪：同一条文字探针在一次录制里会被**两条方向相反**的飞行复用（进入 + 退出），
+ * 不裁的话 A1 会把「进入末点 → 退出首点」当成一次倒退（实测 3.97px 假红）。
+ */
+fun trackPoints(rec: MotionRecorder, key: String, from: Int, to: Int): List<Pair<Float, Float>> {
+    val s = rec.series(key).filter { it.frame in from..to }
+    val xs = s.associate { it.frame to it.values["x"] }
+    return s.mapNotNull { r ->
+        val x = xs[r.frame] ?: return@mapNotNull null
+        val y = r.values["y"] ?: return@mapNotNull null
+        x to y
+    }
+}
 
 /** A6 同一封面每帧可见色块数 ≤1。 */
 fun assertSingleCover(id: String, rec: MotionRecorder, argb: Int, from: Int, to: Int): String? {

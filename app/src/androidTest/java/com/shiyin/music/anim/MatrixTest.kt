@@ -651,12 +651,21 @@ class MatrixTest {
             "A6" to assertSingleCover("cover", rec, Fixtures.COVER, 0, enterEnd - 1),
             "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
             "A2" to assertText("title", rec, "text:title"),
+            // 用户要求：搜索专辑行的**歌手名**也要飞（源行两行文字各自登记锚点）。
+            // 这一条正是不许写成"代码里已处理"的那种断言——探针没记录就报采样不足变红。
+            "A1歌手文字" to assertTrack("artist", trackPoints(rec, "text:artist"), 2f),
+            "A2歌手" to assertText("artist", rec, "text:artist"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
         ) + flyerCells(rec, Fixtures.COVER, 0, enterEnd - 1))
         val exitBase = exit(v, rec)
         rec.end()
         report("E6专辑", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER, exitBase, rec.frames.size - 1), 2f),
+            "A1歌手文字" to assertTrack(
+                "artistExit",
+                trackPoints(rec, "text:artist", exitBase, rec.frames.size - 1),
+                2f,
+            ),
         ) + flyerCells(rec, Fixtures.COVER, exitBase, rec.frames.size - 1))
     }
 

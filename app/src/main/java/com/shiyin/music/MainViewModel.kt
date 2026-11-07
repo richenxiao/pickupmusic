@@ -1420,7 +1420,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 搜索页 → 专辑：源在搜索页，详情打开后搜索词/结果/滚动位置保持不变（§9.6）。 */
     fun openSearchAlbumDetail(key: String, flightKey: String) {
-        openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Search)
+        // 搜索专辑行：专辑名和歌手名都飞（源行两行文字都是独立 Text，各自登记了锚点）。
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Search,
+            artistFlies = true,
+        )
     }
 
     /** 搜索页 → 歌手（写真页）。startWidth/radius 由源布局给出（行 56/28、色块卡 64 圆形）。 */
