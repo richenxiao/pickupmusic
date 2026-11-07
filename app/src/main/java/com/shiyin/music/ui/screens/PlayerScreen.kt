@@ -2,7 +2,11 @@ package com.shiyin.music.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +18,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,7 +53,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -100,6 +108,9 @@ import kotlinx.coroutines.launch
  * 留着它是为了"首屏观感与改动前逐像素一致"；上滚之后内容会从浮层**后面**经过（不被切）。
  */
 private val PLAYER_TOPBAR_BLOCK = 46.dp
+
+/** 歌词卡片「识别中→已有歌词」的缓动(高度过渡 + 逐行上浮共用)。 */
+private val RevealEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
 @Composable
 fun PlayerScreen(vm: MainViewModel) {
@@ -330,7 +341,12 @@ fun PlayerScreen(vm: MainViewModel) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         track.title,
-                        style = heading(24),
+                        // 中文没加粗的根因：`heading()` 用的 Caprasimo **只有 Normal 一个字重、
+                        // 且不含 CJK 字形** —— 英文走 Caprasimo 的重体、中文却回退到系统**常规**体，
+                        // 于是"英文粗、中文细"（用户实测播放页歌名太细）。
+                        // 显式要求 Bold：Caprasimo 侧由 FontSynthesis 合成粗体，中文回退链也取
+                        // 系统的粗体面 —— 与底栏标签（Figtree + FontWeight.Bold）同粗细。
+                        style = heading(24).copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         // v5.2 #66: 长歌名跑马灯——停 6s 后循环滚出未显示部分（火车过隧道）。
                         modifier = Modifier
@@ -706,6 +722,16 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
     // 留着就是死代码。导入入口现在只有一处：来源弹窗的「本地 lrc 文件」
     // （AppRoot 的 LyricsSourcePickerDialog 里有它自己的独立选择器）。
 
+    // 「识别中 → 已有歌词」的一次性转变:token 变化的那一帧 revealActive=true;SideEffect
+    // 在**这一帧渲染之后**回写 handled,所以它天然只在一帧为真。逐行/来源标签靠"首次
+    // 组合时读到它"决定是否播入场 —— 普通重组、重新进入(首帧 handled 已等于 token)
+    // 都不会误播。
+    val revealToken = vm.lyricsRevealToken
+    var handledToken by remember { mutableIntStateOf(revealToken) }
+    val revealActive = revealToken != handledToken
+    SideEffect { if (revealActive) handledToken = revealToken }
+    val hasLyrics = lines.isNotEmpty() && ly != null
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -737,136 +763,200 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
         com.shiyin.music.ui.components.LyricsCardHeaderRow(
             sourceLabel = if (ly != null) ly.sourceLabel else null,
             dimC = dimC,
+            revealActive = revealActive,
         )
-        if (lines.isNotEmpty() && ly != null) {
-            val durMs = if (vm.player.durationMs > 0) vm.player.durationMs else track.durationMs
-            val activeI = ly.parsed.activeIndex(vm.player.displayPositionMs(), durMs, ly.offsetMs)
-            // v1.3.x: 去掉卡片底部的「展开歌词」胶囊(用户:点卡片本体就能展开,胶囊是
-            // 冗余入口,还占掉能多显示几行歌词的空间);预览窗口 4 → 6 行。
-            // fg 用 lyricTextC(跟随歌词颜色档),不再用 artFg(那是 UI 控件色)。
-            com.shiyin.music.ui.components.LyricsCardPreview(
-                lines = lines.map { it.text },
-                activeIndex = activeI,
-                fg = lyricTextC,
-                fontSize = 19.sp,
-                lineHeight = 28.sp,
-            )
-        } else {
-            when (vm.lyState) {
-                LyState.Searching -> {
-                    Row(
-                        Modifier.padding(top = 8.dp, bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val t = rememberInfiniteTransition(label = "lspin")
-                        val angle by t.animateFloat(
-                            0f, 360f,
-                            infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
-                            label = "langle",
-                        )
-                        androidx.compose.foundation.Canvas(Modifier.size(26.dp).rotate(angle)) {
-                            val sw = 3.dp.toPx()
-                            drawCircle(color = btnBg, style = Stroke(sw), radius = (size.minDimension - sw) / 2)
-                            drawArc(
-                                color = artFg, startAngle = -90f, sweepAngle = 90f, useCenter = false,
-                                style = Stroke(sw, cap = StrokeCap.Round),
-                                topLeft = Offset(sw / 2, sw / 2),
-                                size = Size(size.width - sw, size.height - sw),
-                            )
+        // 高度过渡:内容区尺寸动画 —— 加载态下这个 Box 的高就是加载行的高,变成歌词后
+        // 目标高是歌词实际高,animateContentSize 负责 460ms 平滑过渡。裁剪由外层 Column
+        // 的 clip(28.dp) 承担,上浮的行不会画出卡片圆角。
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .animateContentSize(tween(460, easing = RevealEase)),
+        ) {
+            if (hasLyrics) {
+                val durMs = if (vm.player.durationMs > 0) vm.player.durationMs else track.durationMs
+                val activeI = ly!!.parsed.activeIndex(vm.player.displayPositionMs(), durMs, ly.offsetMs)
+                // v1.3.x: 去掉卡片底部的「展开歌词」胶囊(用户:点卡片本体就能展开,胶囊是
+                // 冗余入口,还占掉能多显示几行歌词的空间);预览窗口 4 → 6 行。
+                // fg 用 lyricTextC(跟随歌词颜色档),不再用 artFg(那是 UI 控件色)。
+                com.shiyin.music.ui.components.LyricsCardPreview(
+                    lines = lines.map { it.text },
+                    activeIndex = activeI,
+                    fg = lyricTextC,
+                    fontSize = 19.sp,
+                    lineHeight = 28.sp,
+                    revealActive = revealActive,
+                )
+            } else {
+                // ⚠️ 必须自己再包一层 Column:Box 的子项是**叠放**的,而这几段文案/胶囊
+                // 原本是 Column 的兄弟(竖排 + 6dp 间距)。直接在 Box 里并列 → 全部叠在
+                // 一起(真机实测:"这首歌暂无歌词"、提示文案、两颗胶囊互相压住)。
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when (vm.lyState) {
+                        // 加载行走下面覆盖层(才能做退场淡出),这里不再画一遍。
+                        LyState.Searching -> Unit
+                        LyState.Failed -> {
+                            // v1.3.x: 匹配失败原因透传(agent websearch 的 HTTP 429/网络异常/未配置等);
+                            // 普通匹配无原因 → 默认"未找到"文案 + 录音类提示。
+                            Text(vm.lyFailReason ?: "未找到匹配的歌词", style = body(16f, FontWeight.ExtraBold, artFg), modifier = Modifier.padding(top = 2.dp))
+                            if (vm.lyFailReason == null) {
+                                Text(
+                                    "录音、语音类文件通常没有歌词条目，可手动导入 .lrc",
+                                    style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
+                                )
+                            }
+                            // v1.3.10 需求 A32:「在线匹配歌词」放在**中间**(用户定稿:"在他们中间加一个")。
+                            // 用 FlowRow 而不是 Row:pill 在窄屏一行放不下时会自动换行,不挤爆卡片。
+                            // 2026-10-26:「导入 .lrc 文件」pill **删除**——「切换歌词来源」弹窗里
+                            // 已有常驻的「本地 lrc 文件」入口，同一能力不必摆两处（用户明确要求）。
+                            androidx.compose.foundation.layout.FlowRow(
+                                Modifier.padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(btnBg)
+                                        .clickable { vm.lyricsSourcePicker = true }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) { Text("切换歌词来源", style = body(12.5f, FontWeight.Bold, artFg)) }
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(btnBg)
+                                        .clickable { vm.rematchAuto() }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artFg)) }
+                            }
                         }
-                        Column {
-                            // v1.3.x: agent websearch 两阶段实时进度(联网搜索→AI 生成);
-                            // 普通匹配 progressText 为 null → 默认文案。
-                            Text(vm.lyProgressText ?: "正在匹配歌词…", style = body(14f, FontWeight.ExtraBold, artFg))
+                        LyState.Idle -> {
+                            Text("这首歌暂无歌词", style = body(16f, FontWeight.ExtraBold, artFg), modifier = Modifier.padding(top = 2.dp))
+                            // 2026-10-26：删过歌词的歌**永远不会再自动匹配**（持久化黑名单、跨重启），
+                            // 而此前界面一个字都不说 ⇒ 用户只会觉得"少部分歌莫名其妙不自动匹配"。
+                            // 用户拍板：**加说明 + 恢复入口**。
+                            val autoBlocked = vm.isLyricsAutoBlocked(track.id)
                             Text(
-                                "${track.title} · ${track.artist} · ${formatDuration(track.durationSec)}",
-                                style = body(11.5f, FontWeight.Normal, dimC),
-                                modifier = Modifier.padding(top = 2.dp),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                if (autoBlocked) "你删过这首歌的歌词，已停止自动匹配"
+                                else "按「歌名 + 歌手 + 时长」在线匹配，或导入同名 .lrc 文件",
+                                style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
                             )
-                        }
-                        // v1.3.x: 长耗时匹配(agent websearch,10-60 秒)提供取消——
-                        // 等待期间随时止损,不让用户干等。
-                        if (vm.lyProgressText != null) {
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(btnBg)
-                                    .clickable { vm.cancelLyricsSearch() }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                            ) { Text("取消", style = body(12.5f, FontWeight.Bold, artFg)) }
-                        }
-                    }
-                }
-                LyState.Failed -> {
-                    // v1.3.x: 匹配失败原因透传(agent websearch 的 HTTP 429/网络异常/未配置等);
-                    // 普通匹配无原因 → 默认"未找到"文案 + 录音类提示。
-                    Text(vm.lyFailReason ?: "未找到匹配的歌词", style = body(16f, FontWeight.ExtraBold, artFg), modifier = Modifier.padding(top = 2.dp))
-                    if (vm.lyFailReason == null) {
-                        Text(
-                            "录音、语音类文件通常没有歌词条目，可手动导入 .lrc",
-                            style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
-                        )
-                    }
-                    // v1.3.10 需求 A32:「在线匹配歌词」放在**中间**(用户定稿:"在他们中间加一个")。
-                    // 用 FlowRow 而不是 Row:pill 在窄屏一行放不下时会自动换行,不挤爆卡片。
-                    // 2026-10-26:「导入 .lrc 文件」pill **删除**——「切换歌词来源」弹窗里
-                    // 已有常驻的「本地 lrc 文件」入口，同一能力不必摆两处（用户明确要求）。
-                    androidx.compose.foundation.layout.FlowRow(
-                        Modifier.padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(btnBg)
-                                .clickable { vm.lyricsSourcePicker = true }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) { Text("切换歌词来源", style = body(12.5f, FontWeight.Bold, artFg)) }
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(btnBg)
-                                .clickable { vm.rematchAuto() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artFg)) }
-                    }
-                }
-                LyState.Idle -> {
-                    Text("这首歌暂无歌词", style = body(16f, FontWeight.ExtraBold, artFg), modifier = Modifier.padding(top = 2.dp))
-                    // 2026-10-26：删过歌词的歌**永远不会再自动匹配**（持久化黑名单、跨重启），
-                    // 而此前界面一个字都不说 ⇒ 用户只会觉得"少部分歌莫名其妙不自动匹配"。
-                    // 用户拍板：**加说明 + 恢复入口**。
-                    val autoBlocked = vm.isLyricsAutoBlocked(track.id)
-                    Text(
-                        if (autoBlocked) "你删过这首歌的歌词，已停止自动匹配"
-                        else "按「歌名 + 歌手 + 时长」在线匹配，或导入同名 .lrc 文件",
-                        style = body(12.5f, FontWeight.Normal, dimC).copy(lineHeight = 18.sp),
-                    )
-                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(artFg)
-                                .clickable { vm.matchLyricsManually() }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artBg)) }
-                        // 恢复：把这首歌移出黑名单并立刻重试（复用"手动匹配"那条链路）。
-                        // 只在被挡时出现——正常歌单摆一个会误导。
-                        if (autoBlocked) {
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(btnBg)
-                                    .clickable { vm.restoreLyricsAutoMatch(track.id) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                            ) { Text("恢复自动匹配", style = body(12.5f, FontWeight.Bold, artFg)) }
+                            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(artFg)
+                                        .clickable { vm.matchLyricsManually() }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) { Text("在线匹配歌词", style = body(12.5f, FontWeight.Bold, artBg)) }
+                                // 恢复：把这首歌移出黑名单并立刻重试（复用"手动匹配"那条链路）。
+                                // 只在被挡时出现——正常歌单摆一个会误导。
+                                if (autoBlocked) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(btnBg)
+                                            .clickable { vm.restoreLyricsAutoMatch(track.id) }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    ) { Text("恢复自动匹配", style = body(12.5f, FontWeight.Bold, artFg)) }
+                                }
+                            }
                         }
                     }
                 }
             }
+            // 识别中的加载行:转变那一帧起退场(alpha 1→0 160ms;缩放 1→0.82 200ms),
+            // 与歌词逐行入场、高度过渡同时进行。退场期间 AnimatedVisibility 仍占位,
+            // 所以 animateContentSize 的起点就是加载态高度。
+            //
+            // 抽成独立 composable:这里在 Column 里的 Box 内,ColumnScope 的
+            // AnimatedVisibility 扩展会遮蔽顶层重载并报 implicit receiver 错。
+            LoadingRowExit(
+                visible = !hasLyrics && vm.lyState == LyState.Searching,
+                modifier = Modifier.align(Alignment.TopStart),
+            ) {
+                LyricsLoadingRow(
+                    progressText = vm.lyProgressText ?: "正在匹配歌词…",
+                    subtitle = "${track.title} · ${track.artist} · ${formatDuration(track.durationSec)}",
+                    artFg = artFg, dimC = dimC, btnBg = btnBg,
+                    onCancel = if (vm.lyProgressText != null) ({ vm.cancelLyricsSearch() }) else null,
+                )
+            }
+        }
+    }
+}
+
+/** 加载行退场包装(visible 由真变假时播 alpha 1→0 160ms + 缩放 1→0.82 200ms)。
+ *  单独一个 composable 是为了让 `AnimatedVisibility` 解析到顶层重载 —— 卡片里
+ *  ColumnScope 的同名扩展会遮蔽它。 */
+@Composable
+private fun LoadingRowExit(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = EnterTransition.None,
+        exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.82f, animationSpec = tween(200)),
+        modifier = modifier,
+    ) { content() }
+}
+
+/**
+ * 「识别中」的加载行(转圈 + 进度文案 + 取消)。
+ *
+ * 之所以从卡片里抽出来:它同时被两条路径用 —— 加载态直接渲染,以及"识别中→已有歌词"
+ * 时作为覆盖层做退场淡出(那时 vm.lyState 已不是 Searching,不能再从状态里取)。
+ */
+@Composable
+private fun LyricsLoadingRow(
+    progressText: String,
+    subtitle: String,
+    artFg: Color,
+    dimC: Color,
+    btnBg: Color,
+    onCancel: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier.padding(top = 8.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val t = rememberInfiniteTransition(label = "lspin")
+        val angle by t.animateFloat(
+            0f, 360f,
+            infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
+            label = "langle",
+        )
+        androidx.compose.foundation.Canvas(Modifier.size(26.dp).rotate(angle)) {
+            val sw = 3.dp.toPx()
+            drawCircle(color = btnBg, style = Stroke(sw), radius = (size.minDimension - sw) / 2)
+            drawArc(
+                color = artFg, startAngle = -90f, sweepAngle = 90f, useCenter = false,
+                style = Stroke(sw, cap = StrokeCap.Round),
+                topLeft = Offset(sw / 2, sw / 2),
+                size = Size(size.width - sw, size.height - sw),
+            )
+        }
+        Column {
+            Text(progressText, style = body(14f, FontWeight.ExtraBold, artFg))
+            Text(
+                subtitle,
+                style = body(11.5f, FontWeight.Normal, dimC),
+                modifier = Modifier.padding(top = 2.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // v1.3.x: 长耗时匹配(agent websearch,10-60 秒)提供取消——等待期间随时止损。
+        if (onCancel != null) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(btnBg)
+                    .clickable { onCancel() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) { Text("取消", style = body(12.5f, FontWeight.Bold, artFg)) }
         }
     }
 }

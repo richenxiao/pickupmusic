@@ -1,5 +1,9 @@
 package com.shiyin.music.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,13 +20,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shiyin.music.ui.awaitMs
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.launch
 
 /**
  * v1.3.x morph 过渡 P0(设计文档 §3.4-1):歌词卡片预览的共享可组合项——
@@ -37,15 +47,58 @@ import androidx.compose.ui.unit.sp
  * 颜色/排版参数从调用方透传(卡片与 overlay 各自的取色上下文同源)。
  */
 
+// ── 「识别中 → 已有歌词」入场(逐行错开)──────────────────────────────────
+// 缓动/时长与调用方(高度过渡)取同一套;错开序号上限 8 —— 长歌词里只有首屏
+// 可见的行播入场,越往后不越慢。
+private val RevealEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+private const val REVEAL_MAX_STAGGER_INDEX = 8
+private const val LINE_DELAY_BASE_MS = 90
+private const val LINE_STAGGER_MS = 38
+private const val LINE_ALPHA_MS = 300
+private const val LINE_RISE_MS = 420
+private const val LINE_BLUR_MS = 300
+private const val LABEL_DELAY_MS = 250
+private const val LABEL_MS = 300
+
+/** 两条入场轨道的公共进度系数:系统"动画缩放"=0 时直接落终态(连 delay 一起跳过,
+ *  否则位置动画归零了、错开延迟还在,仍会一行行"闪现")。 */
+private suspend fun motionScale(): Float =
+    coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+
 @Composable
 fun LyricsCardHeaderRow(
     sourceLabel: String?,
     dimC: Color,
+    /** "识别中→已有歌词"转变的那一帧为 true(一次性事件);其余情况 false=直接终态。 */
+    revealActive: Boolean = false,
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("歌词", style = body(11.5f, FontWeight.ExtraBold, dimC).copy(letterSpacing = 1.8.sp))
         if (sourceLabel != null) {
-            Text(sourceLabel, style = body(11f, FontWeight.Bold, dimC))
+            // 识别中时 sourceLabel==null ⇒ 这个标签**首次组合的那一帧**就是转变帧,
+            // 在这里捕获 play 即可:首帧就是歌词(重新进入)与普通重组都不会重播。
+            val play = revealActive
+            val labelIn = remember { Animatable(if (play) 0f else 1f) }
+            val labelRise = remember { Animatable(if (play) 1f else 0f) }
+            LaunchedEffect(Unit) {
+                if (!play) return@LaunchedEffect
+                val s = motionScale()
+                if (s <= 0f) {
+                    labelIn.snapTo(1f); labelRise.snapTo(0f)
+                    return@LaunchedEffect
+                }
+                awaitMs((LABEL_DELAY_MS * s).toLong())
+                launch { labelIn.animateTo(1f, tween(LABEL_MS)) }
+                launch { labelRise.animateTo(0f, tween(LABEL_MS)) }
+            }
+            Text(
+                sourceLabel,
+                style = body(11f, FontWeight.Bold, dimC),
+                modifier = Modifier.graphicsLayer {
+                    alpha = labelIn.value
+                    translationY = 3.dp.toPx() * labelRise.value
+                },
+            )
         }
     }
 }
@@ -65,6 +118,10 @@ fun LyricsCardHeaderRow(
  *
  * 纯展示：`userScrollEnabled = false`——卡片里塞一个可拖动的列表会把展开歌词本
  * 的手势吃掉；展开仍然是点卡片。
+ *
+ * [revealActive]：只在"识别中→已有歌词"转变的那一帧为 true，逐行入场(alpha/
+ * translationY/blur 同时起,延迟 90+i×38ms)。之后组合进来的行(跟行滚动、重新进入、
+ * 普通重组)一律直接终态 —— 由**一次性事件**驱动,不是"行是否可见"。
  */
 @Composable
 fun LyricsCardPreview(
@@ -74,6 +131,7 @@ fun LyricsCardPreview(
     fontSize: TextUnit,
     lineHeight: TextUnit,
     visibleLines: Int = 5,
+    revealActive: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -107,6 +165,22 @@ fun LyricsCardPreview(
                 i < activeIndex -> 0.62f
                 else -> 0.40f
             }
+            val play = revealActive && i <= REVEAL_MAX_STAGGER_INDEX
+            val lineIn = remember { Animatable(if (play) 0f else 1f) }
+            val lineRise = remember { Animatable(if (play) 1f else 0f) }
+            val lineBlur = remember { Animatable(if (play) 1f else 0f) }
+            LaunchedEffect(Unit) {
+                if (!play) return@LaunchedEffect
+                val s = motionScale()
+                if (s <= 0f) {
+                    lineIn.snapTo(1f); lineRise.snapTo(0f); lineBlur.snapTo(0f)
+                    return@LaunchedEffect
+                }
+                awaitMs(((LINE_DELAY_BASE_MS + i * LINE_STAGGER_MS) * s).toLong())
+                launch { lineIn.animateTo(1f, tween(LINE_ALPHA_MS, easing = FastOutSlowInEasing)) }
+                launch { lineRise.animateTo(0f, tween(LINE_RISE_MS, easing = RevealEase)) }
+                launch { lineBlur.animateTo(0f, tween(LINE_BLUR_MS)) }
+            }
             Text(
                 text,
                 // v1.3.x 第11项:关掉字体自带 padding(includeFontPadding)。
@@ -123,6 +197,19 @@ fun LyricsCardPreview(
                     ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .graphicsLayer {
+                        alpha = lineIn.value
+                        translationY = 12.dp.toPx() * lineRise.value
+                    }
+                    // blur 需要 API 31+;低版本直接跳过(只做 alpha + 位移)。
+                    .then(
+                        if (android.os.Build.VERSION.SDK_INT >= 31 && lineBlur.value > 0.01f) {
+                            Modifier.blur((3f * lineBlur.value).dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
     }

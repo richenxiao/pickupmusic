@@ -577,6 +577,29 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                         )
                     }
                 } else {
+                    // 自动归位(用户用手滑到别处、松手后回到正在唱的地方)。目标行**不在**
+                    // 可视区,原来直接 animateScrollToItem —— 它内部是默认 spring,与跟行
+                    // 那条 animateScrollBy(tween 700 / FastOutSlowIn) 不是一套语言,长距离
+                    // 读作"一顿一顿"(用户反馈)。改成复用跟行同一套:先按可视区平均行高
+                    // 外推大致距离,animateScrollBy 走同一条 tween 滚到目标行**附近**;
+                    // 落位仍交给原来的 animateScrollToItem(此时只剩不到四分之一屏,
+                    // 短距离下 spring/tween 无差别),所以最终位置与旧行为逐像素一致。
+                    // 预留 0.25 屏余量:绝不越过终点,避免"冲过去再倒回来"的回弹。
+                    val vis = info.visibleItemsInfo
+                    val first = vis.firstOrNull()
+                    val last = vis.lastOrNull()
+                    if (first != null && last != null && last.index > first.index) {
+                        val avg = ((last.offset + last.size - first.offset) /
+                            (last.index - first.index + 1)).coerceAtLeast(1)
+                        val est = (first.offset + (activeI - first.index) * avg - (viewport / 2 - 60)).toFloat()
+                        val pre = if (est > 0f) est - viewport * 0.25f else est + viewport * 0.25f
+                        if (kotlin.math.abs(pre) > viewport * 0.5f) {
+                            listState.animateScrollBy(
+                                pre,
+                                tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            )
+                        }
+                    }
                     listState.animateScrollToItem(activeI, scrollOffset = -(viewport / 2 - 60))
                 }
             } else if (prevActiveI >= 0) {
