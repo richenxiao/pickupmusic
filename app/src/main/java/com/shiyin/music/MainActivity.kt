@@ -64,6 +64,10 @@ class MainActivity : ComponentActivity() {
                 AppRoot(vm)
             }
         }
+
+        // 真机帧数据（JankStats）挂到本窗口；转场标签走 PerformanceMetricsState。
+        // 放在 setContent 之后：此时 decorView 已存在且已 attach 到窗口，能收到帧回调。
+        com.shiyin.music.perf.AnimPerf.track(window, window.decorView)
     }
 
     override fun onResume() {

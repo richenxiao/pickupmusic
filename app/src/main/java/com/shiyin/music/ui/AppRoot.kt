@@ -4414,7 +4414,17 @@ private fun DetailOverlayHost(
         val target = open
         if (target != null) {
             // 进入的可见性/锚点已在组合期置好（见上方同步进入块），这里只跑时钟。
-            com.shiyin.music.ui.Flight.play(target.flightKey, exiting = false, scale = motionScale)
+            // JankStats 取证（perf/AnimPerf.kt）：这一段="起飞→落定"，标签随每一帧
+            // 一起落进 filesDir/anim/jank.log，并开一段异步 Trace 供 systrace 对照。
+            // 用异步段而不是 beginSection：这里跨挂起点，线程不保证相同。
+            val section = com.shiyin.music.perf.AnimPerf.beginTransition(target.flightKey)
+            com.shiyin.music.perf.AnimPerf.tag(target.flightKey, "flight-enter")
+            try {
+                com.shiyin.music.ui.Flight.play(target.flightKey, exiting = false, scale = motionScale)
+            } finally {
+                com.shiyin.music.perf.AnimPerf.endTransition(target.flightKey, section)
+                com.shiyin.music.perf.AnimPerf.clearTag()
+            }
             // 交班前**多留一帧**：play() 在 t 到 1 的那一帧的帧回调里返回，而该帧的组合
             // 早已按 t≈0.9998 画完 —— 直接撤层的话，飞行体最后一帧的字号是 19.9999sp，
             // 终端串宽 514px，而真实标题是精确 20sp（538px），交接处凭空差 24px
@@ -4525,7 +4535,15 @@ private fun DetailOverlayHost(
                 tgtArtist?.let { it.width > 0f && it.height > 0f } == true
             ) showArtistFlyer = true
             launch {
-                com.shiyin.music.ui.Flight.play(exitingRef.flightKey, exiting = true, scale = motionScale)
+                // JankStats 取证：退出段同样打标签（进入/退出各自一条，便于对照）。
+                val section = com.shiyin.music.perf.AnimPerf.beginTransition(exitingRef.flightKey)
+                com.shiyin.music.perf.AnimPerf.tag(exitingRef.flightKey, "flight-exit")
+                try {
+                    com.shiyin.music.ui.Flight.play(exitingRef.flightKey, exiting = true, scale = motionScale)
+                } finally {
+                    com.shiyin.music.perf.AnimPerf.endTransition(exitingRef.flightKey, section)
+                    com.shiyin.music.perf.AnimPerf.clearTag()
+                }
                 // 同上：多留一帧，让飞行体以精确 t=1（= 回到卡片终态）再画一帧才撤层。
                 androidx.compose.runtime.withFrameNanos { }
                 showTitleFlyer = false

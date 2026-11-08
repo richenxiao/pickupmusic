@@ -154,6 +154,9 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
+    // 真机动画性能取证（JankStats）。release 也带上：卡顿结论只能来自真机帧数据，
+    // 而 debug 自身的开销会让帧数据失真（用户要求用 release 包测动画）。
+    implementation("androidx.metrics:metrics-performance:1.0.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.05.01")
     implementation(composeBom)

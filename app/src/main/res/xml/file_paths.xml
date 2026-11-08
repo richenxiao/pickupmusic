@@ -18,4 +18,8 @@
     <files-path
         name="usage_logs"
         path="usage_logs/" />
+    <!-- 2026-11-08: 动画帧日志（JankStats，filesDir/anim/jank.log）走分享面板导出。 -->
+    <files-path
+        name="anim_logs"
+        path="anim/" />
 </paths>

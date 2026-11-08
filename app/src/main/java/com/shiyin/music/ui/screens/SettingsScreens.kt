@@ -558,6 +558,8 @@ private fun LogsScreen(vm: MainViewModel, scrollStates: MutableMap<String, Scrol
     // 所以除了内容，也把文件本身列出来（文件名 + 大小 + 行数）。
     var files by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
     var crashFiles by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
+    /** 动画帧日志（JankStats）当前大小，bytes。 */
+    var animBytes by remember { mutableStateOf(0L) }
 
     fun reload() {
         com.shiyin.music.data.log.UsageLog.prune(context)
@@ -566,6 +568,9 @@ private fun LogsScreen(vm: MainViewModel, scrollStates: MutableMap<String, Scrol
         crashFiles = com.shiyin.music.data.log.UsageLog.crashFiles(context)
         crashCount = crashFiles.size
         bytes = com.shiyin.music.data.log.UsageLog.sizeBytes(context)
+        animBytes = runCatching {
+            com.shiyin.music.perf.AnimPerf.logFile(context).length()
+        }.getOrDefault(0L)
     }
     // 实时刷新：这一页开着时每 1.5s 重读一次。日志是**追加写**的小文件，重读代价
     // 可忽略；原来只在进页面时读一次，用户必须退出重进才能看到新记录——需求方明确
@@ -616,6 +621,43 @@ private fun LogsScreen(vm: MainViewModel, scrollStates: MutableMap<String, Scrol
         }
     }
 
+    /**
+     * 导出动画帧日志（JankStats）。
+     *
+     * 为什么要单拎出来：转场的卡顿结论**只能**来自真机帧数据（虚拟时钟下组合瞬间完成，
+     * 测不出"没就绪"）。用户在手机上操作一段后导出这份，`JANK` 行带 `transition=入口:阶段`
+     * 标签，能直接对上"哪一次转场的哪一帧卡了多久"。
+     */
+    fun shareAnim() {
+        try {
+            val src = com.shiyin.music.perf.AnimPerf.logFile(context)
+            if (!src.exists() || src.length() == 0L) {
+                msg = "还没有动画记录 —— 先在手机上走几次转场再导出"
+                return
+            }
+            val dir = java.io.File(context.filesDir, "anim").apply { mkdirs() }
+            val f = java.io.File(
+                dir,
+                "anim-jank-" + java.text.SimpleDateFormat(
+                    "yyyyMMdd-HHmm", java.util.Locale.CHINA,
+                ).format(java.util.Date()) + ".log",
+            )
+            f.writeText(src.readText())
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "${context.packageName}.coverprovider", f,
+            )
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(android.content.Intent.createChooser(send, "导出动画日志"))
+            msg = "已导出动画日志 ${"%.0f".format(f.length() / 1024.0)} KB"
+        } catch (e: Exception) {
+            msg = "导出失败：${e.message}"
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(scrollStateOf(scrollStates, "logs"))
             .padding(horizontal = 20.dp).padding(top = 22.dp),
@@ -651,6 +693,26 @@ private fun LogsScreen(vm: MainViewModel, scrollStates: MutableMap<String, Scrol
                     "清空", onClick = {
                         com.shiyin.music.data.log.UsageLog.clear(context)
                         reload(); msg = "已清空使用日志"
+                    },
+                    bg = null, textColor = c.text, borderColor = c.divider,
+                )
+            }
+            // 动画帧日志（JankStats）单独一行：它记的是"哪一次转场哪一帧卡了多久"，
+            // 和使用日志不是一类东西，混在一起会看不懂。
+            Text(
+                "动画帧日志 ${"%.0f".format(animBytes / 1024.0)} KB" +
+                    if (animBytes == 0L) "（还没有记录）" else "",
+                style = body(12f, FontWeight.Normal, c.n600),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton(
+                    "导出动画日志", onClick = { shareAnim() },
+                    bg = c.accent, textColor = Color.White,
+                )
+                PillButton(
+                    "清空", onClick = {
+                        com.shiyin.music.perf.AnimPerf.clear(context)
+                        reload(); msg = "已清空动画帧日志"
                     },
                     bg = null, textColor = c.text, borderColor = c.divider,
                 )

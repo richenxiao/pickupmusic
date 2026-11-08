@@ -1311,6 +1311,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
             return
         }
+        // JankStats 取证：这里是"点击被受理"的一刻 —— 日志里 `click` 与随后的
+        // `flight-enter` 两条 TRANS 之间隔了多少帧，就是真机上的"点击→起飞"延迟。
+        com.shiyin.music.perf.AnimPerf.tag(flightKey, "click")
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         detailBehind = behind
         detailPromoteBehind = false
