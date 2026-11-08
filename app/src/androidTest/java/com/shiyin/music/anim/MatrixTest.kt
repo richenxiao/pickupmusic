@@ -31,6 +31,12 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.Calendar
 
+/** 「明确不适用」的标记前缀：有据可依的不适用既不算绿（没验到）也不算红。必须带原因。 */
+private const val NA_PREFIX = "不适用："
+
+/** 明确的不适用。 */
+private fun na(reason: String): String = "$NA_PREFIX$reason"
+
 /**
  * 入口矩阵 E1/E2/E4/E6/E8/E9/E10/E11（E3/E5 有独立用例）。
  *
@@ -105,24 +111,42 @@ class MatrixTest {
     }
 
     private fun report(tag: String, part: String, results: Map<String, String?>) {
-        val red = results.filterValues { it != null }
-        // 样本数：每条断言自己登记的（SampleLog）。n=0 是**红灯前兆**——0 样本的"绿"等于没判。
+        // 样本数：每条断言自己登记的（SampleLog）。n=0 是**红灯**——0 样本的"绿"等于没判。
         // 标签名带后缀（`A1封面` / `A24封面真飞`），登记 id 只有 `A1` / `A24`：先按 `A<数字>`
         // 前缀归一，再按标签出现顺序把该 id 的多次登记逐个取走（同格里 A1 既判封面又判文字）。
         val n = SampleLog.takeAll()
         val cursor = HashMap<String, Int>()
-        println(
-            "MATRIX[$tag] $part=${if (red.isEmpty()) "绿" else "红"} " +
-                results.entries.joinToString(" ") { (k, v) ->
-                    val id = assertId(k)
-                    val list = n[id]
-                    val i = cursor[id] ?: 0
-                    cursor[id] = i + 1
-                    val cnt = list?.getOrNull(i) ?: list?.lastOrNull() ?: 0
-                    "$k=${v ?: "ok"}[n=$cnt]"
-                }
-        )
+        var anyRed = false
+        val cells = results.entries.joinToString(" ") { (k, v) ->
+            val id = assertId(k)
+            val list = n[id]
+            val i = cursor[id] ?: 0
+            cursor[id] = i + 1
+            val cnt = list?.getOrNull(i) ?: list?.lastOrNull() ?: 0
+            // A 类断言（A12/A16/... 逐帧或逐点判定）样本为 0 就是**判红**：没有样本的"绿"
+            // 说明断言根本没跑到像素/探针上。非 A 类标签是状态/结构检查（"打开的是歌手页"
+            // "回到来时那张专辑"），本来就不按样本口径，不套这条。
+            val isNa = v != null && v.startsWith(NA_PREFIX)
+            val msg = when {
+                isNa -> null
+                v != null -> v
+                isSampleLabel(k) && cnt == 0 -> "样本数为 0 —— 这条断言的绿等于没判（判红）"
+                else -> null
+            }
+            if (msg != null) anyRed = true
+            val shown = when {
+                isNa -> "n/a(" + v!!.removePrefix(NA_PREFIX) + ")"
+                msg != null -> msg
+                else -> "ok"
+            }
+            "$k=$shown[n=$cnt]"
+        }
+        println("MATRIX[$tag] $part=${if (anyRed) "红" else "绿"} $cells")
     }
+
+    /** 这条标签是不是 `A<数字>*` 样本断言。 */
+    private fun isSampleLabel(label: String): Boolean =
+        Regex("^A\\d+").containsMatchIn(label)
 
     /** `A1封面` / `A24封面真飞` / `A16 退出一侧标题稳定` → `A1` / `A24` / `A16`。 */
     private fun assertId(label: String): String =
@@ -203,8 +227,11 @@ class MatrixTest {
         // 用第二张专辑（不参与播放）⇒「最近播放」里不会出现同色封面，色块计数无歧义。
         val cal = Calendar.getInstance()
         val tag = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
-        ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$tag", m.album2Key).apply()
+        val prefs = ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
+        // 必须 commit（同步落盘）：apply() 是异步的，应用侧下一次读 prefs 可能还没看到，
+        // E1 就会"缓存未命中"、首页显示的仍是上一轮别的专辑 ⇒ 整场转场不发生（实测红）。
+        prefs.edit().putString("picks_$tag", m.album2Key).commit()
+        println("MATRIX[E1] 诊断 tag=$tag 写入=${m.album2Key} 回读=${prefs.getString("picks_$tag", null)}")
         // HomeScreen 的「每日推荐」是 remember{} 缓存的：先切走再切回，强制重新读取缓存。
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
@@ -317,9 +344,11 @@ class MatrixTest {
             "滚动生效" to if (coverGone) null else "滚动后仍见大封面（未滚出视野）",
             "返回生效" to if (closed) null else "返回未关闭详情（openedDetail 仍非空）",
             "末帧大封面" to if (endHasCover) "关闭后仍有大封面块" else null,
-            "A4" to if (a4Skip) null else a4Raw,
-            "A9" to if (returnToPrevious) null else assertExitClean(rec, baselineIndex = settleBase),
-            "A10" to if (applyA10) assertOffscreenExit(rec, argb, exitBase) else null,
+            "A4" to if (a4Skip) na("退出开始时 detail 元素已全部淡出/回收（规则允许整层淡出）") else a4Raw,
+            "A9" to if (returnToPrevious) na("返回歌手覆盖层，退出末帧本就不等于进入前画面")
+                else assertExitClean(rec, baselineIndex = settleBase),
+            "A10" to if (applyA10) assertOffscreenExit(rec, argb, exitBase)
+                else na("该入口封面为写真/渐变，没有可判色的标记块，A10 的像素口径不适用"),
         ))
         println("MATRIX[$tag] X2 用的是 $label 入口")
     }
@@ -365,8 +394,10 @@ class MatrixTest {
         if (m.album2Key.isBlank()) { println("MATRIX[X2-E1] 红：库里没有第二张专辑可做首页夹具"); return }
         val cal = Calendar.getInstance()
         val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        // commit（同步落盘）而不是 apply：异步写会让应用侧下一次读 prefs 拿不到，
+        // 首页每日推荐显示的仍是上一轮别的专辑 ⇒ "找不到夹具卡"（E1/D2-D5 实测红）。
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$day", m.album2Key).apply()
+            .edit().putString("picks_$day", m.album2Key).commit()
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1053,8 +1084,10 @@ class MatrixTest {
         if (m.album2Key.isBlank()) { println("MATRIX[D1c] 红：无第二张专辑夹具"); return }
         val cal = Calendar.getInstance()
         val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        // commit（同步落盘）而不是 apply：异步写会让应用侧下一次读 prefs 拿不到，
+        // 首页每日推荐显示的仍是上一轮别的专辑 ⇒ "找不到夹具卡"（E1/D2-D5 实测红）。
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$day", m.album2Key).apply()
+            .edit().putString("picks_$day", m.album2Key).commit()
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1101,8 +1134,10 @@ class MatrixTest {
         if (m.album2Key.isBlank()) { println("MATRIX[D8] 红：无第二张专辑夹具"); return }
         val cal = Calendar.getInstance()
         val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        // commit（同步落盘）而不是 apply：异步写会让应用侧下一次读 prefs 拿不到，
+        // 首页每日推荐显示的仍是上一轮别的专辑 ⇒ "找不到夹具卡"（E1/D2-D5 实测红）。
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$day", m.album2Key).apply()
+            .edit().putString("picks_$day", m.album2Key).commit()
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1140,8 +1175,10 @@ class MatrixTest {
         if (m.album2Key.isBlank()) { println("MATRIX[D9] 红：没有第二张专辑夹具"); return }
         val cal = Calendar.getInstance()
         val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        // commit（同步落盘）而不是 apply：异步写会让应用侧下一次读 prefs 拿不到，
+        // 首页每日推荐显示的仍是上一轮别的专辑 ⇒ "找不到夹具卡"（E1/D2-D5 实测红）。
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$day", m.album2Key).apply()
+            .edit().putString("picks_$day", m.album2Key).commit()
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1294,8 +1331,10 @@ class MatrixTest {
         if (m.album2Key.isBlank()) { println("MATRIX[D10] 红：没有第二张专辑夹具"); return }
         val cal = Calendar.getInstance()
         val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        // commit（同步落盘）而不是 apply：异步写会让应用侧下一次读 prefs 拿不到，
+        // 首页每日推荐显示的仍是上一轮别的专辑 ⇒ "找不到夹具卡"（E1/D2-D5 实测红）。
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$day", m.album2Key).apply()
+            .edit().putString("picks_$day", m.album2Key).commit()
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1379,8 +1418,10 @@ class MatrixTest {
         if (m.album2Key.isBlank()) return null
         val cal = Calendar.getInstance()
         val day = "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+        // commit（同步落盘）而不是 apply：异步写会让应用侧下一次读 prefs 拿不到，
+        // 首页每日推荐显示的仍是上一轮别的专辑 ⇒ "找不到夹具卡"（E1/D2-D5 实测红）。
         ctx.getSharedPreferences("daily_rec", android.content.Context.MODE_PRIVATE)
-            .edit().putString("picks_$day", m.album2Key).apply()
+            .edit().putString("picks_$day", m.album2Key).commit()
         rule.runOnUiThread { v.tab = Tab.Search }
         rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
@@ -1398,6 +1439,7 @@ class MatrixTest {
     /** 手写飞行层在飞的每一帧：飞行体只能画 1 份，两端静态封面必须 0 份。 */
     private fun drawGhostsDuringFlight(rec: MotionRecorder): String? {
         val flightFrames = rec.series("flight:cover").map { it.frame }.toSet()
+        SampleLog.put("A22", flightFrames.size)
         if (flightFrames.isEmpty()) return "红：没有飞行层样本（盲区）"
         val all = com.shiyin.music.ui.AnimProbe.rows().filter { it.key.startsWith("draw:") }
         // 基准 = 一帧内"画一次"会被记几次。逐帧检测自己也会把整棵树 draw 一次

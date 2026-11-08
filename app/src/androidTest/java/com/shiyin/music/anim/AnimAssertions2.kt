@@ -159,8 +159,9 @@ fun assertSyncCoverText(
     tolP: Float = 0.02f,
     eps: Float = 0.02f,
 ): String? {
-    SampleLog.put("A12封面", trace.size)
-    SampleLog.put("A12文字", texts.values.sumOf { it.size })
+    // 登记 id 必须是报告器归一化后的 `A12`：此前写成 `A12封面`/`A12文字`，报告器按 `A12`
+    // 去查永远是 0 —— D3 长期印 `A12=ok[n=0]`，看起来是"没样本"，其实是"样本在、键写错"。
+    SampleLog.put("A12", trace.size)
     if (trace.size < 4) return "A12[$id] 封面像素样本不足 (${trace.size})"
     val w0 = trace.first().w.toFloat(); val w1 = trace.last().w.toFloat()
     if (abs(w1 - w0) < 4f) return "A12[$id] 封面起止宽度几乎相同(%.0f→%.0f)，量不出进度".format(w0, w1)

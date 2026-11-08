@@ -557,6 +557,7 @@ fun frameDiffRatio(a: Bitmap, b: Bitmap, topExcludePx: Int = 0, tol: Int = 72): 
  * 顶端 120px（状态栏时钟）不计入；差异像素占比 ≤ [maxDiff]。
  */
 fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float = 0.02f, baselineIndex: Int = 0): String? {
+    SampleLog.put("A9", rec.frames.size)
     if (rec.frames.size < 4) return "A9 帧数不足"
     val before = rec.frames[baselineIndex.coerceIn(0, rec.frames.size - 1)]
     val after = rec.frames.last()
@@ -600,6 +601,7 @@ fun assertExitClean(rec: MotionRecorder, topExcludePx: Int = 120, maxDiff: Float
  *  ③ 之后必须看到封面块从屏外进来并落回列表行附近（不能"整体淡出/下滑"）。
  */
 fun assertOffscreenExit(rec: MotionRecorder, argb: Int, exitBase: Int): String? {
+    SampleLog.put("A10", (rec.frames.size - exitBase).coerceAtLeast(0))
     val pos = rec.series("detail:coverPos").filter { it.frame <= exitBase }.lastOrNull()
         ?: return "A10 没有 detail:coverPos 探针记录"
     val h = rec.frames.first().height.toFloat()
@@ -667,8 +669,9 @@ fun assertHandoff(
     pixelMax: Float = 0.12f,
 ): String? {
     val fly = rec.series(flyerKey)
-    if (fly.isEmpty()) return "A11 无飞行探针样本 (0)"
     val detail = rec.series(detailKey)
+    SampleLog.put("A11", minOf(fly.size, detail.size))
+    if (fly.isEmpty()) return "A11 无飞行探针样本 (0)"
     if (detail.isEmpty()) return "A11 无详情文字探针样本 (0)"
     val flyer = fly.maxByOrNull { it.values["p"] ?: -1f } ?: return "A11 飞行探针缺 p"
     val visible = detail.filter { (it.values["alpha"] ?: 0f) > 0.5f }
@@ -788,6 +791,7 @@ fun assertOtherRowStatic(
 fun assertPhotoUnderButtons(rec: MotionRecorder): String? {
     val photo = rec.series("artist:photo")
     val btn = rec.series("artist:btn")
+    SampleLog.put("A8", photo.size)
     if (photo.isEmpty()) return "A8 没有 artist:photo 探针记录"
     if (btn.isEmpty()) return "A8 没有 artist:btn 探针记录"
     val btnByFrame = btn.associate { it.frame to it }
@@ -827,6 +831,7 @@ fun assertSingleCoverAllFrames(rec: MotionRecorder, argb: Int, minSide: Int = 40
  */
 fun assertNoDoubleCover(rec: MotionRecorder): String? {
     val manual = rec.series("manual")
+    SampleLog.put("A21", manual.size)
     if (manual.isEmpty()) return "A21 没有手写飞行探针记录（0 样本）"
     val alphaByFrame = HashMap<Int, Float>()
     listOf("detail:coverAlpha", "detail:heroAlpha").forEach { k ->
@@ -862,6 +867,7 @@ fun assertPressNoShade(
     maxDiff: Float = 0.02f,
 ): String? {
     if (rec.frames.size <= pressTo) return "A19 帧数不足"
+    SampleLog.put("A19", (pressTo - pressFrom + 1).coerceAtLeast(0))
     val base = rec.frames[baselineIndex.coerceIn(0, rec.frames.size - 1)]
     for (f in pressFrom..pressTo) {
         val r = regionDiff(base, rec.frames[f], left, top, right, bottom)
@@ -876,6 +882,7 @@ fun assertPressNoShade(
 /** 播放页手写飞行层：进度单调、无单帧跳跃、落定 p≈1。 */
 fun assertManualFlight(rec: MotionRecorder): String? {
     val s = rec.value("manual", "p").sortedBy { it.first }
+    SampleLog.put("A1", s.size)
     if (s.size < 3) return "A1[manual] 采样不足 (${s.size})"
     val vals = s.map { it.second }
     vals.zipWithNext { a, b ->
