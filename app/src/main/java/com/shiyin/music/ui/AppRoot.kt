@@ -4805,13 +4805,15 @@ private fun DetailOverlayHost(
                 flyArtistArt?.let { listOf(it to FULL) } ?: emptyList()
             else -> emptyList()
         }
-    // 「我的喜欢」的封面是**矢量**（`heartBrush()` 渐变 + 白色实心心），不是位图：
-    // 位图瓦片那套在这里根本没有源图（空歌单连拼图都拼不出来），于是 E2 长期"没飞"。
-    // 源与终点共用同一支绘制 ⇒ 飞行途中与落地后是同一张脸，不会在落点跳一下。
+    // 「我的喜欢」的封面是一张**固定位图**（res/drawable-nodpi/cover_favorites.png），
+    // 静态封面与这里的飞行体画的是同一个 drawable —— 飞行最后一帧与落地后第一帧同图，
+    // 落地不跳变。（2026-11-09 之前这里是 heartBrush 渐变 + 白色矢量心现画，与静态侧的
+    // 绘制不是同一份，飞行落地时必然跳一下。）
     val favVectorArt =
         current.type == com.shiyin.music.ui.DetailType.Playlist && current.id == "p3"
-    val favBrush = com.shiyin.music.ui.screens.heartBrush()
-    val favPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.HeartFilled)
+    val favPainter = androidx.compose.ui.res.painterResource(
+        com.shiyin.music.R.drawable.cover_favorites,
+    )
     // pageActive：只有前台那一页的宿主可以画飞行层。每页都常驻一个宿主，
     // 两个宿主各画一份就会在卡片位置留一个静态副本（实测 E4 退出 112×112 残影）。
     val flyArmed = pageActive && flySrc != null && flyDst != null &&
@@ -5255,12 +5257,15 @@ private fun DetailOverlayHost(
                     }
                     clipPath(path) {
                         if (favVectorArt) {
-                            // 与详情页同一支渐变（列表 22dp / 网格 48dp / 详情 122dp 也是它）。
-                            drawRect(
-                                brush = favBrush,
-                                topLeft = androidx.compose.ui.geometry.Offset(l, t),
-                                size = androidx.compose.ui.geometry.Size(r - l, bt - t),
-                            )
+                            // 与静态封面同一个 drawable，铺满飞行矩形（ContentScale.Crop 在
+                            // 方形矩形上与直接铺满等价，而飞行起止矩形都是方形）。
+                            translate(left = l, top = t) {
+                                with(favPainter) {
+                                    draw(
+                                        size = androidx.compose.ui.geometry.Size(r - l, bt - t),
+                                    )
+                                }
+                            }
                         } else {
                             for ((bmp, frac) in flyTiles) {
                                 val tl = l + (r - l) * frac.left
@@ -5276,21 +5281,6 @@ private fun DetailOverlayHost(
                                         (tr - tl).roundToInt().coerceAtLeast(1),
                                         (tb - tt).roundToInt().coerceAtLeast(1),
                                     ),
-                                )
-                            }
-                        }
-                    }
-                    if (favVectorArt) {
-                        // 心形占框比例与详情侧一致（122dp / 320dp ≈ 38%）。
-                        val side = minOf(r - l, bt - t) * 0.38f
-                        translate(
-                            left = l + (r - l - side) / 2f,
-                            top = t + (bt - t - side) / 2f,
-                        ) {
-                            with(favPainter) {
-                                draw(
-                                    size = androidx.compose.ui.geometry.Size(side, side),
-                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White),
                                 )
                             }
                         }

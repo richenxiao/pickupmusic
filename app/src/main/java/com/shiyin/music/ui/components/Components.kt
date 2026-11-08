@@ -1049,6 +1049,31 @@ fun rememberCoverPalette(track: Track?): Pair<Color, Color> {
  */
 enum class CoverTransition { CROSS_FADE, FLIP, NONE }
 
+/**
+ * 「我的喜欢」固定封面的**唯一绘制出口**。
+ *
+ * 2026-11-09：这张封面此前是 `Modifier.background(heartBrush())` + `OIcon(HeartFilled)`
+ * **现画**（矢量 + 渐变刷子），每个尺寸各画一遍。后果是飞行的图和落地的图不是同一张：
+ * 飞行层只能另画一份渐变，落地时必然跳一下（"同一个歌单两副面孔"）。
+ * 现在它是一张固定位图 `res/drawable-nodpi/cover_favorites.png`，任何显示这张封面的地方
+ * 都经这一个 [Image] 出口（同一张图 + 同一个 ContentScale.Crop）。
+ *
+ * **容器**（尺寸/圆角/阴影/共享元素修饰）仍由调用方按各自位置给：这与专辑封面在各处的
+ * 处理方式一致 —— 要统一的是"哪张图、怎么画"，不是"每个位置多大"。
+ * 不带默认 size 是故意的：调用方漏给尺寸会立刻看出来，而不是悄悄按固有尺寸铺开。
+ */
+@Composable
+fun FavoritesCover(modifier: Modifier = Modifier) {
+    Image(
+        painter = androidx.compose.ui.res.painterResource(
+            com.shiyin.music.R.drawable.cover_favorites,
+        ),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+    )
+}
+
 @Composable
 fun CoverArt(
     track: Track?,

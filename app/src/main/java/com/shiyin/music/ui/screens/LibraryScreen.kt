@@ -934,11 +934,15 @@ private fun MixedListRow(
                     )
                     .shadowSm(item.shape)
                     .clip(item.shape)
-                    .let { if (item.isHeart) it.background(heartBrush()) else it.background(item.bg) },
+                    // 「我的喜欢」不铺 palette 底：封面是固定位图（见 when 分支）。
+                    .let { if (item.isHeart) it else it.background(item.bg) },
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    item.isHeart -> OIcon(Lucide.HeartFilled, 22.dp, Color.White)
+                    // 固定封面图铺满（与首页快捷块/网格/详情同一张图、同一条绘制出口）。
+                    item.isHeart -> com.shiyin.music.ui.components.FavoritesCover(
+                        Modifier.fillMaxSize(),
+                    )
                     item.initial == "♪" -> OIcon(Lucide.ListMusic, 22.dp, item.fg)
                     else -> Text(item.initial, fontFamily = Caprasimo, style = body(22f, FontWeight.Normal, item.fg).copy(fontFamily = Caprasimo))
                 }
@@ -1078,21 +1082,26 @@ private fun MixedGridCell(
                     .then(gridSrcCoverMod)
                     .shadowSm(item.shape)
                     .clip(item.shape)
-                    .let { if (item.isHeart) it.background(heartBrush()) else it.background(item.bg) },
+                    .let { if (item.isHeart) it else it.background(item.bg) },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier
-                        .size(130.dp)
-                        .offset(x = 46.dp, y = (-44).dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.18f))
-                )
-                when {
-                    item.isHeart -> OIcon(Lucide.HeartFilled, 48.dp, Color.White)
-                    item.initial == "♪" -> OIcon(Lucide.ListMusic, 48.dp, item.fg)
-                    item.photoName != null -> ArtistAvatarContent(vm, item.photoName, item.initial, item.fg, 48f)
-                    else -> Text(item.initial, fontFamily = Caprasimo, style = body(48f, FontWeight.Normal, item.fg).copy(fontFamily = Caprasimo))
+                if (item.isHeart) {
+                    // 固定封面图铺满网格格（同一张图、同一条绘制出口）。
+                    // 不走下面的"底色 + 装饰圆 + 图标"那套 —— 那套是给 palette 底用的。
+                    com.shiyin.music.ui.components.FavoritesCover(Modifier.fillMaxSize())
+                } else {
+                    Box(
+                        Modifier
+                            .size(130.dp)
+                            .offset(x = 46.dp, y = (-44).dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.18f))
+                    )
+                    when {
+                        item.initial == "♪" -> OIcon(Lucide.ListMusic, 48.dp, item.fg)
+                        item.photoName != null -> ArtistAvatarContent(vm, item.photoName, item.initial, item.fg, 48f)
+                        else -> Text(item.initial, fontFamily = Caprasimo, style = body(48f, FontWeight.Normal, item.fg).copy(fontFamily = Caprasimo))
+                    }
                 }
             }
         }
@@ -1212,7 +1221,7 @@ internal fun PlaylistDetail(
                             )
                             .shadowLg(RoundedCornerShape(16.dp))
                             .clip(RoundedCornerShape(16.dp))
-                            .then(if (isHeartPl) Modifier.background(heartBrush()) else Modifier.background(bg))
+                            .then(if (isHeartPl) Modifier else Modifier.background(bg))
                             .onGloballyPositioned { coords ->
                                 val b = coords.boundsInRoot()
                                 if (overlay != null) {
@@ -1239,9 +1248,9 @@ internal fun PlaylistDetail(
                         // 自定义封面优先于"空歌单占位"——空歌单也能设封面，设了就显示。
                         // （没设过的用户 customCoverUri == null，走下面三条**原有**分支。）
                         customCoverUri != null -> PlaylistCustomCover(customCoverUri, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
-                        // 图标尺寸按**列表侧既有比例**放大，不是随手定的：列表 22dp / 56dp 框 ≈ 39%，
-                        // 网格 48dp / 130dp 框 ≈ 37% —— 320dp 大图取 122dp（≈38%）落在两者之间。
-                        isHeartPl -> OIcon(Lucide.HeartFilled, 122.dp, Color.White)
+                        // 「我的喜欢」：固定封面图铺满（与应用其余三处同一张图、同一条出口）。
+                        // 此前是 heartBrush 底 + 122dp 白心矢量，飞行层另画一份 ⇒ 落地跳变。
+                        isHeartPl -> com.shiyin.music.ui.components.FavoritesCover(Modifier.fillMaxSize())
                         tracks.isEmpty() -> OIcon(Lucide.ListMusic, 64.dp, fg.copy(alpha = 0.5f))
                         chosenCover != null -> CoverArt(chosenCover, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
                         else -> CoverArtMosaic(tracks, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)

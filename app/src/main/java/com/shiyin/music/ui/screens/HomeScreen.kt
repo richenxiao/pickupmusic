@@ -291,20 +291,17 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // 「我的喜欢」的封面上**就是**那支固定爱心：与应用里另外三处
-                            // （音乐库列表 22dp / 网格 48dp / 详情 122dp）同源 —— `heartBrush()`
-                            // 渐变 + 白色实心心（J2 当时只统一了列表与详情，首页快捷块漏了）。
-                            // 不能在这里再画一套 palette 底 + 字形：同一个歌单两副面孔，
-                            // 飞行落地时会从"底色方块+字形"跳到"渐变+实心心"。
+                            // 「我的喜欢」的封面就是那块 52dp 方块本身（不在里面再画图标）。
+                            // 2026-11-09 起是**固定位图** `cover_favorites.png`，经
+                            // `FavoritesCover` 这一个出口绘制，与应用里另外三处
+                            // （音乐库列表 / 网格 / 详情）用的是同一张图同一条绘制路径 ——
+                            // 飞行与落地同图，落地不再跳变。
                             val isFavCover =
                                 cut.flightKey == com.shiyin.music.ui.homeShortcutFlightKey("p3")
                             Box(
                                 Modifier
                                     .size(52.dp)
-                                    .then(
-                                        if (isFavCover) Modifier.background(heartBrush())
-                                        else Modifier.background(cut.bg)
-                                    )
+                                    .then(if (isFavCover) Modifier else Modifier.background(cut.bg))
                                     // 有详情覆盖层的快捷块：封面也按专辑卡同一套协议登记
                                     // （无条件登记源矩形、飞行层接管期间藏起来、记绘制计数）。
                                     .then(
@@ -331,8 +328,10 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                 // v1.3.x 第8项:有矢量图标时用矢量(Lucide 体系,线宽/留白
                                 // 与其他图标一致、缩放不发虚);没有才回退到 Caprasimo 字形。
                                 when {
-                                    // 与列表侧同一比例（22dp / 56dp ≈ 39%；这里 20 / 52 ≈ 38%）。
-                                    isFavCover -> OIcon(Lucide.HeartFilled, 20.dp, Color.White)
+                                    // 固定封面图铺满这块 52dp 方块（容器尺寸与改动前一致）。
+                                    isFavCover -> com.shiyin.music.ui.components.FavoritesCover(
+                                        Modifier.fillMaxSize(),
+                                    )
                                     cut.vector != null -> OIcon(cut.vector, 24.dp, cut.fg)
                                     else -> Text(cut.icon, fontFamily = Caprasimo, style = body(20f, FontWeight.Normal, cut.fg).copy(fontFamily = Caprasimo))
                                 }
