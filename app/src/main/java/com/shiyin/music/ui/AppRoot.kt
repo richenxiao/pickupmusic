@@ -4414,6 +4414,41 @@ private fun DetailOverlayHost(
         val target = open
         if (target != null) {
             // 进入的可见性/锚点已在组合期置好（见上方同步进入块），这里只跑时钟。
+            //
+            // ── H1：就绪后才起飞 ────────────────────────────────────────────
+            // 目标页此刻已经组合好了（压栈路径下它以 alpha=0 叠在源页之上，源页原样可见），
+            // 这里再等它**关键元素测量完成**（封面/写真锚点 + 标题锚点）才启动时钟。
+            // 等待期间屏幕 == 点击前那一刻，所以不会出现空白帧，也不会有第三页露出来。
+            //
+            // 上限 150ms：超时就用占位色先飞。预览里其实**没有**"就绪"这个概念
+            // （artwork 是同步 mock，HTML 243/246 点击帧就同步动画），等待是我们为真机
+            // 加的鲁棒性 —— 所以它绝不能反过来变成新的停滞。
+            // M22 注入：把就绪人为推后 12 帧；注入时不受 150ms 上限约束，为的是让整个
+            // 等待窗口真的出现在录制里。
+            val m22 = com.shiyin.music.ui.AnimProbe.has(
+                com.shiyin.music.ui.AnimProbe.INJ_SLOW_READY,
+            )
+            var m22Hold = if (m22) 12 else 0
+            if (m22) com.shiyin.music.perf.AnimPerf.tag(target.flightKey, "wait-ready M22")
+            val capMs = if (m22) 12 * 16L + 150L else 150L
+            var waitedMs = 0L
+            // 只对**压栈**路径（详情叠详情，E12 那条）等就绪。列表入口（首页/音乐库/搜索）
+            // 的锚点在点击帧就已登记，本来就没有"没就绪"这一态；给它们加等待等于凭空多几帧
+            // —— 任务书要求"点击后第 1 帧就起飞"，所以这里必须圈死在压栈路径上。
+            while (vm.detailStackBelow != null && waitedMs < capMs &&
+                vm.openedDetail?.flightKey == target.flightKey &&
+                (m22Hold > 0 || tgtCover == null || tgtTitle == null)
+            ) {
+                awaitMs(16)
+                waitedMs += 16
+                if (m22Hold > 0) m22Hold--
+            }
+            if (waitedMs > 0) {
+                com.shiyin.music.perf.AnimPerf.tag(target.flightKey, "ready+${waitedMs}ms")
+            }
+            // 等待期间目标详情可能已经把自己关掉了（歌手页数据缺失时会 requestCloseDetail，
+            // 见 LibraryScreen 的 ArtistDetail）。那就别再播这一段飞行。
+            if (vm.openedDetail?.flightKey != target.flightKey) return@LaunchedEffect
             // JankStats 取证（perf/AnimPerf.kt）：这一段="起飞→落定"，标签随每一帧
             // 一起落进 filesDir/anim/jank.log，并开一段异步 Trace 供 systrace 对照。
             // 用异步段而不是 beginSection：这里跨挂起点，线程不保证相同。
@@ -4434,6 +4469,9 @@ private fun DetailOverlayHost(
             showTitleFlyer = false
             showArtistFlyer = false
             detailSideTextHidden = false
+            // H4：源层在**飞行结束后**才处理。压栈的源详情页到这一刻才从组合里撤掉；
+            // 提前撤就是真机上那条"源页内容一帧内整体消失、随后只剩空页"。
+            vm.detailStackBelow = null
         } else if (shown != null) {
             // 退出的相位/可见性已在组合期置好；退出时钟/退出文字在下面的退场流程里
             // 启动：那边要先等源页列表组合出来，两边必须同一帧起跑。
@@ -4821,7 +4859,12 @@ private fun DetailOverlayHost(
     }
     // 背景淡入淡出同样由统一时钟求值（预览：进入前 0.5d 线性；退出延迟 0.25d、0.75d 线性）。
     // 在 graphicsLayer 块内求值，逐帧只失效绘制层，不触发整页重组。
-    fun scrimNow(): Float = when (visualPhase) {
+    fun scrimNow(): Float {
+        // 详情→详情的**压栈**转场不用奶油底 scrim：源页本身就是另一个不透明的详情页，
+        // 由目标页自己的背景盖上去（H4：任何时刻可见的页面层 ⊆ {源页, 目标页}）。
+        // 继续用 scrim 会把源页洗成一片奶油色 —— 真机上就是"两页半透明叠化好几帧才稳定"。
+        if (vm.detailStackBelow != null) return 0f
+        return when (visualPhase) {
         com.shiyin.music.ui.OverlayPhase.Entering -> com.shiyin.music.ui.Flight.sub(
             0f,
             if (vm.detailFastScrim) Motion.ArtistEnterBgDurF else Motion.EnterBgDurF,
@@ -4835,6 +4878,7 @@ private fun DetailOverlayHost(
             1f - com.shiyin.music.ui.Flight.sub(delayF, Motion.ExitBgDurF)
         }
         else -> 1f
+        }
     }
 
     Box(
@@ -4849,20 +4893,90 @@ private fun DetailOverlayHost(
             hostOriginRoot = androidx.compose.ui.geometry.Offset(rb.left, rb.top)
         }
     ) {
-        // 详情栈底层歌手页：专辑覆盖层在其上方，scrim 淡入/淡出时露出的就是歌手页本身。
-        val behindDetail = vm.detailBehind
-        if (behindDetail != null && behindDetail.type == com.shiyin.music.ui.DetailType.Artist) {
+        // ── 详情层栈的下一层（源详情页）────────────────────────────────────
+        // 通用：**任意详情都能当"下面那层"**，不再是"只有歌手页能当底层"的特判。
+        // 这一层在转场全程保持组合、保持不透明、不参与飞行（phase=Idle、不接 onBack、
+        // pageActive=false 免得它自己画飞行层），飞行结束后由进入流程清掉
+        // （H4：目标层叠在源层之上，飞行结束后才处理源层）。
+        //
+        // 取值顺序：detailStackBelow（新的压栈源层）优先，为 null 时回落到 detailBehind
+        // —— E11/E13 那条"歌手页当底层"的老路径仍走 detailBehind，行为与改动前逐帧一致，
+        // 这样本轮能"只用 E12 验证"，不会顺手改到别的入口。
+        val belowDetail = vm.detailStackBelow ?: vm.detailBehind
+        if (belowDetail != null && vm.detailStackBelow != null) {
+            // 压栈路径：任意类型都渲染。
+            Box(Modifier.fillMaxSize()) {
+                when (belowDetail.type) {
+                    com.shiyin.music.ui.DetailType.Album -> com.shiyin.music.ui.screens.AlbumDetail(
+                        vm,
+                        belowDetail.id,
+                        sharedScope,
+                        animScope = null,
+                        overlay = com.shiyin.music.ui.AlbumOverlaySpec(
+                            coverKey = com.shiyin.music.ui.homeCoverKey(belowDetail.flightKey),
+                            visible = true,
+                            phase = com.shiyin.music.ui.OverlayPhase.Idle,
+                            titleHidden = false,
+                            artistHidden = false,
+                            coverTrackId = belowDetail.coverTrackId,
+                            pageActive = false,
+                            onTitleAnchor = {},
+                            onArtistAnchor = {},
+                            onBack = {},
+                        ),
+                    )
+                    com.shiyin.music.ui.DetailType.Playlist ->
+                        com.shiyin.music.ui.screens.PlaylistDetail(
+                            vm,
+                            belowDetail.id,
+                            sharedScope,
+                            animScope = null,
+                            overlay = com.shiyin.music.ui.PlaylistOverlaySpec(
+                                coverKey = com.shiyin.music.ui.homeCoverKey(belowDetail.flightKey),
+                                visible = true,
+                                phase = com.shiyin.music.ui.OverlayPhase.Idle,
+                                titleHidden = false,
+                                pageActive = false,
+                                onTitleAnchor = {},
+                                onBack = {},
+                            ),
+                        )
+                    com.shiyin.music.ui.DetailType.Artist ->
+                        com.shiyin.music.ui.screens.ArtistDetail(
+                            vm,
+                            belowDetail.id,
+                            sharedScope,
+                            overlay = com.shiyin.music.ui.ArtistOverlaySpec(
+                                heroKey = com.shiyin.music.ui.homeCoverKey(belowDetail.flightKey),
+                                visible = true,
+                                phase = com.shiyin.music.ui.OverlayPhase.Idle,
+                                titleHidden = false,
+                                startWidthPx = belowDetail.startWidthPx,
+                                startRadiusDp = belowDetail.startRadiusDp,
+                                contentAlpha = 1f,
+                                pageActive = false,
+                                hoist = false,
+                                onTitleAnchor = {},
+                                onBack = {},
+                            ),
+                        )
+                }
+            }
+        } else if (belowDetail != null &&
+            belowDetail.type == com.shiyin.music.ui.DetailType.Artist
+        ) {
+            // 老路径（E11/E13 的歌手页底层）：与改动前完全一致，未并入上面的通用分支。
             com.shiyin.music.ui.screens.ArtistDetail(
                 vm,
-                behindDetail.id,
+                belowDetail.id,
                 sharedScope,
                 overlay = com.shiyin.music.ui.ArtistOverlaySpec(
-                    heroKey = com.shiyin.music.ui.homeCoverKey(behindDetail.flightKey),
+                    heroKey = com.shiyin.music.ui.homeCoverKey(belowDetail.flightKey),
                     visible = true,
                     phase = com.shiyin.music.ui.OverlayPhase.Idle,
                     titleHidden = false,
-                    startWidthPx = behindDetail.startWidthPx,
-                    startRadiusDp = behindDetail.startRadiusDp,
+                    startWidthPx = belowDetail.startWidthPx,
+                    startRadiusDp = belowDetail.startRadiusDp,
                     contentAlpha = 1f,
                     pageActive = pageActive,
                     hoist = false,
@@ -4904,6 +5018,16 @@ private fun DetailOverlayHost(
                         }
                     } else Modifier
                 )
+                // 压栈（详情叠详情）：目标页**根透明度 0→1、线性、时长 d*0.5**
+                // —— 预览 openArtistText（HTML 246）就是这一条。源页全程不动，
+                // 只在飞行结束后才撤（同文件 236/265），所以不需要奶油底 scrim 帮忙遮挡；
+                // 非压栈路径恒 1，逐帧行为不变。
+                // 放在 graphicsLayer 里求值：只失效绘制层，不触发目标页整棵重组。
+                .graphicsLayer {
+                    if (vm.detailStackBelow != null) {
+                        alpha = com.shiyin.music.ui.Flight.sub(0f, Motion.EnterBgDurF)
+                    }
+                }
         ) {
             when (current.type) {
                 com.shiyin.music.ui.DetailType.Album -> com.shiyin.music.ui.screens.AlbumDetail(

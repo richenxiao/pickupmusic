@@ -1188,6 +1188,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** 详情栈底层：歌手页 → 专辑时保留歌手页，专辑退出后再提升为前台。 */
     var detailBehind by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+
+    /**
+     * 通用「详情层栈」里**目标页下面那一层**（源详情页）。
+     *
+     * 与 [detailBehind] 的分工必须分清，否则两边会互相踩：
+     *  · [detailBehind] 是**返回目的地** —— 退出时把哪一层提升为前台（E11/E13 的 promote 用它）；
+     *  · 这一层只管**视觉** —— 转场期间必须保持组合、保持可见的源详情页；飞行结束后立刻清除
+     *    （H4：源层在飞行结束后才处理）。
+     *
+     * 为什么不能复用 detailBehind：它按"歌手页→专辑"这**一种**组合被写死了，底层渲染里
+     * 只认 `type == Artist`。于是"专辑页当源"只能靠先把 [openedDetail] 置 null 再开目标页 ——
+     * 源层当场从组合里消失，真机上就是源页一帧内整体消失、只剩空页（E12）。这里改成**任意
+     * 详情叠任意详情**，不再有特判。
+     */
+    var detailStackBelow by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
+
     var detailPromoteBehind by mutableStateOf(false)
     /** 专辑→歌手页返回：封面从专辑大图飞回歌手页那张专辑卡。 */
     var artistReturnFlight by mutableStateOf(false)
@@ -1307,7 +1323,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         fastScrim: Boolean = false,
         behind: com.shiyin.music.ui.DetailRef? = null,
     ) {
-        if (detailBusy || openedDetail != null) {
+        // 详情层栈：目标页叠在**已打开的详情**之上时放行 —— 源页要保持组合并保持可见，
+        // 不能像以前那样先把它撤掉。判据是"要保留的源层"与当前打开的详情是同一个，
+        // 不是随便什么都能叠（否则两个详情会同时当前台）。
+        val stacking = behind != null && openedDetail?.flightKey == behind.flightKey
+        if (detailBusy || (openedDetail != null && !stacking)) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
             return
         }
@@ -1316,6 +1336,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.shiyin.music.perf.AnimPerf.tag(flightKey, "click")
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         detailBehind = behind
+        // 只有"叠在已打开详情之上"才留源层；其余入口一律置 null，避免上一轮的源层残留。
+        detailStackBelow = if (stacking) behind else null
         detailPromoteBehind = false
         detailFastScrim = fastScrim
         // 上一次「播放页点封面」的手写飞行可能把详情封面藏起来了；新开详情一律复位，
@@ -9233,9 +9255,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         detailReturnTo = album
-        detailBehind = album
-        // 底层（专辑页）先让位：飞行体用已登记的锚点，不依赖它继续组合。
-        openedDetail = null
+        // 专辑页**继续组合并保持可见**（H4）：它作为详情层栈的下一层留着，由目标页盖上去，
+        // 飞行结束后才由 AppRoot 清掉。此前这里是 `openedDetail = null` —— 源页当场从组合里
+        // 消失，真机上就是"专辑页内容一帧内整体消失 → 只剩空页 → 目标页占位色带"
+        // （GIF f105/f106/f110）。openDetailInternal 现在放行"叠在已打开详情之上"。
+        // 不再显式写 detailBehind：它由 openDetailInternal 从 behind 参数单点落值。
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Artist, name, "album-artist-$name", album.sourceTab,
             fastScrim = true,

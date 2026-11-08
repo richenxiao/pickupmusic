@@ -134,6 +134,13 @@ object AnimProbe {
      */
     const val INJ_FLYER_OFF = 1 shl 12
 
+    /**
+     * M22 把目标页的「就绪」人为推后 12 帧（H1 的就绪门控是显式状态，所以虚拟时钟下
+     * 也测得到）。要求等待期间：源页像素与点击前完全一致、无空白帧、无第三页、
+     * 迷你播放条不消失 → 应被 A26/A27/A28 抓到。
+     */
+    const val INJ_SLOW_READY = 1 shl 13
+
     fun has(mask: Int): Boolean = injection and mask != 0
 }
 
