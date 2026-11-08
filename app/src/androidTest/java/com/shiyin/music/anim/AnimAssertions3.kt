@@ -256,3 +256,45 @@ fun assertCoverFlyerRealVector(
     SampleLog.put("A24最大位移差", (maxFrac * 1000).toInt())
     return null
 }
+
+/**
+ * A27 飞行不得"中段卡帧"：飞行窗口内，飞行层矩形不得在**内部进度**上出现相邻两帧完全不动。
+ *
+ * 为什么需要：`Flight.play()` 用 `var last = -1L` 起手，循环第一帧只记时间、不推进 rawT ——
+ * 于是 rawT 会在 LEAD_F 上**停两帧**。实测**每个入口、每个方向**都是同一条签名：
+ * `q=0.0 → 0.01035 → 0.01035 → 0.05157 …`（见 `tmp-animshots/stall/`）。后果是飞行整体
+ * 晚一帧、且起飞后视觉上先定住一下 —— 用户报的"封面在原位停三帧"就是从这来的。
+ *
+ * **端点上静止是允许的**，只有中段卡帧算红：
+ *  · `q ≤ 0`：退出流程 arm 之后要等源页列表组合，那几帧本来就停在起点
+ *    （`FlightClock.arm` 注释里写明的有意设计，实测 3 帧）；
+ *  · `q ≥ 1`：落定后停在终点。
+ */
+fun assertNoFlyerStall(id: String, rec: MotionRecorder, from: Int, to: Int): String? {
+    val rows = rec.series("flight:cover").filter { it.frame in from..to }
+    SampleLog.put("A27", rows.size)
+    if (rows.size < 4) return "A27[$id] 飞行体样本不足 (${rows.size})"
+    // 同一帧会出现两行（一次绘制两遍），先按帧号去重，否则"同帧两行"会被当成卡帧。
+    val byFrame = LinkedHashMap<Int, AnimProbe.Row>()
+    rows.forEach { byFrame.putIfAbsent(it.frame, it) }
+    val fs = byFrame.keys.sorted()
+    var checked = 0
+    for (i in 1 until fs.size) {
+        val a = byFrame[fs[i - 1]] ?: continue
+        val b = byFrame[fs[i]] ?: continue
+        val qa = a.values["q"] ?: continue
+        val qb = b.values["q"] ?: continue
+        if (qa <= 0f || qa >= 1f || qb >= 1f) continue
+        checked++
+        val same = listOf("l", "t", "r", "b").all { k ->
+            val va = a.values[k] ?: return@all false
+            val vb = b.values[k] ?: return@all false
+            va == vb
+        }
+        if (same) {
+            return "A27[$id] 第${fs[i - 1]}→${fs[i]}帧飞行体完全不动（q=%.5f，飞行中段卡帧）".format(qa)
+        }
+    }
+    if (checked < 3) return "A27[$id] 可判帧对不足 ($checked)"
+    return null
+}

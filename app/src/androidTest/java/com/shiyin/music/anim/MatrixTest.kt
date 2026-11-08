@@ -152,7 +152,7 @@ class MatrixTest {
     private fun assertId(label: String): String =
         Regex("^A\\d+").find(label)?.value ?: label
 
-    /** 飞行层三连：是否组合过(A23) / 封面真的在飞(A24) / 文字真的在飞(A25)。 */
+    /** 飞行层四连：是否组合过(A23) / 封面真的在飞(A24) / 文字真的在飞(A25) / 中段不卡帧(A27)。 */
     private fun flyerCells(
         rec: MotionRecorder,
         argb: Int,
@@ -161,6 +161,7 @@ class MatrixTest {
     ): Map<String, String?> = linkedMapOf(
         "A23飞行层" to assertFlightLayerComposed("flyer", rec, from, to),
         "A24封面真飞" to assertCoverFlyerReal("flyer", rec, argb, from, to, 2f),
+        "A27飞行无卡帧" to assertNoFlyerStall("flyer", rec, from, to),
     )
 
     /**
@@ -1457,18 +1458,32 @@ class MatrixTest {
             .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: 1
         val rows = all.filter { it.frame in flightFrames }
         val flyer = rows.filter { it.key.startsWith("draw:flyerCover:") }
-        val src = rows.filter { it.key.startsWith("draw:srcCover:") }
-        val detail = rows.filter { it.key.startsWith("draw:detailCover:") }
+        // **只判本次转场自己的那张封面**：`draw:flyerCover:cover-home-<key>` 里的 key
+        // 就是本次的封面 id，源封面/详情封面必须用同一个 id 去比。此前不过滤 id，
+        // 屏幕上任何其它卡片的 `draw:srcCover:*`（无关专辑、本来就该可见）都被算成
+        // "源封面未隐藏" —— 实测 D2 报的正是 `cover-home-home-shortcut-p3` 与
+        // `cover-home-home-recent-...` 两张**无关**卡片，属检测器假红。
+        val mine = flyer.map { it.key.removePrefix("draw:flyerCover:") }.distinct()
+        val src = rows.filter { r -> mine.any { r.key == "draw:srcCover:$it" } }
         val flyerBad = flyer.filter { (it.values["n"] ?: 0f) > baseline }
         val srcBad = src.filter { (it.values["n"] ?: 0f) > 0f }
-        val detailBad = detail.filter { (it.values["n"] ?: 0f) > 0f }
+        // 详情静态封面：全仓没有 `draw:detailCover:*` 这种绘制探针（旧写法等于空转）。
+        // 改用详情封面的 alpha 探针判：飞行帧里它必须已隐藏。没有探针就是盲区，判红。
+        val detailProbe = rec.series("detail:coverAlpha").ifEmpty { rec.series("detail:heroAlpha") }
+        if (detailProbe.isEmpty()) return "红：没有详情封面 alpha 探针 —— 判不了详情静态封面是否隐藏（盲区）"
+        val detailBad = flightFrames.filter { f ->
+            (detailProbe.firstOrNull { it.frame == f }?.values?.get("alpha") ?: 0f) > 0.05f
+        }
         return when {
             flyerBad.isNotEmpty() -> "叠影 飞行体 ${flyerBad.take(3).map { "${it.frame}x${it.values["n"]}" }} > 基准 $baseline"
-            srcBad.isNotEmpty() -> "叠影 源封面未隐藏 ${srcBad.take(4).map { it.frame }}"
-            detailBad.isNotEmpty() -> "叠影 详情封面未隐藏 ${detailBad.take(4).map { it.frame }}"
+            srcBad.isNotEmpty() -> "叠影 源封面未隐藏 ${srcBad.take(4).map { it.frame }}（id=${srcBad.first().key}）"
+            detailBad.isNotEmpty() -> "叠影 详情静态封面未隐藏 ${detailBad.take(4)}"
             flyer.isEmpty() -> "红：飞行帧上没有飞行体绘制记录"
             else -> {
-                println("MATRIX[D2] A22明细=飞行帧 ${flightFrames.size}，飞行体=基准 $baseline 份/帧，源封面 0 份")
+                println(
+                    "MATRIX[D2] A22明细=飞行帧 ${flightFrames.size}，飞行体=基准 $baseline 份/帧，" +
+                        "本次源封面 0 份，详情封面 alpha≤0.05"
+                )
                 null
             }
         }
@@ -1539,17 +1554,98 @@ class MatrixTest {
         rec.step(50)
         val lift = liftFrame(rec, clickFrame)
         rec.end()
+        d2Checks("D2", rec, clickFrame, lift, steady[0])
+    }
+
+    /**
+     * D2 的三条判据（无空白帧 / 无叠影 / 无闪烁尖峰）+ A26 起飞延迟。
+     *
+     * 首页卡（[d2_enterNoFlashNoStall]）与歌手页专辑栏（[d2b_artistRailNoFlashNoStall]）共用：
+     * 任务书 §4 里 D2 报的是「点**歌手页的专辑**到起飞这段」，只测首页卡是测不到那条入口的。
+     */
+    private fun d2Checks(tag: String, rec: MotionRecorder, clickFrame: Int, lift: Int, steadyIdx: Int) {
         val w = rec.frames.last().width
         val h = rec.frames.last().height
         val navPx = (h * 0.07f).toInt()
-        report("D2", "enter", mapOf(
-            "A20 无空白帧" to assertNoBlankFrame(rec, 0, navPx, clickFrame, rec.frames.size - 1, steady),
+        report(tag, "enter", mapOf(
+            "A20 无空白帧" to assertNoBlankFrame(
+                rec, 0, navPx, clickFrame, rec.frames.size - 1, listOf(steadyIdx),
+            ),
             "A22 无叠影" to drawGhostsDuringFlight(rec),
-            "A13 无闪烁尖峰" to assertNoFlash(rec, 0, 0, w, h - navPx, clickFrame, rec.frames.size - 1),
-            "点下到起飞≤2帧" to if (lift in clickFrame..(clickFrame + 2)) null
-                else "起飞帧=$lift 点击帧=$clickFrame（${if (lift < 0) "始终未起飞" else "差 ${lift - clickFrame}"}）",
+            "A27 飞行无卡帧" to assertNoFlyerStall(tag, rec, clickFrame, rec.frames.size - 1),
+            "A13 无闪烁尖峰" to assertNoFlash(
+                rec, 0, 0, w, h - navPx, clickFrame, rec.frames.size - 1,
+                // 排除飞行体自己的矩形：它帧帧在动，不排除的话"运动"会被读成"闪烁"
+                // （实测第13帧 5.3% ≈ 飞行体自身位移面积 5.1%）。
+                excludeAt = { f ->
+                    rec.series("flight:cover").filter { it.frame == f }.mapNotNull { r ->
+                        val l = r.values["l"] ?: return@mapNotNull null
+                        val t = r.values["t"] ?: return@mapNotNull null
+                        val rr = r.values["r"] ?: return@mapNotNull null
+                        val b = r.values["b"] ?: return@mapNotNull null
+                        androidx.compose.ui.geometry.Rect(l, t, rr, b)
+                    }
+                },
+            ),
+            // A26：用户报的「点下到起飞」延迟。此前这一格没登记样本，报告里恒印 `n=0`
+            // —— 与 A12 同一种坑（"看着是没样本，其实是没登记"）。登记后 0 样本会判红。
+            "A26 点下到起飞≤2帧" to run {
+                SampleLog.put("A26", if (lift < 0) 0 else 1)
+                if (lift in clickFrame..(clickFrame + 2)) null
+                else "起飞帧=$lift 点击帧=$clickFrame（${if (lift < 0) "始终未起飞" else "差 ${lift - clickFrame}"}）"
+            },
         ))
-        println("MATRIX[D2] click=$clickFrame lift=$lift steadyRatio=" + "%.3f".format(contentRatio(rec.frames[steady[0]], 0, navPx)))
+        println(
+            "MATRIX[$tag] click=$clickFrame lift=$lift steadyRatio=" +
+                "%.3f".format(contentRatio(rec.frames[steadyIdx], 0, navPx))
+        )
+    }
+
+    /**
+     * D2b 页面闪烁·**歌手页专辑栏入口**。
+     *
+     * 任务书 §4 的 D2 原话是「点歌手页的专辑到起飞这段」，而 [d2_enterNoFlashNoStall]
+     * 点的是首页每日推荐卡 —— 两条入口的起飞路径不同（首页卡走 `openHomeAlbum`、
+     * 歌手页走 overlay 的 `openAlbumFromArtistFlight`），用首页卡测不出歌手页那条的症状。
+     */
+    @Test
+    fun d2b_artistRailNoFlashNoStall() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        if (m.artists.isEmpty()) { println("MATRIX[D2b] 红：无歌手夹具"); return }
+        rule.runOnUiThread {
+            v.libChip = "artists"
+            v.tab = Tab.Library
+        }
+        rule.waitForIdle()
+        val artistRow = visibleText(m.artists[0]) ?: run {
+            println("MATRIX[D2b] 红：歌手栏视口内找不到 '${m.artists[0]}'")
+            return
+        }
+        artistRow.performClick()
+        rule.waitForIdle()
+        val railTag = "artist_album_rail"
+        val cardTag = "artist_album_${m.albumKey}"
+        val reached = runCatching {
+            rule.onNodeWithTag("artist_detail_list").performScrollToNode(hasTestTag(railTag))
+            rule.onNodeWithTag(railTag).performScrollToNode(hasTestTag(cardTag))
+            true
+        }.getOrDefault(false)
+        if (!reached) { println("MATRIX[D2b] 红：滚动不到专辑栏/栏内卡（未覆盖）"); return }
+        val card = runCatching { rule.onNodeWithTag(cardTag).fetchSemanticsNode() }.getOrNull()
+        if (card == null) { println("MATRIX[D2b] 红：专辑栏里找不到 ${m.albumTitle}（未覆盖）"); return }
+
+        val pt = card.boundsInWindow.center.let { it.x to it.y }
+        val rec = MotionRecorder(rule, out, "D2b", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(8)
+        val steady = rec.frames.size - 1
+        val clickFrame = rec.frames.size
+        rawClick(pt.first, pt.second)
+        rec.step(50)
+        val lift = liftFrame(rec, clickFrame)
+        rec.end()
+        d2Checks("D2b", rec, clickFrame, lift, steady)
     }
 
     /** D3 字号跳变：飞行标题的字号必须从起点小字号单调长到终态，不得单帧突变。 */

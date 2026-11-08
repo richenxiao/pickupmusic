@@ -82,6 +82,9 @@ object Flight {
      */
     private const val LEAD_F = 16f / Motion.FlightMs
 
+    /** 一个 60Hz 帧的时间量（[LEAD_F] 的分子、起播首帧的推定帧间隔共用）。 */
+    private const val FRAME_MS = 16f
+
     /**
      * 从 LEAD_F 播到 1。**按帧时间差推进**，不用 Animatable 的时间线：
      * Animatable 在起播后第一帧给的 playTime 是 0（值原地不动），实测让所有元素
@@ -98,7 +101,13 @@ object Flight {
         var last = -1L
         while (rawT < 1f) {
             val now = androidx.compose.runtime.withFrameNanos { it }
-            if (last >= 0 && now > last) {
+            // 第一次拿到帧时间时 `last` 不能只被"记住"而不推进：rawT 此刻已经是 LEAD_F
+            // （起播帧 = 点击的下一帧），再白等一帧就等于把 LEAD_F 停两帧 —— 实测每个入口、
+            // 每个方向都是这条签名：`q=0.0 → 0.01035 → 0.01035 → 0.05157 …`（断言 A27）。
+            // 视觉上就是"起飞后先定住一下"，即用户报的"封面在原位停三帧"。
+            // 起播首帧的帧间隔按 60Hz 推定（与 LEAD_F 同一假设）。
+            if (last < 0) last = now - (FRAME_MS * 1_000_000f).toLong()
+            if (now > last) {
                 rawT = (rawT + (now - last) / 1_000_000f * scale / Motion.FlightMs)
                     .coerceIn(0f, 1f)
             }

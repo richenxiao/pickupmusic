@@ -127,8 +127,52 @@ fun regionDiffPublic(a: Bitmap, b: Bitmap, l: Int, t: Int, r: Int, bt: Int, tol:
     return diff.toFloat() / (w * h)
 }
 
-/** 区域内"非背景色"像素占比：背景 = 该区域内出现最多的那种颜色。 */
-fun contentRatio(bmp: Bitmap, topPx: Int, bottomPx: Int, tol: Int = 40): Float {
+/**
+ * 同 [regionDiffPublic]，但**跳过** [skip] 里的矩形。
+ *
+ * 为什么要跳过：飞行体自己在高速移动/放大，它扫过的那些像素帧帧都在变 —— 把这段
+ * 算进来，"运动越快差异越大"，任何时刻都会蹦出一个远超中位数的"尖峰"（实测 D2
+ * 第 13 帧 5.3%，而按探针矩形算出来的"飞行体自身位移面积占比"是 5.1%，两者几乎相等
+ * ⇒ 那个尖峰全部来自飞行体自己，屏幕其它地方并没有闪）。
+ * 排掉飞行体之后，剩下的差异才可能真的是色带/空白/闪回。
+ */
+fun regionDiffSkip(
+    a: Bitmap,
+    b: Bitmap,
+    l: Int, t: Int, r: Int, bt: Int,
+    skip: List<androidx.compose.ui.geometry.Rect>,
+    tol: Int = 72,
+): Float {
+    val L = l.coerceAtLeast(0); val T = t.coerceAtLeast(0)
+    val R = r.coerceAtMost(minOf(a.width, b.width)); val B = bt.coerceAtMost(minOf(a.height, b.height))
+    if (R <= L || B <= T) return 0f
+    val w = R - L; val h = B - T
+    val pa = IntArray(w * h); val pb = IntArray(w * h)
+    a.getPixels(pa, 0, w, L, T, w, h)
+    b.getPixels(pb, 0, w, L, T, w, h)
+    var diff = 0
+    var total = 0
+    for (y in 0 until h) {
+        val yy = y + T
+        for (x in 0 until w) {
+            val xx = x + L
+            var skipped = false
+            for (s in skip) {
+                if (xx >= s.left && xx < s.right && yy >= s.top && yy < s.bottom) { skipped = true; break }
+            }
+            if (skipped) continue
+            total++
+            val p = pa[y * w + x]; val q = pb[y * w + x]
+            val d = abs((p shr 16 and 0xFF) - (q shr 16 and 0xFF)) +
+                abs((p shr 8 and 0xFF) - (q shr 8 and 0xFF)) +
+                abs((p and 0xFF) - (q and 0xFF))
+            if (d > tol) diff++
+        }
+    }
+    return if (total == 0) 0f else diff.toFloat() / total
+}
+
+/** 区域内"非背景色"像素占比：背景 = 该区域内出现最多的那种颜色。 */fun contentRatio(bmp: Bitmap, topPx: Int, bottomPx: Int, tol: Int = 40): Float {
     val l = 0; val t = topPx.coerceAtLeast(0)
     val r = bmp.width; val b = (bmp.height - bottomPx).coerceAtMost(bmp.height)
     if (r <= l || b <= t) return 0f
@@ -199,16 +243,42 @@ fun assertNoFlash(
     from: Int, to: Int,
     spike: Float = 3f,
     floor: Float = 0.04f,
+    /**
+     * 每帧要**排除**的矩形（飞行体自己）。给了它就用 [regionDiffSkip]。
+     *
+     * 不给的话，飞行体自身的位移会被算成"尖峰"：D2 实测第 13 帧差 5.3%，而按探针
+     * 矩形算出的"飞行体位移面积占比"是 5.1% —— 尖峰就是它自己。判闪烁必须先把
+     * 运动中的飞行体从区域里剔掉。
+     */
+    excludeAt: ((Int) -> List<androidx.compose.ui.geometry.Rect>)? = null,
 ): String? {
     SampleLog.put("A13", (to - from).coerceAtLeast(0))
     if (to - from < 4) return "A13 可判帧不足 (${to - from})"
+    val margin = 6f
     val diffs = ArrayList<Float>()
-    for (f in (from + 1)..to) if (f in rec.frames.indices) diffs += regionDiffPublic(rec.frames[f - 1], rec.frames[f], l, t, r, b)
+    for (f in (from + 1)..to) {
+        if (f !in rec.frames.indices) continue
+        diffs += if (excludeAt == null) {
+            regionDiffPublic(rec.frames[f - 1], rec.frames[f], l, t, r, b)
+        } else {
+            val skip = ArrayList<androidx.compose.ui.geometry.Rect>()
+            listOf(f - 1, f).forEach { g ->
+                excludeAt(g).forEach { rc ->
+                    skip += androidx.compose.ui.geometry.Rect(
+                        rc.left - margin, rc.top - margin, rc.right + margin, rc.bottom + margin,
+                    )
+                }
+            }
+            regionDiffSkip(rec.frames[f - 1], rec.frames[f], l, t, r, b, skip)
+        }
+    }
     if (diffs.size < 4) return "A13 可判帧不足 (${diffs.size})"
     val med = diffs.sorted()[diffs.size / 2]
     diffs.forEachIndexed { i, d ->
         if (med > 1e-6f && d > spike * med && d > floor) {
-            return "A13 第${from + 1 + i}帧区域差 %.1f%% > %.0f×中位数(%.1f%%) —— 闪烁尖峰".format(d * 100, spike, med * 100)
+            return "A13 第${from + 1 + i}帧区域差 %.1f%% > %.0f×中位数(%.1f%%) —— 闪烁尖峰".format(
+                d * 100, spike, med * 100,
+            )
         }
     }
     return null
