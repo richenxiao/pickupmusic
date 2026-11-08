@@ -316,6 +316,62 @@ class InjectionSelfCheckTest {
                 "     A7=$a7\n     A8=$a8"
         )
     }
+
+    /**
+     * M20b：关掉飞行层（`flySrc` 恒 null），走**「我的喜欢」矢量封面**那条路。
+     *
+     * 为什么单独一条：`assertCoverFlyerRealVector` 是给矢量封面新加的 A24 变体，
+     * 必须能证明它抓得到"封面没飞"；M20 走的是专辑纯色位图路径，证明不了这一条。
+     * 判据：A23 报"飞行层从未组合"、矢量 A24 报"探针样本不足"。
+     */
+    @Test
+    fun m20b_flyerOffFavorite() {
+        val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
+        rule.runOnUiThread {
+            v.finishScan()
+            if (!v.hasMediaPermission) v.onPermissionGranted()
+        }
+        rule.waitForIdle()
+        rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
+        Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        val cut = rule.onAllNodesWithText("我的喜欢").fetchSemanticsNodes().indices
+            .map { rule.onAllNodesWithText("我的喜欢")[it] }
+            .firstOrNull {
+                val b = it.fetchSemanticsNode().boundsInRoot
+                b.width > 24f && b.height > 12f &&
+                    b.left >= 0f && b.right <= 720f && b.top >= 0f && b.bottom <= 1600f
+            }
+        if (cut == null) {
+            println("INJ[M20b] SKIP：首页找不到「我的喜欢」")
+            return
+        }
+
+        val rec = MotionRecorder(rule, out, "INJ_M20b")
+        AnimProbe.injection = AnimProbe.INJ_FLYER_OFF
+        try {
+            rec.begin()
+            cut.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 150) { rec.step(1); n++ }
+            rec.step(5)
+            rec.end()
+        } finally {
+            AnimProbe.injection = 0
+        }
+        val a23 = assertFlightLayerComposed("M20b", rec, 0, rec.frames.size - 1)
+        val a24 = assertCoverFlyerRealVector("M20b", rec, 0, rec.frames.size - 1)
+        val hits = buildList {
+            if (a23 != null) add("A23")
+            if (a24 != null) add("A24矢量")
+        }
+        println(
+            "INJ[M20b 关掉飞行层（我的喜欢·矢量封面）] 抓到=$hits${if (hits.isEmpty()) " **没抓到**" else ""}\n" +
+                "     A23=$a23\n     A24矢量=$a24"
+        )
+    }
 }
 
 /**

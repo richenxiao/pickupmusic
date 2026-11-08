@@ -588,10 +588,18 @@ class MatrixTest {
             "A1文字" to assertTrack("title", trackPoints(rec, "text:title"), 2f),
             "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
-        ) + flyerCells(rec, Fixtures.PLAYLIST, 0, enterEnd - 1))
+            "A23飞行层" to assertFlightLayerComposed("flyer", rec, 0, enterEnd - 1),
+            // 「我的喜欢」封面是**矢量**（heartBrush 渐变 + 白色实心心），不是纯色位图：
+            // 颜色块口径在这里不成立（渐变无单色，且与首页橙色夹具卡色相重叠），走矢量口径。
+            "A24封面真飞" to assertCoverFlyerRealVector("flyer", rec, 0, enterEnd - 1),
+        ))
         val exitBase = exit(v, rec)
         rec.end()
-        report("E2", "exit", mapOf("A4" to assertStaggerExit(rec, exitBase)) + flyerCells(rec, Fixtures.PLAYLIST, exitBase, rec.frames.size - 1))
+        report("E2", "exit", mapOf(
+            "A4" to assertStaggerExit(rec, exitBase),
+            "A23飞行层" to assertFlightLayerComposed("flyer", rec, exitBase, rec.frames.size - 1),
+            "A24封面真飞" to assertCoverFlyerRealVector("flyer", rec, exitBase, rec.frames.size - 1),
+        ))
     }
 
     // ── E4 音乐库 → 歌单 ─────────────────────────────────────────

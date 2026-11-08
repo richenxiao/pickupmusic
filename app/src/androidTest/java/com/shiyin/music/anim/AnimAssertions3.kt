@@ -162,8 +162,7 @@ fun assertCoverFlyerReal(
     return null
 }
 
-/** A25 文字飞行体确实在飞：探针 x/y 相邻帧必须有位移。样本数为 0 判红。 */
-fun assertTextFlyerReal(id: String, rec: MotionRecorder, key: String, from: Int, to: Int): String? {
+/** A25 文字飞行体确实在飞：探针 x/y 相邻帧必须有位移。样本数为 0 判红。 */fun assertTextFlyerReal(id: String, rec: MotionRecorder, key: String, from: Int, to: Int): String? {
     val rows = rec.series(key).filter { it.frame in from..to }
     SampleLog.put("A25", rows.size)
     if (rows.size < 3) return "A25[$id:$key] 飞行体探针样本不足 (${rows.size})"
@@ -178,5 +177,82 @@ fun assertTextFlyerReal(id: String, rec: MotionRecorder, key: String, from: Int,
     if (moves < 2) {
         return "A25[$id:$key] 飞行体全程没动（相邻帧位移≥1px 的帧数=$moves/${pts.size - 1}）"
     }
+    return null
+}
+
+/**
+ * A24（矢量封面版）：封面不是**纯色位图**而是矢量绘制时，颜色块口径不成立——
+ * 「我的喜欢」是 `heartBrush()` 渐变 + 白色实心心：渐变没有单一颜色，而且首页那张
+ * 橙色夹具卡的色相与它重叠（30° vs 24–31°），色相匹配会把两张卡并成一块。
+ *
+ * 改用几何口径：**探针 rect 里必须一直有那张封面**。
+ * 稳定不变量：心形在封面里的面积占比恒定（等比缩放），所以矩形内"接近纯白"的
+ * 像素占比全程应 > [minWhite]，且逐帧稳定。空框 / 框里换了别的东西都会掉下去。
+ */
+fun assertCoverFlyerRealVector(
+    id: String,
+    rec: MotionRecorder,
+    from: Int,
+    to: Int,
+    minWhite: Float = 0.02f,
+): String? {
+    val rows = rec.series("flight:cover").filter { it.frame in from..to }
+    SampleLog.put("A24", rows.size)
+    if (rows.size < 2) {
+        return "A24[$id] 飞行层探针样本不足 (${rows.size}) —— 飞行层从未画过封面"
+    }
+    fun rect(r: AnimProbe.Row): FloatArray? {
+        val l = r.values["l"] ?: return null
+        val t = r.values["t"] ?: return null
+        val rr = r.values["r"] ?: return null
+        val b = r.values["b"] ?: return null
+        return floatArrayOf(l, t, rr, b)
+    }
+    val r0 = rect(rows.first()) ?: return "A24[$id] 首条 flight:cover 缺 rect 字段"
+    val r1 = rect(rows.last()) ?: return "A24[$id] 末条 flight:cover 缺 rect 字段"
+    val w0 = r0[2] - r0[0]
+    val w1 = r1[2] - r1[0]
+    val moved = abs(w1 - w0) + abs(r0[1] - r1[1]) + abs(r0[0] - r1[0])
+    if (moved < 8f) {
+        return "A24[$id] 探针 rect 全程没动 %.0f×%.0f → %.0f×%.0f（飞行体原地不动）".format(
+            w0, r0[3] - r0[1], w1, r1[3] - r1[1],
+        )
+    }
+    var checked = 0
+    var minFrac = 1f
+    var maxFrac = 0f
+    for (r in rows) {
+        val f = r.frame
+        if (f !in rec.frames.indices) continue
+        val q = rect(r) ?: continue
+        val bmp = rec.frames[f]
+        val l = q[0].toInt().coerceAtLeast(0)
+        val t = q[1].toInt().coerceAtLeast(0)
+        val rr = q[2].toInt().coerceAtMost(bmp.width)
+        val b = q[3].toInt().coerceAtMost(bmp.height)
+        if (rr - l < 8 || b - t < 8) continue
+        val w = rr - l
+        val h = b - t
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, l, t, w, h)
+        var white = 0
+        for (p in px) {
+            if (((p shr 16) and 0xFF) >= 230 && ((p shr 8) and 0xFF) >= 230 && (p and 0xFF) >= 230) white++
+        }
+        val frac = white.toFloat() / px.size
+        if (frac < minFrac) minFrac = frac
+        if (frac > maxFrac) maxFrac = frac
+        checked++
+        if (frac < minWhite) {
+            return "A24[$id] 第${f}帧飞行层矩形 %.0f×%.0f 内白色像素占比 %.2f%% < %.1f%% " +
+                "—— 矩形里没有那张爱心封面（空框或换了别的东西）".format(
+                    q[2] - q[0], q[3] - q[1], frac * 100, minWhite * 100,
+                )
+        }
+    }
+    SampleLog.put("A24位移对", checked)
+    if (checked < 3) return "A24[$id] 可判帧不足 ($checked)"
+    // 借用这个诊断格记录白心占比区间（千分比），便于一眼看出"是不是同一张图在缩放"。
+    SampleLog.put("A24最大位移差", (maxFrac * 1000).toInt())
     return null
 }

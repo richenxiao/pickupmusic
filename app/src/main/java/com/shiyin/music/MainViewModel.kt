@@ -1440,10 +1440,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 首页「我的喜欢」快捷块：没有封面级源元素，覆盖层直显（不伪造飞行）。 */
+    /**
+     * 首页快捷块 → 歌单详情。
+     *
+     * 「我的喜欢」的封面**就是那颗固定爱心**（与应用另外三处同一支 `heartBrush()` +
+     * 白色实心心）。快捷块那 52dp 方块已经登记成飞行源（[flightSrcRects]），封面按
+     * 统一飞行层进出。此前这里的注释写"没有封面级源元素、覆盖层直显"是错的——那句话
+     * 让 E2 长期被归成"测试预期写错"，实际是源没登记、爱心根本没飞。
+     */
     fun openHomePlaylistDetail(pid: String) {
         openDetailInternal(
-            com.shiyin.music.ui.DetailType.Playlist, pid, "home-shortcut-$pid", tab,
+            com.shiyin.music.ui.DetailType.Playlist, pid,
+            com.shiyin.music.ui.homeShortcutFlightKey(pid), tab,
         )
     }
 

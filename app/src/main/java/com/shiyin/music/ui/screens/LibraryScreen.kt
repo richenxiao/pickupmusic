@@ -706,7 +706,7 @@ private fun buildLibItems(vm: MainViewModel): List<LibItem> {
 }
 
 @Composable
-private fun heartBrush(): Brush {
+internal fun heartBrush(): Brush {
     val c = LocalOrganic.current
     return Brush.linearGradient(listOf(c.a400, c.s500))
 }

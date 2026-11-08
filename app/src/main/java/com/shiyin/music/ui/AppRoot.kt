@@ -101,6 +101,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -4748,12 +4749,19 @@ private fun DetailOverlayHost(
                 flyArtistArt?.let { listOf(it to FULL) } ?: emptyList()
             else -> emptyList()
         }
+    // 「我的喜欢」的封面是**矢量**（`heartBrush()` 渐变 + 白色实心心），不是位图：
+    // 位图瓦片那套在这里根本没有源图（空歌单连拼图都拼不出来），于是 E2 长期"没飞"。
+    // 源与终点共用同一支绘制 ⇒ 飞行途中与落地后是同一张脸，不会在落点跳一下。
+    val favVectorArt =
+        current.type == com.shiyin.music.ui.DetailType.Playlist && current.id == "p3"
+    val favBrush = com.shiyin.music.ui.screens.heartBrush()
+    val favPainter = androidx.compose.ui.graphics.vector.rememberVectorPainter(Lucide.HeartFilled)
     // pageActive：只有前台那一页的宿主可以画飞行层。每页都常驻一个宿主，
     // 两个宿主各画一份就会在卡片位置留一个静态副本（实测 E4 退出 112×112 残影）。
     val flyArmed = pageActive && flySrc != null && flyDst != null &&
         com.shiyin.music.ui.Flight.key == current.flightKey &&
         com.shiyin.music.ui.Flight.t < 1f
-    val flyHiding = flyArmed && flyTiles.isNotEmpty()
+    val flyHiding = flyArmed && (flyTiles.isNotEmpty() || favVectorArt)
     // 飞行层接管时两端静态封面都藏起来：源卡片看 detailCoverHiddenKey，详情页看 coverHidden。
     androidx.compose.runtime.SideEffect {
         vm.detailCoverHiddenKey = if (flyHiding) current.flightKey else null
@@ -5104,21 +5112,45 @@ private fun DetailOverlayHost(
                         )
                     }
                     clipPath(path) {
-                        for ((bmp, frac) in flyTiles) {
-                            val tl = l + (r - l) * frac.left
-                            val tt = t + (bt - t) * frac.top
-                            val tr = l + (r - l) * frac.right
-                            val tb = t + (bt - t) * frac.bottom
-                            drawImage(
-                                image = bmp,
-                                srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
-                                dstOffset = androidx.compose.ui.unit.IntOffset(tl.roundToInt(), tt.roundToInt()),
-                                dstSize = androidx.compose.ui.unit.IntSize(
-                                    (tr - tl).roundToInt().coerceAtLeast(1),
-                                    (tb - tt).roundToInt().coerceAtLeast(1),
-                                ),
+                        if (favVectorArt) {
+                            // 与详情页同一支渐变（列表 22dp / 网格 48dp / 详情 122dp 也是它）。
+                            drawRect(
+                                brush = favBrush,
+                                topLeft = androidx.compose.ui.geometry.Offset(l, t),
+                                size = androidx.compose.ui.geometry.Size(r - l, bt - t),
                             )
+                        } else {
+                            for ((bmp, frac) in flyTiles) {
+                                val tl = l + (r - l) * frac.left
+                                val tt = t + (bt - t) * frac.top
+                                val tr = l + (r - l) * frac.right
+                                val tb = t + (bt - t) * frac.bottom
+                                drawImage(
+                                    image = bmp,
+                                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                                    srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                    dstOffset = androidx.compose.ui.unit.IntOffset(tl.roundToInt(), tt.roundToInt()),
+                                    dstSize = androidx.compose.ui.unit.IntSize(
+                                        (tr - tl).roundToInt().coerceAtLeast(1),
+                                        (tb - tt).roundToInt().coerceAtLeast(1),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    if (favVectorArt) {
+                        // 心形占框比例与详情侧一致（122dp / 320dp ≈ 38%）。
+                        val side = minOf(r - l, bt - t) * 0.38f
+                        translate(
+                            left = l + (r - l - side) / 2f,
+                            top = t + (bt - t - side) / 2f,
+                        ) {
+                            with(favPainter) {
+                                draw(
+                                    size = androidx.compose.ui.geometry.Size(side, side),
+                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White),
+                                )
+                            }
                         }
                     }
                 }

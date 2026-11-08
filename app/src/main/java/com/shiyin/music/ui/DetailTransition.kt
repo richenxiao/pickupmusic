@@ -28,6 +28,13 @@ internal fun homeFlightKey(slot: String, albumKey: String) = "home-$slot-$albumK
 /** 音乐库列表/网格的专辑飞行 key（同一专辑在列表与网格不会同时出现）。 */
 internal fun libFlightKey(itemKey: String) = "lib-$itemKey"
 
+/**
+ * 首页快捷块（「我的喜欢」）飞进歌单详情的 key。
+ *
+ * 点它开的就是那个歌单详情，所以源是快捷块本身（52dp 爱心封面）——不是"没有封面源"。
+ */
+internal fun homeShortcutFlightKey(pid: String) = "home-shortcut-$pid"
+
 /** 覆盖层进入/静止/退出三阶段；用于其余元素的错开动画与退出编排。 */
 internal enum class OverlayPhase { Entering, Idle, Exiting }
 
