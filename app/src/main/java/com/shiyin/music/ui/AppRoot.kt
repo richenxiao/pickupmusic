@@ -211,6 +211,20 @@ fun AppRoot(vm: MainViewModel) {
             }
         }
 
+        // ── 阶段 A 兜底：BottomNav 门控的解除保证 ────────────────────────────
+        // 底栏的隐去条件用到 playerFlightFading / playerCoverHidden 这两条"飞行进行中"
+        // 信号，它们平时由 sheet 内的 LaunchedEffect 在淡出走完时清掉。但那两条依赖
+        // 组合存活：退出途中组合被拆（切页 / 关详情 / 进程被回收重建）时它们可能停在
+        // true，底栏就再也不回来了——比原来的"提前露一下"严重得多。播放页已经关掉时，
+        // 给一个远大于一次飞行（500ms）的兜底窗口，到了就强清。
+        LaunchedEffect(vm.playerOpen) {
+            if (!vm.playerOpen) {
+                kotlinx.coroutines.delay(1500)
+                vm.playerFlightFading = false
+                vm.playerCoverHidden = false
+            }
+        }
+
         // v5.2: 设备图标实时更新——从系统输出切换器/任何二级 Activity 返回(ON_RESUME)
         // 时刷新当前输出设备。refreshActiveDevice 幂等：只在真实路由变了才改图标，所以
         // 即便用户只是打开过设备列表、没真切换，图标也不会误变（满足"没切换不触发"的要求）。
@@ -493,7 +507,30 @@ fun AppRoot(vm: MainViewModel) {
                 ) {
                     if (cur != null) MiniPlayer(vm, cur)
                 }
-                BottomNav(vm)
+                // ── 阶段 A：BottomNav 生命周期 ────────────────────────────────
+                // 底栏和 MiniPlayer 同在内容 Box **之后**，也就是画在详情层/sheet 之上。
+                // 它原先是无条件组合的：sheet 在时靠 sheet 的不透明容器盖住，一旦 sheet
+                // 开始让位（收起的容器淡出、或从 Window 里撤出而退出动画还没跑完），
+                // 底栏就提前露出来。这里把"播放页打开 → 使用 → 退出（含退出的封面飞行
+                // 落定）"整段显式门控掉，不再依赖"sheet 恰好盖住它"。
+                //
+                // 不能只看 !vm.playerOpen：sheet 撤出组合的那一刻退出动画往往还没收尾
+                // （Path A：封面还在飞）。所以再把两条仍在跑的信号并进来。
+                //
+                // 只用 alpha 门控、**不动布局**：直接增删组合会让内容区高度在收尾那一帧
+                // 跳 64dp。隐藏是瞬时的（当帧生效，sheet 本来盖着），恢复才做 180ms 淡入。
+                val playerChromeHidden =
+                    vm.playerOpen || vm.playerCoverHidden || vm.playerFlightFading
+                val navChromeAlpha by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (playerChromeHidden) 0f else 1f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = if (playerChromeHidden) 0 else 180,
+                    ),
+                    label = "bottomNavChrome",
+                )
+                Box(Modifier.graphicsLayer { alpha = navChromeAlpha }) {
+                    BottomNav(vm)
+                }
             }
         }
 
