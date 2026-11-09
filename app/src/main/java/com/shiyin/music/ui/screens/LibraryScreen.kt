@@ -2345,8 +2345,14 @@ private fun Staggered(
         return
     }
     val d = Motion.FlightMs
-    val alpha = remember { androidx.compose.animation.core.Animatable(if (phase == com.shiyin.music.ui.OverlayPhase.Idle) 1f else 0f) }
-    val rise = remember { androidx.compose.animation.core.Animatable(if (phase == com.shiyin.music.ui.OverlayPhase.Idle) 0f else Motion.EnterRiseDp.toFloat()) }
+    // 退出相位里**新组合出来**的元素必须以"可见"为起点：原先的初值是"非 Idle 就是入场起点
+    // 的 0 / 22dp"，于是退出开始时重建的那批元素从 alpha=0 起步，整段退出都看不见
+    // （实测 detail:#0 退出段 f60..f83 全程 alpha=0.00，只有 rise 在动），观感就是
+    // "进入有上浮、退出直接消失"。进入相位不受影响，仍以 0 / 22dp 起步。
+    val startVisible = phase == null || phase == com.shiyin.music.ui.OverlayPhase.Idle ||
+        phase == com.shiyin.music.ui.OverlayPhase.Exiting
+    val alpha = remember { androidx.compose.animation.core.Animatable(if (startVisible) 1f else 0f) }
+    val rise = remember { androidx.compose.animation.core.Animatable(if (startVisible) 0f else Motion.EnterRiseDp.toFloat()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(phase) {
         // 任务书 §1「时钟一致性」：原来用 `delay()` + `scope.launch` 排程。`delay` 走的是
