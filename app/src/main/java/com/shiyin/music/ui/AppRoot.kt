@@ -4058,6 +4058,12 @@ private fun DetailOverlayHost(
     // 详情端文字隐藏：退出飞行结束后**保持隐藏**，直到覆盖层真正移除，
     // 避免详情标题在淡出尾段先复现（歌手名归位卡顿/重影的嫌疑点 c）。
     var detailSideTextHidden by remember { mutableStateOf(false) }
+    // 退出飞行是否已经播完（详情→卡片的飞行结束）。只用于区分下面那条兜底判据的两种场景：
+    //  · 退出刚起步、源行锚点还没登记 ⇒ 飞行体画不出来，此时必须显示真实标题（否则标题行整段空白）；
+    //  · 飞行已经落地、飞行体被撤 ⇒ 文字已在卡片上，详情侧大字标题必须继续隐藏。
+    // 兜底判据原先只看"飞行体画不出"，两种场景混在一起，于是退出落地后详情标题在源页之上
+    // 滞留到覆盖层移除（实测 E1 帧 95–100 共 6 帧：标题墨迹 286→2065px）。
+    var exitFlightDone by remember { mutableStateOf(false) }
 
     // ── M9/M10 注入用的逐帧倒计时（只在测试打开探针时运行，release 不转）──
     var m9Frames by remember { mutableStateOf(0) }
@@ -4402,6 +4408,7 @@ private fun DetailOverlayHost(
             )
         } ?: flySrc
         detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
+        exitFlightDone = false
         flyerEntering = false
         // 与进入侧同一个教训：这两个开关若留给 LaunchedEffect 去置位，退出第 1–3 帧
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
@@ -4466,6 +4473,9 @@ private fun DetailOverlayHost(
             // （实测：同一子串 19.9/19.99/19.9999sp 量得 514，20.0sp 才是 538）。
             // 多等一帧让飞行体以**精确 t=1** 再画一帧，交接即逐像素对齐。
             androidx.compose.runtime.withFrameNanos { }
+            // 同退出侧：撤飞行层与两端文字解隐合并成同一次状态写入，避免真机上错帧出空帧。
+            vm.detailTextHiddenKey = null
+            vm.detailArtistTextHiddenKey = null
             showTitleFlyer = false
             showArtistFlyer = false
             detailSideTextHidden = false
@@ -4584,8 +4594,16 @@ private fun DetailOverlayHost(
                 }
                 // 同上：多留一帧，让飞行体以精确 t=1（= 回到卡片终态）再画一帧才撤层。
                 androidx.compose.runtime.withFrameNanos { }
+                // 撤飞行层与"给卡片文字解隐"必须是**同一次状态写入**。
+                // 解隐原先只靠 LaunchedEffect(showTitleFlyer,…) 观察标志变化后写 VM key：
+                // 真机上这两笔会落到不同帧 ⇒ 出现一帧"飞行体已撤、卡片文字还隐着"的空帧，
+                // 观感就是落地后卡片标题/歌手名闪一下（虚拟时钟逐帧推进时这笔同帧完成，录不出来）。
+                vm.detailTextHiddenKey = null
+                vm.detailArtistTextHiddenKey = null
                 showTitleFlyer = false
                 showArtistFlyer = false
+                // 落地完成：兜底判据从此不再把详情侧真实标题放出来（见 exitFlightDone 注释）。
+                exitFlightDone = true
                 // 这里**不能**清 tgtTitle/tgtArtist：退出时飞行体的起点锚就是详情标题的
                 // 当前位置，而详情标题的 onGloballyPositioned 只在布局变化时才回调 —— 清掉
                 // 之后它不会再补一次，退出前 3 帧 showTitleFlyer=true 却没有终点锚 ⇒ 标题行
@@ -4703,12 +4721,15 @@ private fun DetailOverlayHost(
     val titleFlyerComposable = showTitleFlyer && tgtTitle != null && srcTitleAnchor != null
     // 退出相位里详情侧大字标题**一律**保持隐藏：不管 `detailSideTextHidden` 与
     // `shown = null`（撤层）是不是同一帧生效，都不能让它在源页之上露一次。
-    // 实测（E1 首页→专辑 退出）：飞行末帧 93 → 帧 94 静止 → 帧 95 详情标题整块回来，
-    // 标题墨迹 286→2065px、包围盒 y865–881 隆到 y771–881（详情大字标题与卡片标题同时在）。
+    // 实测（E1 首页→专辑 退出）：飞行末帧 93 → 帧 94 静止 → 帧 95 起详情标题整块回来，
+    // 标题墨迹 286→2065px、包围盒 y865–881 隆到 y771–881，一直挂到帧 100 才消失（6 帧）。
     // 用户原话："落地后名字还会突发恶疾一样闪一下"。
+    // 唯一的例外是退出**刚起步**那两帧（源行锚点还没登记、飞行体画不出）——那时要显示真实
+    // 标题，否则标题行整段空白；`exitFlightDone` 把"还没起飞"与"已经落地"分开。
     val titleHiddenNow = (detailSideTextHidden ||
         visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) &&
-        !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !titleFlyerComposable)
+        !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting &&
+            !titleFlyerComposable && !exitFlightDone)
     // 飞行体画整段标题（与详情端真实标题同一份终端排版测量）。
     val titleFlyerPrefixLen = titleText.length
 
@@ -5657,7 +5678,37 @@ private fun TextFlyer(
             "tgt=(${tgt.x.toInt()},${tgt.y.toInt()},${tgt.width.toInt()}x${tgt.height.toInt()}) " +
             "n=$n/${text.length} segs=${segs.size} lines=${term.lineCount} fs=$fontSizeNow",
     )
-    // ── 6. 单段绘制（每段独立 offset，不整体缩放）────────────────────────
+    // ── 6. 绘制 ──────────────────────────────────────────────────────────
+    // 落地帧（p=1）**必须与详情端真实标题逐像素一致**：这里用与真实标题同一个 Text
+    // （同 style、同 maxLines、同可用宽度约束、同省略号口径），而不是"逐段拼"的近似排版。
+    // 逐段版把每段单独摆到整像素偏移上，与整段排版差 1px 级 —— 飞行体撤走那一刻文字会
+    // 微调一次大小/位置（用户："进入落地后最后一下会抖动、抽动一下调整大小字体"）。
+    // 飞行过程中仍是逐段插值（逐帧线性变化没问题），只有 p=1 这一帧换成整段。
+    val landed = p >= 1f - 1e-4f
+    if (landed) {
+        val wDp = with(density) { tgt.availWidthPx.toDp() }
+        Box(
+            Modifier
+                .offset {
+                    androidx.compose.ui.unit.IntOffset(
+                        (tgt.x - origin.x).roundToInt(),
+                        (tgt.y - origin.y).roundToInt(),
+                    )
+                }
+                .then(if (wDp.value > 0f) Modifier.width(wDp) else Modifier)
+        ) {
+            androidx.compose.material3.Text(
+                androidx.compose.ui.text.AnnotatedString(text),
+                style = com.shiyin.music.ui.components.body(termFontSizeSp, weight, color)
+                    .let { if (termLineHeightSp != null) it.copy(lineHeight = termLineHeightSp.sp) else it },
+                softWrap = true,
+                maxLines = tgt.maxLines,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
+    // 飞行途中：单段绘制（每段独立 offset，不整体缩放）────────────────────
     // 省略号与段正文**同一个 Text**：拆成两个 Text 时省略号会被排在段宽之后，
     // 而段宽是按终端样式量的，两者会随字号插值错位。
     val ell = ellipsisAlpha
