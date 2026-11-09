@@ -266,7 +266,8 @@ class MatrixTest {
             "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
         ) + flyerCells(rec, Fixtures.COVER2, 0, enterEnd - 1))
-        val exitBase = exit(v, rec)
+        // extra 提到 48：退出飞行 32 帧走完，之后再留 16 帧看落地后有没有残留鬼影/闪帧。
+        val exitBase = exit(v, rec, extra = 48)
         rec.end()
         report("E1", "exit", mapOf(
             "A1封面" to assertTrack("coverExit", track(rec, Fixtures.COVER2, exitBase, rec.frames.size - 1), 2f),
