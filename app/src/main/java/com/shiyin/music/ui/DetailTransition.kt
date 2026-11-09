@@ -169,6 +169,20 @@ internal data class AlbumOverlaySpec(
 )
 
 /**
+ * 元素在 root 坐标系里的**未裁剪**矩形。
+ *
+ * 为什么不能用 `boundsInRoot()`：它会与所有父级 clip 求交，元素一旦被滚出可视区，
+ * 交集为空 → Compose 返回零矩形，源锚点塌到屏幕左上角，飞行体就"从上面飞起来"
+ * （用户实测：源卡片滚到看不见标题/歌手名时点开，封面与文字从左上角起飞，违反自然感）。
+ * 元素完全可见时两者相同；滚出视野时这里给出真实位置（可能整块在屏幕外），
+ * 飞行体于是从它**真实所在的屏幕外位置**飞进/飞回。
+ */
+internal fun androidx.compose.ui.layout.LayoutCoordinates.rectInRootUnclipped(): Rect {
+    val p = localToRoot(androidx.compose.ui.geometry.Offset.Zero)
+    return Rect(p.x, p.y, p.x + size.width, p.y + size.height)
+}
+
+/**
  * 封面圆角随 bounds 线性插值：起点 8dp（首页卡片）→ 终点 16dp（详情封面）。
  * 用当前 rect 宽度反推进度，因此进入/退出共用同一套规则。
  *

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.shiyin.music.ui.components.clickableNoRipple
 import com.shiyin.music.ui.drawCounted
+import com.shiyin.music.ui.rectInRootUnclipped
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,9 +106,10 @@ private fun HomeAlbumEntry(
                 .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
             // 登记源封面矩形：点击那一刻的快照就是飞行起点（不等 sharedElement 注册）。
             // 必须**所有卡片**都登记 —— 参与标记是在点击时才有值的，等它出现再测就晚了。
+            // 口径是"未裁剪矩形"：`boundsInRoot()` 在卡片被滚出可视区后与父级 clip 求交为空、
+            // 返回零矩形，源锚点会塌到屏幕左上角（飞行体从上面起飞）。
             .onGloballyPositioned { coords ->
-                val b = coords.boundsInRoot()
-                val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                val r = coords.rectInRootUnclipped()
                 if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
             }
             .drawCounted(
@@ -121,8 +123,9 @@ private fun HomeAlbumEntry(
             else Modifier.graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         )
         // 起点锚点按 flightKey 归档、无条件登记：点击帧即可取到（见 srcTitleAnchors）。
+        // 未裁剪矩形（见 rectInRootUnclipped）：滚出视野后 boundsInRoot() 会塌成零矩形。
         .onGloballyPositioned { coords ->
-            val b = coords.boundsInRoot()
+            val b = coords.rectInRootUnclipped()
             val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 12.5f)
             if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
         }
@@ -132,7 +135,7 @@ private fun HomeAlbumEntry(
             else Modifier.graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         )
         .onGloballyPositioned { coords ->
-            val b = coords.boundsInRoot()
+            val b = coords.rectInRootUnclipped()
             val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 11f)
             if (vm.srcArtistAnchors[flightKey] != a) vm.srcArtistAnchors[flightKey] = a
         }
@@ -311,10 +314,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                                 alpha = if (vm.detailCoverHiddenKey == cut.flightKey) 0f else 1f
                                             }
                                             .onGloballyPositioned { coords ->
-                                                val b = coords.boundsInRoot()
-                                                val r = androidx.compose.ui.geometry.Rect(
-                                                    b.left, b.top, b.right, b.bottom,
-                                                )
+                                                val r = coords.rectInRootUnclipped()
                                                 val k = cut.flightKey!!
                                                 if (vm.flightSrcRects[k] != r) vm.flightSrcRects[k] = r
                                             }
@@ -355,7 +355,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                     .then(
                                         if (cut.flightKey != null) Modifier
                                             .onGloballyPositioned { coords ->
-                                                val b = coords.boundsInRoot()
+                                                val b = coords.rectInRootUnclipped()
                                                 val a = com.shiyin.music.ui.TextAnchor(
                                                     b.left, b.top, b.width, b.height, 12.5f,
                                                 )
