@@ -147,6 +147,15 @@ internal data class AlbumOverlaySpec(
     /** 标题飞行的共享切分；非空时真实标题只被"透明掉前缀"，尾部由它自己画。 */
     val titleFly: TextFlyState? = null,
     val artistHidden: Boolean,
+    /**
+     * 歌手名飞行的共享切分，与 [titleFly] 同一套语义与同一条时间线（进入 delay 0.4d /
+     * dur 0.5d 淡入，退出 0.35d 淡出）。
+     *
+     * 为什么必须与标题**分开**一个字段：歌手名有自己的隐藏判据（见 artistHiddenNow），
+     * 两者是否在飞互相独立。合用一个字段会让"标题没飞、歌手名在飞"时歌手名没有尾部
+     * 通道 —— 超出的字无处可画直接消失（长歌手名退出落地才卡一下变 `…` 的根因）。
+     */
+    val artistFly: TextFlyState? = null,
     /** home 入口的歌手名在飞：详情歌手名不要套 Staggered（位移会污染锚点）。 */
     val artistFlies: Boolean = false,
     /** 无起点退出（播放页入口）：整层淡出，返回键不再提层，跟随整体 alpha。 */

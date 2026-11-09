@@ -1933,6 +1933,12 @@ internal fun AlbumDetail(
                 val albumArtistLabel = remember(tracks, vm.albumInfoOverrides) {
                     vm.albumArtistLabel(tracks)
                 }
+                // 歌手名的尾部层通道（与标题同一套规格）：有它时"隐藏"只作用在前缀上，
+                // 真实歌手名继续画尾部，尾部位置全程由真实排版决定。
+                val artistStr = albumArtistLabel.ifBlank { first.artist }
+                val af = overlay?.artistFly
+                val artistPrefixLenNow = af?.prefixLen?.coerceIn(0, artistStr.length) ?: 0
+                val artistAlphaNow = if (overlay?.artistHidden == true && af == null) 0f else 1f
                 // 2026-10-30：歌手名字重统一为 Medium（500），两端同字族；
                 // 颜色由共享进度从列表灰插值到详情棕。
                 val artistColor = if (overlay != null)
@@ -1945,7 +1951,7 @@ internal fun AlbumDetail(
                 val artistBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
                 val artistShared = if (overlay != null) Modifier
                     .graphicsLayer {
-                        alpha = if (overlay.artistHidden) 0f else 1f
+                        alpha = artistAlphaNow
                         if (com.shiyin.music.ui.AnimProbe.enabled) {
                             com.shiyin.music.ui.AnimProbe.record(
                                 "detail:artist",
@@ -1956,6 +1962,7 @@ internal fun AlbumDetail(
                                     "alpha" to alpha,
                                     "x" to artistBounds[0], "y" to artistBounds[1],
                                     "w" to artistBounds[2], "h" to artistBounds[3],
+                                    "prefixLen" to artistPrefixLenNow.toFloat(),
                                 ),
                             )
                         }
@@ -1977,7 +1984,7 @@ internal fun AlbumDetail(
                 // 2026-11-07：点击必须与**显示**同源。原来走 goArtistOf(first.id)，
                 // 那是第 1 首曲目的原始作者串（「九维, Ijapa」），于是只客串一首的
                 // Ijapa 也被列进选择器 —— 头部显示明明只有「九维」。
-                val artistClick = if (overlay?.artistHidden == true) Modifier
+                val artistClick = if (artistAlphaNow == 0f) Modifier
                     else Modifier.clickable { vm.goAlbumArtistOf(key) }
                 // E12：专辑页 → 歌手页，歌手名由统一飞行层的 **title 飞行体**飞过去
                 // （歌手页的落点是写真左下角的大字）。源锚点按固定 key 归档：进、退两个
@@ -1998,7 +2005,23 @@ internal fun AlbumDetail(
                 // onGloballyPositioned 的终点锚点会跟着 22dp 上浮动画漂移。
                 val artistLabel: @Composable () -> Unit = {
                     Text(
-                        albumArtistLabel.ifBlank { first.artist },
+                        if (af == null) androidx.compose.ui.text.AnnotatedString(artistStr)
+                        else androidx.compose.ui.text.AnnotatedString.Builder(artistStr).apply {
+                            if (artistPrefixLenNow > 0) {
+                                addStyle(
+                                    androidx.compose.ui.text.SpanStyle(
+                                        color = androidx.compose.ui.graphics.Color.Transparent,
+                                    ),
+                                    0, artistPrefixLenNow,
+                                )
+                            }
+                            addStyle(
+                                androidx.compose.ui.text.SpanStyle(
+                                    color = artistColor.copy(alpha = af.tailAlpha),
+                                ),
+                                artistPrefixLenNow, artistStr.length,
+                            )
+                        }.toAnnotatedString(),
                         style = body(16f, FontWeight.Medium, artistColor),
                         modifier = artistShared.then(artistClick).then(artistSrcAnchor),
                         maxLines = 1,

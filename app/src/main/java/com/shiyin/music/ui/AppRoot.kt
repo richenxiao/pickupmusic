@@ -4812,6 +4812,35 @@ private fun DetailOverlayHost(
         !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting &&
             !(showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null) && !exitFlightDone)
 
+    // ── 歌手名的尾部层通道（与标题同一套规格） ─────────────────────────────
+    // 起点（卡片/列表行）那行的宽度里放得下几个字：超出的那截在起点根本看不见，
+    // 因此不由飞行体承担 —— 与标题完全同一个口径（预览 splitFor）。
+    val artistPrefixLen: Int = remember(flyerMeasurer, artistText, srcArtistAnchorForHide) {
+        srcArtistAnchorForHide?.let {
+            if (it.width > 0f && it.fontSizeSp > 0f) {
+                flyerPrefixLen(
+                    flyerMeasurer, artistText, it.fontSizeSp, it.width,
+                    androidx.compose.ui.text.font.FontWeight.Medium,
+                )
+            } else artistText.length
+        } ?: artistText.length
+    }
+    val artistTruncated = artistPrefixLen < artistText.length
+    // 时序与标题逐字一致：进入 delay 0.4d / dur 0.5d 线性淡入；退出 0.35d 线性淡出。
+    // 尾部全程停在落点最终位置上，只做透明度 —— 所以不存在"等尾部对齐"的抽动。
+    val artistFlyState: com.shiyin.music.ui.TextFlyState? =
+        if (artistTruncated && tgtArtist != null && detailSideTextHidden &&
+            com.shiyin.music.ui.Flight.key == current.flightKey &&
+            (visualPhase != com.shiyin.music.ui.OverlayPhase.Exiting ||
+                (showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null))
+        ) {
+            com.shiyin.music.ui.TextFlyState(
+                prefixLen = artistPrefixLen,
+                tailAlpha = if (flyerEntering) ((tauNow - 0.4f) / 0.5f).coerceIn(0f, 1f)
+                else (1f - tauNow / 0.35f).coerceIn(0f, 1f),
+            )
+        } else null
+
     // ── 统一飞行层（列表入口）：封面不再等 sharedElement 注册，点击帧即起飞 ──
     // 位图取详情页同一份（专辑 = 首曲封面），保证飞行体与落点像素一致。
     val flyCoverTrack = when (current.type) {
@@ -5136,6 +5165,7 @@ private fun DetailOverlayHost(
                         // 否则要等标题飞完才出现（用户实测"渲染很慢/卡卡的"）。
                         // 飞的话用**歌手名自己的**判据（见 artistHiddenNow），不要复用标题那条。
                         artistHidden = artistHiddenNow && current.artistFlies,
+                        artistFly = artistFlyState,
                         artistFlies = current.artistFlies,
                         coverTrackId = current.coverTrackId,
                         // 手写飞行未落定前从第一帧就隐藏详情封面（避免进入闪一帧）；
@@ -5430,10 +5460,10 @@ private fun DetailOverlayHost(
                     weight = androidx.compose.ui.text.font.FontWeight.Medium,
                     origin = hostOriginRoot,
                     entering = flyerEntering,
-                    // 歌手名走**整段飞行**：详情端的歌手名没有"尾部层"通道（只有专辑/歌单标题
-                    // 有 titleFly），切前缀会让超出的字无处可画、直接消失。长歌手名要按预览
-                    // 适配的话，得先给详情端歌手名补一条尾部层通道（本轮不做，见汇报）。
-                    prefixLen = artistText.length,
+                    // 与标题同一套预览口径：飞行体只画"起点放得下的那截"。超出的尾部
+                    // 交给详情端歌手名自己画（artistFly 通道：前缀透明 + 尾部按 tailAlpha
+                    // 淡入淡出），于是长歌手名不再等落地才卡一下变 `…`。
+                    prefixLen = artistPrefixLen,
                     tau = tauNow,
                 )
             }
