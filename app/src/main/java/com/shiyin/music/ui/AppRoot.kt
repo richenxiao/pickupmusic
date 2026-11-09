@@ -4730,8 +4730,19 @@ private fun DetailOverlayHost(
         visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) &&
         !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting &&
             !titleFlyerComposable && !exitFlightDone)
-    // 飞行体画整段标题（与详情端真实标题同一份终端排版测量）。
-    val titleFlyerPrefixLen = titleText.length
+    // 起点（卡片/列表行）宽度里**放得下多少字**：超出部分在起点根本看不见（卡片是单行
+    // 省略号），因此起飞时要透明、随飞行淡入。这就是预览 HTML 的 `splitFor`
+    // （二分 + 预留 "…" 宽度），量不出源宽时退化成"整段都算前缀"（全部可见）。
+    val titlePrefixLen: Int = remember(flyerMeasurer, titleText, srcTitleAnchor) {
+        srcTitleAnchor?.let {
+            if (it.width > 0f && it.fontSizeSp > 0f) {
+                flyerPrefixLen(
+                    flyerMeasurer, titleText, it.fontSizeSp, it.width,
+                    androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+            } else titleText.length
+        } ?: titleText.length
+    }
 
     // ── 统一飞行层（列表入口）：封面不再等 sharedElement 注册，点击帧即起飞 ──
     // 位图取详情页同一份（专辑 = 首曲封面），保证飞行体与落点像素一致。
@@ -5331,13 +5342,23 @@ private fun DetailOverlayHost(
                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     origin = hostOriginRoot,
                     entering = flyerEntering,
-                    prefixLen = titleFlyerPrefixLen,
+                    prefixLen = titlePrefixLen,
                     tau = tauNow,
                 )
             }
         }
         val srcArtistAnchor = vm.artistAnchorOf(current.flightKey)
         if (showArtistFlyer && tgtArtist != null && srcArtistAnchor != null) {
+            // 歌手名与标题同一套长名适配：起点（卡片/列表行）单行放不下的部分起飞时透明、
+            // 随飞行淡入（预览 `splitFor` 的口径）。
+            val artistPrefixLen = remember(flyerMeasurer, artistText, srcArtistAnchor) {
+                if (srcArtistAnchor.width > 0f && srcArtistAnchor.fontSizeSp > 0f) {
+                    flyerPrefixLen(
+                        flyerMeasurer, artistText, srcArtistAnchor.fontSizeSp, srcArtistAnchor.width,
+                        androidx.compose.ui.text.font.FontWeight.Medium,
+                    )
+                } else artistText.length
+            }
             Box {
                 TextFlyer(
                     label = "artist",
@@ -5350,8 +5371,8 @@ private fun DetailOverlayHost(
                     weight = androidx.compose.ui.text.font.FontWeight.Medium,
                     origin = hostOriginRoot,
                     entering = flyerEntering,
-                    // 歌手名没有尾部层（详情端整段隐藏），飞行体画全文。
-                    prefixLen = artistText.length,
+                    // 整段飞行（详情端如实隐藏），prefixLen 只用于"起点看不见的那截"的透明范围。
+                    prefixLen = artistPrefixLen,
                     tau = tauNow,
                 )
             }
@@ -5428,6 +5449,12 @@ private data class FlyerSeg(
     val lineTop: Float,
     /** 该段文字在**起始字号**下排在卡片单行里的宽度（px）——起点侧的 x 偏移用。 */
     val widthAtStart: Float,
+    /**
+     * 本段开头有多少个字属于"起点宽度能放下的前缀"。前缀之后的字是**尾部**：
+     * 起点（卡片/列表行）根本显示不出来，因此起飞时必须是透明的，按预览时序淡入
+     * （进入 delay 0.4d、dur 0.5d 线性；退出 0.35d 线性淡出）。
+     */
+    val prefixEndInSeg: Int,
 )
 
 /** 一帧里某一段的绘制位置。 */
@@ -5504,13 +5531,11 @@ private fun TextFlyer(
     val truncated = n < text.length
     val segs = remember(term, text, n, weight, src.fontSizeSp, srcColor, cardStyle) {
         val out = ArrayList<FlyerSeg>()
-        if (n > 0) {
+        if (text.isNotEmpty()) {
             for (k in 0 until term.lineCount) {
                 val ls = term.getLineStart(k)
                 val le = term.getLineEnd(k, visibleEnd = true)
                 if (le <= ls) continue
-                val pe = minOf(le, n)
-                if (pe <= ls) continue
                 // 起点侧偏移：本行第一个字之前的所有字，在卡片字号下排成单行有多宽。
                 val wStart = if (ls == 0) 0f else measurer.measure(
                     androidx.compose.ui.text.AnnotatedString(text.substring(0, ls)),
@@ -5518,10 +5543,12 @@ private fun TextFlyer(
                 ).size.width.toFloat()
                 out += FlyerSeg(
                     line = k,
-                    text = text.substring(ls, pe),
+                    text = text.substring(ls, le),
                     lineLeft = term.getLineLeft(k),
                     lineTop = term.getLineTop(k).toFloat(),
                     widthAtStart = wStart,
+                    // 整段飞行（飞行体画全文），前缀长度只用来决定"哪些字在起点根本显示不出来"。
+                    prefixEndInSeg = (n - ls).coerceIn(0, le - ls),
                 )
             }
         }
@@ -5543,6 +5570,13 @@ private fun TextFlyer(
         lineHeightNow = termLineHeightSp
     }
     val color = androidx.compose.ui.graphics.lerp(srcColor, tgtColor, p)
+    // 尾部（起点宽度放不下、卡片上根本看不到的那部分字）的透明度 —— 时序照预览 HTML：
+    // 进入 = delay 0.4d、dur 0.5d 线性淡入；退出 = 0.35d 线性淡出。tau 是"已走过的线性比例"。
+    // 整段飞行时尾部由飞行体自己画，因此不存在"预览里尾部留在终点淡入"那种前后两份排版
+    // 打架（接缝/预渲染重叠/字号跳变）——观感与预览一致：起飞时只看得见卡片上那截，
+    // 其余的字在飞行过程中浮现。
+    val tailAlpha = if (entering) ((tau - 0.4f) / 0.5f).coerceIn(0f, 1f)
+    else (1f - tau / 0.35f).coerceIn(0f, 1f)
     val lhForStyle = lineHeightNow
     val nowStyle = com.shiyin.music.ui.components.body(fontSizeNow, weight, color)
         .let { if (lhForStyle != null) it.copy(lineHeight = lhForStyle.sp) else it }
@@ -5580,7 +5614,8 @@ private fun TextFlyer(
             py += 20f * density.density
         }
         paintedYs += (py + origin.y).roundToInt()
-        prefixPaint += FlyerPaint(px, py, sg, ellipsis = (sg === lastSeg) && truncated)
+        // 省略号不再由飞行体画（见下方绘制段说明）——整段飞行下它无法落在前缀末尾。
+        prefixPaint += FlyerPaint(px, py, sg, ellipsis = false)
     }
 
     // ── 5. 探针（画的就是这一帧的值）→ A11 / A2 / A1 / A5 ───────────────
@@ -5709,26 +5744,29 @@ private fun TextFlyer(
         return
     }
     // 飞行途中：单段绘制（每段独立 offset，不整体缩放）────────────────────
-    // 省略号与段正文**同一个 Text**：拆成两个 Text 时省略号会被排在段宽之后，
-    // 而段宽是按终端样式量的，两者会随字号插值错位。
-    val ell = ellipsisAlpha
+    // 段正文 = 该行的**全文**；前缀之后（起点显示不出来的那截）按 tailAlpha 透明。
+    // 这里不再画 "…"：整段飞行时飞行体画的是终端的整行文字，把省略号追加到段尾会落到
+    // 行末而不是前缀末尾（预览里飞行体只画前缀，所以它能这么追加）。省略号只存在于
+    // 起点静态文字上，而起点文字在飞行期间是隐藏的。
     val baseColor = color
     prefixPaint.forEach { pc ->
+        val pe = pc.seg.prefixEndInSeg
+        val ann = if (tailAlpha < 1f && pe < pc.seg.text.length) {
+            androidx.compose.ui.text.AnnotatedString.Builder(pc.seg.text).apply {
+                addStyle(
+                    androidx.compose.ui.text.SpanStyle(
+                        color = baseColor.copy(alpha = baseColor.alpha * tailAlpha),
+                    ),
+                    pe,
+                    pc.seg.text.length,
+                )
+            }.toAnnotatedString()
+        } else {
+            androidx.compose.ui.text.AnnotatedString(pc.seg.text)
+        }
         Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(pc.x.roundToInt(), pc.y.roundToInt()) }) {
             androidx.compose.material3.Text(
-                if (pc.ellipsis) {
-                    androidx.compose.ui.text.AnnotatedString.Builder(pc.seg.text + "…").apply {
-                        addStyle(
-                            androidx.compose.ui.text.SpanStyle(
-                                color = baseColor.copy(alpha = baseColor.alpha * ell),
-                            ),
-                            pc.seg.text.length,
-                            pc.seg.text.length + 1,
-                        )
-                    }.toAnnotatedString()
-                } else {
-                    androidx.compose.ui.text.AnnotatedString(pc.seg.text)
-                },
+                ann,
                 style = nowStyle,
                 softWrap = false,
                 maxLines = 1,
