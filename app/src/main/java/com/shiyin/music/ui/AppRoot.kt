@@ -4149,6 +4149,11 @@ private fun DetailOverlayHost(
         tgtArtist = null
         showTitleFlyer = vm.titleAnchorOf(open.flightKey) != null
         showArtistFlyer = vm.artistAnchorOf(open.flightKey) != null
+        // 源页文字的隐藏必须在**点击这一帧**就位（与飞行体组合同一帧）：这条以前只由
+        // LaunchedEffect 置位，效果跑在组合之后 ⇒ 有 1 帧"卡片文字还亮着、飞行体也画了"
+        // （用户："源页面文字退出不及时，两个页面的文字同时绘制"）。这里与飞行体同帧写入。
+        vm.detailTextHiddenKey = open.flightKey
+        vm.detailArtistTextHiddenKey = open.flightKey
     }
     var manualBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var manualActive by remember { mutableStateOf(false) }
@@ -4414,6 +4419,9 @@ private fun DetailOverlayHost(
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
         showTitleFlyer = vm.titleAnchorOf(closing.flightKey) != null
         showArtistFlyer = vm.artistAnchorOf(closing.flightKey) != null
+        // 同进入侧：源页文字的隐藏与飞行体组合同帧写入，避免"两边文字同时亮一帧"。
+        vm.detailTextHiddenKey = closing.flightKey
+        vm.detailArtistTextHiddenKey = closing.flightKey
     }
 
     // 文字飞行 + 统一时钟：标题/歌手共用 Flight.geometryP，与封面同帧同进度。
@@ -4755,6 +4763,17 @@ private fun DetailOverlayHost(
         visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) && titleFlyState == null) &&
         !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting &&
             !titleFlyerComposable && !exitFlightDone)
+    // 详情端**歌手名**的隐藏与标题尾部层**无关**：歌手名在详情端没有尾部层通道，只要存在
+    // 歌手名飞行体，它就必须整体隐藏 —— 否则同一串文字被画两遍（飞行体 + 详情端真身），
+    // 观感是字形叠加、变粗、横向错位、阴影叠加，进入与返回都会出现。
+    // 2026-11-09 回归：把 titleHiddenNow 绑上"有尾部层就不隐藏"后，长标题（必然有尾部层）
+    // 使 titleHiddenNow 恒 false，歌手名于是整段飞行都被画了两遍。此处按歌手名自己的
+    // 判据独立计算，不再复用标题那条。
+    val srcArtistAnchorForHide = vm.artistAnchorOf(current.flightKey)
+    val artistHiddenNow = (detailSideTextHidden ||
+        visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) &&
+        !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting &&
+            !(showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null) && !exitFlightDone)
 
     // ── 统一飞行层（列表入口）：封面不再等 sharedElement 注册，点击帧即起飞 ──
     // 位图取详情页同一份（专辑 = 首曲封面），保证飞行体与落点像素一致。
@@ -5078,7 +5097,8 @@ private fun DetailOverlayHost(
                         titleFly = titleFlyState,
                         // 音乐库入口歌手名不飞：不要跟着标题一起隐藏，
                         // 否则要等标题飞完才出现（用户实测"渲染很慢/卡卡的"）。
-                        artistHidden = titleHiddenNow && current.artistFlies,
+                        // 飞的话用**歌手名自己的**判据（见 artistHiddenNow），不要复用标题那条。
+                        artistHidden = artistHiddenNow && current.artistFlies,
                         artistFlies = current.artistFlies,
                         coverTrackId = current.coverTrackId,
                         // 手写飞行未落定前从第一帧就隐藏详情封面（避免进入闪一帧）；
