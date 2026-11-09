@@ -5240,11 +5240,19 @@ private fun DetailOverlayHost(
                         val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
                         rs * (1f - qq)
                     } else 16f
+                    // 「我的喜欢」走 Painter 直绘（专辑走 drawImage，落点本就取整）。飞行末帧若停在
+                    // 599.99/759.99 这种亚像素矩形上，重采样结果与落地后的静态封面差 1px 以上，
+                    // 落定瞬间会抖一下。这里与专辑路径统一口径：绘制矩形取整。
+                    // 探针仍记原始值（其余断言按原值判定，±0.5px 内不影响）。
+                    val gl = if (favVectorArt) l.roundToInt().toFloat() else l
+                    val gt = if (favVectorArt) t.roundToInt().toFloat() else t
+                    val gr = if (favVectorArt) r.roundToInt().toFloat() else r
+                    val gb = if (favVectorArt) bt.roundToInt().toFloat() else bt
                     val radius = radiusDp.dp.toPx()
                     val path = androidx.compose.ui.graphics.Path().apply {
                         addRoundRect(
                             androidx.compose.ui.geometry.RoundRect(
-                                androidx.compose.ui.geometry.Rect(l, t, r, bt),
+                                androidx.compose.ui.geometry.Rect(gl, gt, gr, gb),
                                 androidx.compose.ui.geometry.CornerRadius(radius, radius),
                             )
                         )
@@ -5259,10 +5267,10 @@ private fun DetailOverlayHost(
                         if (favVectorArt) {
                             // 与静态封面同一个 drawable，铺满飞行矩形（ContentScale.Crop 在
                             // 方形矩形上与直接铺满等价，而飞行起止矩形都是方形）。
-                            translate(left = l, top = t) {
+                            translate(left = gl, top = gt) {
                                 with(favPainter) {
                                     draw(
-                                        size = androidx.compose.ui.geometry.Size(r - l, bt - t),
+                                        size = androidx.compose.ui.geometry.Size(gr - gl, gb - gt),
                                     )
                                 }
                             }

@@ -594,7 +594,9 @@ class MatrixTest {
             // 颜色块口径在这里不成立（渐变无单色，且与首页橙色夹具卡色相重叠），走矢量口径。
             "A24封面真飞" to assertCoverFlyerRealVector("flyer", rec, 0, enterEnd - 1),
         ))
-        val exitBase = exit(v, rec)
+        // extra 从 25 提到 34：退出飞行要 32 帧才走完，25 帧时录屏停在 q≈0.98，
+        // 拿不到"落地后第一帧"，无法做封面区像素差 ≤1 的落地核对（第 1 步验收项）。
+        val exitBase = exit(v, rec, extra = 34)
         rec.end()
         report("E2", "exit", mapOf(
             "A4" to assertStaggerExit(rec, exitBase),
