@@ -1031,7 +1031,7 @@ private fun SettingsRoot(vm: MainViewModel, scrollStates: MutableMap<String, Scr
                     // 图标必须与三段的手机/太阳/月亮**都不同**（用户多次强调图标不要重复），
                     // 且不能是"扫把"——用官方 palette（主题/外观语义）。
                     OIcon(Lucide.Palette, 19.dp, c.n700)
-                    Text("系统主题", style = body(15f, FontWeight.SemiBold, c.text))
+                    Text("主题", style = body(15f, FontWeight.SemiBold, c.text))
                 }
                 Spacer(Modifier.height(10.dp))
                 ThreeStopSegmentedControl(
