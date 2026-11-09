@@ -1430,6 +1430,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Album, key, flightKey, tab,
             artistFlies = true,
+            // 首页卡片封面是 RoundedCornerShape(8.dp)，与 HomeAlbumEntry 的
+            // coverOverlayClip(startRadiusDp = 8f) 同一个值。不传就落到 28f 默认值，
+            // 飞行圆角从 28dp 收到 16dp —— 起飞那一刻角被切掉一大块。
+            startRadiusDp = 8f,
         )
     }
 
@@ -1477,6 +1481,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Playlist, pid,
             com.shiyin.music.ui.homeShortcutFlightKey(pid), tab,
+            // 首页快捷入口封面同样是 RoundedCornerShape(8.dp)。
+            startRadiusDp = 8f,
         )
     }
 

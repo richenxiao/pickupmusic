@@ -4685,45 +4685,32 @@ private fun DetailOverlayHost(
         vm.albumArtistLabel(albumTracks) else ""
     val flyerMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
     val srcTitleAnchor = vm.titleAnchorOf(current.flightKey)
-    val titlePrefixLen: Int? = remember(flyerMeasurer, titleText, srcTitleAnchor) {
-        srcTitleAnchor?.let {
-            flyerPrefixLen(
-                flyerMeasurer, titleText, it.fontSizeSp, it.width,
-                androidx.compose.ui.text.font.FontWeight.SemiBold,
-            )
-        }
-    }
-    // 尾部层只在专辑/歌单详情上存在（歌手页没有 titleFly 通道）。
-    val hasTailLayer = current.type == com.shiyin.music.ui.DetailType.Album ||
-        current.type == com.shiyin.music.ui.DetailType.Playlist
+    // 标题**整段飞行**（2026-11-09）：飞行体从头到尾画完整标题，详情端真实标题在飞行期间
+    // 整体隐藏、落地帧才出现。歌手名早就是这条路。
+    // 原先专辑/歌单走"前 N 字由飞行体画 + 尾部留在落点淡入"（titleFly.tailAlpha），
+    // 实测两个后果：
+    //   ① 尾部提前画在落地位置，与前缀分离 ⇒ 用户："预先在落地的位置提前渲染导致重叠"；
+    //   ② 为消掉前缀与尾部之间的接缝，前缀字号在尾部可见窗口内被**强制跳到终态值**
+    //      （见 TextFlyer），进入 tx≥0.30 / 退出 tx≤0.40 ⇒ 用户："不会慢慢变小而是突然变小"。
+    // 整段飞行后两处都不存在：飞行的是同一份终端排版，落地帧逐字对齐。
+    val titleFlyState: com.shiyin.music.ui.TextFlyState? = null
     val tauNow = com.shiyin.music.ui.Flight.t.coerceIn(0f, 1f)
-    // 退出方向：尾部层/前缀透明也要等飞行体能画（否则真实标题的**前缀**先变透明、
-    // 飞行体下一帧才画 ⇒ 一帧空洞，实测帧 78 head 墨迹 0）。进入方向不等 ——
-    // 进入时终点本就该是空的，等一帧反而会让真实标题先出现在终点（E2）。
-    val flyerReadyForHandoff = visualPhase != com.shiyin.music.ui.OverlayPhase.Exiting ||
-        (showTitleFlyer && tgtTitle != null && srcTitleAnchor != null)
-    val titleFlyState: com.shiyin.music.ui.TextFlyState? =
-        if (hasTailLayer && titlePrefixLen != null && tgtTitle != null &&
-            detailSideTextHidden && com.shiyin.music.ui.Flight.key == current.flightKey &&
-            flyerReadyForHandoff
-        ) {
-            com.shiyin.music.ui.TextFlyState(
-                prefixLen = titlePrefixLen,
-                tailAlpha = if (flyerEntering) ((tauNow - 0.4f) / 0.5f).coerceIn(0f, 1f)
-                else (1f - tauNow / 0.35f).coerceIn(0f, 1f),
-            )
-        } else null
     // 退出方向："隐藏真实标题"必须等飞行体**真的能画**。退出第 1–2 帧源行锚点还没登记
     // （源页刚组合出来），飞行体组合不出来；此时若已经把真实标题藏掉，标题行会整段空白
     // （实测帧 76–77 空白、帧 79 才回来）。进入方向不需要这条 —— 进入时终点本来就该是空的。
     // 判据要与飞行体的**组合条件**完全一致（见下方统一飞行层：showTitleFlyer && tgtTitle &&
     // srcTitleAnchor），否则会出现"真实标题已藏、飞行体还没画"的一帧空洞（实测帧 78 头部 0 墨迹）。
     val titleFlyerComposable = showTitleFlyer && tgtTitle != null && srcTitleAnchor != null
-    val titleHiddenNow = detailSideTextHidden &&
+    // 退出相位里详情侧大字标题**一律**保持隐藏：不管 `detailSideTextHidden` 与
+    // `shown = null`（撤层）是不是同一帧生效，都不能让它在源页之上露一次。
+    // 实测（E1 首页→专辑 退出）：飞行末帧 93 → 帧 94 静止 → 帧 95 详情标题整块回来，
+    // 标题墨迹 286→2065px、包围盒 y865–881 隆到 y771–881（详情大字标题与卡片标题同时在）。
+    // 用户原话："落地后名字还会突发恶疾一样闪一下"。
+    val titleHiddenNow = (detailSideTextHidden ||
+        visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) &&
         !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !titleFlyerComposable)
-    // 飞行体画多少字：有尾部层时只画前缀，否则画全文（歌手页/歌手名仍走整段飞行）。
-    val titleFlyerPrefixLen =
-        if (hasTailLayer && titlePrefixLen != null) titlePrefixLen else titleText.length
+    // 飞行体画整段标题（与详情端真实标题同一份终端排版测量）。
+    val titleFlyerPrefixLen = titleText.length
 
     // ── 统一飞行层（列表入口）：封面不再等 sharedElement 注册，点击帧即起飞 ──
     // 位图取详情页同一份（专辑 = 首曲封面），保证飞行体与落点像素一致。
@@ -5231,15 +5218,16 @@ private fun DetailOverlayHost(
                     val t = a.top + (b.top - a.top) * q
                     val r = a.right + (b.right - a.right) * q
                     val bt = a.bottom + (b.bottom - a.bottom) * q
-                    // 圆角：歌手写真落点是**无圆角**的全宽写真，飞行期必须从源头像的圆角
-                    // （列表行 28dp / 网格 12dp）收到 0 —— 原先这条由 OverlayClip 插值，
-                    // 飞行体接管后得自己来，否则整段飞行都是 16dp 圆角、落定瞬间方角一闪。
-                    // 专辑/歌单两端都是 16dp，维持常量（它们已有逐帧验收，不在本轮范围）。
-                    val radiusDp = if (current.type == com.shiyin.music.ui.DetailType.Artist) {
-                        val rs = current.startRadiusDp
-                        val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
-                        rs * (1f - qq)
-                    } else 16f
+                    // 圆角必须**沿飞行插值**：源端是列表卡片/首页卡片的圆角（首页 8dp、
+                    // 列表行 8/10/12dp），落点是详情封面 16dp（歌手写真是 0，全宽）。
+                    // 原先非歌手入口写死 16dp，于是起飞那一帧圆角从 8dp 直接跳到 16dp
+                    // （实测：源帧四角内缩 16px → 下一帧 30px，211px 的方框上等于角被切掉一大块），
+                    // 用户："封面四角渲染不一，飞起时收起落地时候又展开"。口径与 OverlayClip
+                    // 的 coverOverlayClip 一致（startRadiusDp→endRadiusDp 线性插值）。
+                    val rsDp = current.startRadiusDp
+                    val reDp = if (current.type == com.shiyin.music.ui.DetailType.Artist) 0f else 16f
+                    val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
+                    val radiusDp = rsDp + (reDp - rsDp) * qq
                     // 「我的喜欢」走 Painter 直绘（专辑走 drawImage，落点本就取整）。飞行末帧若停在
                     // 599.99/759.99 这种亚像素矩形上，重采样结果与落地后的静态封面差 1px 以上，
                     // 落定瞬间会抖一下。这里与专辑路径统一口径：绘制矩形取整。
@@ -5525,16 +5513,10 @@ private fun TextFlyer(
     var fontSizeNow = src.fontSizeSp + (termFontSizeSp - src.fontSizeSp) * p
     var lineHeightNow = if (termLineHeightSp != null)
         srcLineHeightSp + (termLineHeightSp - srcLineHeightSp) * p else null
-    // 渲染器在**终态字号**处有一处非线性台阶：同一子串实测 19.9999sp→514px、20.0sp→538px。
-    // 于是"从下方逼近终态字号"的前缀比终端布局窄 24px（≈一个字），与**静止**的尾部之间
-    // 裂开一个字的空隙（E4；重录帧 30–38 实测 28px，帧 39 才合上）。尾部可见的整个窗口内
-    // 强制用终态字号绘制，前缀宽度即等于终端布局的前缀宽度，接缝归零。两侧各留 0.05 余量，
-    // 让字号跳变发生在尾部还完全透明的时候。
-    val tailVisibleWindow = if (entering) tau >= 0.30f else tau <= 0.40f
-    if (tailVisibleWindow) {
-        fontSizeNow = termFontSizeSp
-        if (termLineHeightSp != null) lineHeightNow = termLineHeightSp
-    }
+    // （2026-11-09 删）这里原有一段"尾部可见窗口内把字号强制跳到终态值"的补丁：
+    // 前缀由飞行体画、尾部由详情端真实标题画，渲染器在终态字号处有非线性台阶，
+    // 逼近时前缀比终端布局窄 ≈ 一个字，与静止尾部之间裂开空隙。整段飞行后没有第二份
+    // 排版，不存在接缝，这段强制跳变只会让飞行中的标题突然涨大/缩小（用户实测）。
     if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_TITLE_FONT_JUMP) && p >= 0.5f) {
         fontSizeNow = termFontSizeSp
         lineHeightNow = termLineHeightSp
