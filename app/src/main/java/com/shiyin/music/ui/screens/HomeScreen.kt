@@ -441,7 +441,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                         for ((key, ts) in sortedAlbums) {
                             val first = ts.first()
                             HomeAlbumEntry(key, "recent", vm, sharedScope) { coverMod, titleMod, artistMod, artistColor ->
-                                CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = coverMod.then(Modifier.shadowSm(RoundedCornerShape(8.dp))))
+                                CoverArt(first, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = coverMod)
                                 Text(
                                     first.album,
                                     // 标题：与详情同字族同字重（Figtree SemiBold），只变大小。
@@ -468,7 +468,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                     .clickableNoRipple { vm.play(t.id) },
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier.shadowSm(RoundedCornerShape(8.dp)))
+                                CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = Modifier)
                                 Text(
                                     t.title,
                                     style = body(12.5f, FontWeight.Bold, if (t.id == vm.player.currentId) c.a700 else c.text),
@@ -570,7 +570,7 @@ private fun DailyRecommendSection(vm: MainViewModel, sharedScope: androidx.compo
         ) {
             for ((key, t) in picks) {
                 HomeAlbumEntry(key, "daily", vm, sharedScope) { coverMod, titleMod, artistMod, artistColor ->
-                    CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = coverMod.then(Modifier.shadowSm(RoundedCornerShape(8.dp))))
+                    CoverArt(t, 106.dp, RoundedCornerShape(8.dp), fontSize = 38, modifier = coverMod)
                     Text(
                         t.album,
                         style = body(12.5f, FontWeight.SemiBold, c.text),

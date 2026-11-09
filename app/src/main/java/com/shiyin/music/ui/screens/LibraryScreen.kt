@@ -2197,7 +2197,12 @@ internal fun AlbumDetail(
                 else Modifier
             )
     ) {
-        Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
+        Staggered(
+            overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null,
+            // 返回键：退出时不参与反向错开、且更快淡出（用户："左上角返回键消失得不够快，
+            // 有点拖沓"）。它是 index 0，反向错开下延迟最长、成了最后一个走的。
+            exitDelayF = 0f, exitDurF = 0.18f,
+        ) {
             // P7：所属页不在前台时不组合控制层（共享 overlay 会把节点钉在屏幕上）。
             if (overlay?.pageActive != false) {
             BackButton {
@@ -2336,6 +2341,10 @@ private fun Staggered(
     // 歌手页退出时写真要飞 1d；内容提前 0.3d 淡完会只剩一张写真在空页上。
     // 歌手页传 0.75，其余页面沿用定稿的 0.3。
     exitDurF: Float = Motion.ExitStaggerDurF,
+    // 退出错开延迟系数：1 = 定稿的"越靠前越晚退"反向错开；
+    // 0 = 不延迟、立刻开始退 —— 顶部返回键这类控制层要马上让位（用户："返回键消失得
+    // 不够快，有点拖沓"：它是 index 0，反向错开下延迟最长，成了最后一个走的）。
+    exitDelayF: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     // 静止态直接渲染：错开动画层在 Idle 时若沿用入场 Animatable，元素被移出再
@@ -2381,7 +2390,8 @@ private fun Staggered(
                 }
             }
             com.shiyin.music.ui.OverlayPhase.Exiting -> {
-                val rev = (total - 1 - index).coerceAtLeast(0) * Motion.ExitStaggerGapMs
+                val rev = (total - 1 - index).coerceAtLeast(0) *
+                    Motion.ExitStaggerGapMs * exitDelayF
                 val dur = (d * exitDurF).toInt()
                 scope.launch {
                     alpha.animateTo(0f, tween(dur, delayMillis = rev.toInt(), easing = Motion.EmphasizedAccelerate))
