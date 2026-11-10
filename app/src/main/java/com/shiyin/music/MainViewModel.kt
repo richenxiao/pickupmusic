@@ -1145,9 +1145,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // playerOpen=false 收尾(同 onDismissRequest 既有收尾链,零新状态机)。
     // 注入方为空(播放 sheet 未组合)时兜底直接关,防手势空窗。
     var playerExitRequest by mutableStateOf<(() -> Unit)?>(null)
-    fun requestPlayerExit() { playerExitRequest?.invoke() ?: run { playerOpen = false; sleepMenu = false } }
+    fun requestPlayerExit() {
+        playerExitRequest?.invoke() ?: run { playerOpen = false; sleepMenu = false }
+    }
+
     /** 播放页封面：先完整收起 sheet，再由 AppRoot 打开专辑（不做跨窗口共享元素）。 */
     var albumAfterPlayerExit by mutableStateOf<String?>(null)
+
+    /**
+     * **从播放页打开的**那个详情的 flightKey；关掉它之后要回到播放页，而不是落到播放页底下的
+     * 那一页（tab 页）。
+     *
+     * 为什么必须有这条显式意图：打开详情前要先 `closeOverlays()` 把播放 sheet 关掉 ——
+     * 详情覆盖层在主窗口、播放页是盖在它上面的独立 Dialog 窗口，不关就看不见详情。于是
+     * 播放页被**销毁**，回来的路必须自己记，否则 back 只能落到 tab 页
+     * （真机状态链见 tmp-animshots/PLAYER_DETAIL_NAV_REPORT.md）。
+     *
+     * 用 flightKey 而不是布尔：任何"又开了一个别的详情"都会在 [openDetailInternal] 入口
+     * 把它清掉，天然不会把上一次的意图兑现到不相干的详情上（tab 切页丢弃详情时同理）。
+     */
+    var playerBackFor by mutableStateOf<String?>(null)
     /**
      * 本次进专辑页是**从播放页/首页（外部）**进来的。只有这种进入才播「整页长大」；
      * 音乐库列表点进去本来就有 sharedBounds 共享元素过渡，再叠整页缩放会加重
@@ -1327,6 +1344,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 不能像以前那样先把它撤掉。判据是"要保留的源层"与当前打开的详情是同一个，
         // 不是随便什么都能叠（否则两个详情会同时当前台）。
         val stacking = behind != null && openedDetail?.flightKey == behind.flightKey
+        // 又开了一个详情 ⇒ 上一次"从播放页来"的意图作废（播放页那两条入口会在
+        // openDetailInternal 返回后按 flightKey 重新写上自己的那一份）。
+        playerBackFor = null
         if (detailBusy || (openedDetail != null && !stacking)) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
             return
@@ -1382,6 +1402,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             openAlbumAfterPlayerExit(albumKey)
             return
         }
+        // 这条入口只会从播放页点封面/歌名进来；记下"回来的路"（见 [playerBackFor]）。
+        val fromPlayer = playerOpen
         // 播放页是从专辑详情里打开的：详情仍在 sheet 后面，别再重开一份。
         // 重开会在同帧把旧详情抽掉（用户看到的“默认返回/封面消失”就是这条竞态）。
         val existing = openedDetail
@@ -1400,6 +1422,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             playerCoverHidden = false
             playerSheetFade = 1f
             playerSheetFaded = false
+            if (fromPlayer) playerBackFor = existing.flightKey
             return
         }
         if (detailBusy) {
@@ -1423,6 +1446,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             playerCoverHidden = false
             playerSheetFade = 1f
             playerSheetFaded = false
+            // 从播放页来的：关掉专辑详情之后回播放页。
+            if (fromPlayer && openedDetail?.flightKey == "player-cover-$albumKey") {
+                playerBackFor = "player-cover-$albumKey"
+            }
         }
     }
 
@@ -1577,7 +1604,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
-        if (openedDetail != null) openedDetail = null
+        val closing = openedDetail
+        if (closing != null) {
+            // 这份详情是从播放页打开的吗？是的话关掉它要**回播放页**，不是落到播放页底下
+            // 的 tab 页（见 [playerBackFor] —— 播放页在打开详情时已被 closeOverlays() 关掉，
+            // 不显式记路就只能回 tab）。
+            val backToPlayer = playerBackFor != null && playerBackFor == closing.flightKey
+            openedDetail = null
+            if (backToPlayer) {
+                playerBackFor = null
+                playerOpen = true
+            }
+        }
     }
 
     /** 其他入口要走原路由时，覆盖层立即让位，避免两份详情并存。 */
@@ -9197,6 +9235,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun goArtistOf(id: Long, coverRect: androidx.compose.ui.geometry.Rect? = null) {
         val t = trackById(id) ?: return
         val artists = com.shiyin.music.data.MediaScanner.splitArtists(t.artist)
+        // closeOverlays() 会把播放页关掉（见 [playerBackFor]），回来的路要在这里先记下来。
+        val fromPlayer = playerOpen
         closeOverlays()
         if (artists.size <= 1) {
             val name = artists.firstOrNull() ?: t.artist
@@ -9205,6 +9245,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (coverRect != null) {
                 playerCoverRectScreen = coverRect
                 playerCoverTrackId = id
+                // 播放页底下往往还开着专辑详情（从专辑曲目进的播放页）。不先让位，
+                // openDetailInternal 会因"已有详情"**静默拒绝**歌手页 —— 观感就是
+                // "点歌手名进的是专辑详情"。与 [startPlayerCoverFlight] 同一条规则：
+                // 同一帧内旧详情退、新详情进，一次只留一份。
+                if (openedDetail != null) openedDetail = null
                 openDetailInternal(
                     com.shiyin.music.ui.DetailType.Artist, name, "player-artist-$name", tab,
                     coverTrackId = id,
@@ -9212,6 +9257,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     manualNoSheet = true,
                     fastScrim = true,
                 )
+                // 从播放页来的：关掉歌手页之后回播放页。
+                if (fromPlayer && openedDetail?.flightKey == "player-artist-$name") {
+                    playerBackFor = "player-artist-$name"
+                }
             } else {
                 openArtistDetailDirect(name)
             }
