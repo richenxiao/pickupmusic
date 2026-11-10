@@ -9280,6 +9280,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailPromoteBehind = true
         artistReturnFlight = true
         openedDetail = null
+        // 返回栈：把上一层抬回前台**就是**那次入栈要的返回，返回目的当场兑现。
+        // 不清的话 detailReturnTo 还指着刚被抬回来的这一层，下一次返回会走
+        // requestCloseDetail 的 returnTo 分支把它**重新打开一遍** —— 画面与之前逐像素
+        // 相同，表现为"返回没反应"（用户实测：音乐库→专辑→歌手→返回专辑后，再按返回
+        // 无效，要按第三次才回音乐库）。实测状态链见 tmp-animshots/D_FIX_REPORT.md。
+        detailReturnTo = null
     }
 
     /**
