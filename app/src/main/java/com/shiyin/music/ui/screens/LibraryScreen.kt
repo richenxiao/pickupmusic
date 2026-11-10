@@ -2642,7 +2642,15 @@ internal fun ArtistDetail(
     // v1.3.3 返回恢复:局部状态改 VM 快照初值 + onDispose 写回——下钻专辑再返回时
     // 恢复展开/滚动位;完整退出歌手页由 RootBackHandler 清快照(clearArtistUiState),
     // 下次进入从顶部+折叠开始,不残留。remember {} 初值只对首次组合生效。
-    val savedUi = vm.artistUiState(name)
+    //
+    // 2026-11-11：**详情覆盖层入口不继承这份快照**（overlay != null）。快照只服务于
+    // "音乐库 → 歌手页 → 下钻专辑 → 返回"那条**页内**链，而覆盖层入口（专辑页点歌手名、
+    // 播放页点歌手名、音乐库/搜索的歌手行）是**新开一张页**，读到的却是页内链留下的旧位移：
+    // 恢复出来的滚动量让 collapseProgress 首帧即为 1，歌手名直接落在顶栏折叠位 ——
+    // AppRoot 从歌手页读到的名字落点因此是"顶栏那颗小字"而不是写真左下角的大字，
+    // 用户报"专辑页点歌手名，飞到了下滑之后的小歌手名"。
+    val savedUi = if (overlay == null) vm.artistUiState(name)
+    else com.shiyin.music.ui.ArtistUiState()
     var showAllAlbums by remember(name) { mutableStateOf(savedUi.showAllAlbums) }
     // v4.3: song list grows 5 at a time when the user taps 展开 — no longer a
     // single 展开→all toggle. Initial cap is 5 tracks.

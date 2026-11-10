@@ -1,7 +1,10 @@
 package com.shiyin.music.nav
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -290,5 +293,49 @@ class PlayerDetailNavRegressionTest {
         settle(vm)
         assertEquals("应回到专辑详情（上一轮修好的那条路径）", DetailType.Album, vm.openedDetail?.type)
         assertFalse("非播放页入口不得把播放页拽出来", vm.playerOpen)
+    }
+
+    /**
+     * 专辑页 → 点歌手名 → 歌手页：歌手页必须以**展开位**打开，歌手名落在写真左下角的大字上。
+     *
+     * 歌手页的滚动/展开快照（`ArtistUiState`）只服务于"页内下钻再返回"那条链
+     * （音乐库 → 歌手页 → 下钻专辑 → 返回）。**详情覆盖层入口读到它就是错的**：
+     * 恢复出来的滚动量让 `collapseProgress` 首帧即为 1 ⇒ AppRoot 从歌手页读到的
+     * 落点锚点是**顶栏折叠位的小字**，名字于是飞向"下滑之后的小歌手名"，而不是
+     * 写真左下角那颗大字（用户 2026-11-11 报："你整错了吧？"）。
+     *
+     * 判据用「热门」小节的位置：展开位时它在 320dp 写真之下，折叠位时被顶到屏幕顶部。
+     */
+    @Test
+    fun albumToArtist_opensAtExpandedPosition_notRestoredScroll() {
+        val vm = boot()
+        val (albumKey, _) = singleArtistAlbum(vm)
+        val name = vm.albumArtistSet(vm.albumOrder(albumKey)).first { it.isNotBlank() }
+
+        // 复刻真实写入路径（ArtistDetail 的 onDispose 在"歌手页 → 下钻专辑"时写回）
+        ui {
+            vm.saveArtistUiState(
+                name,
+                com.shiyin.music.ui.ArtistUiState(
+                    showAllAlbums = false,
+                    songCap = 5,
+                    firstVisibleIndex = 1,
+                    firstVisibleOffset = 1200,
+                ),
+            )
+        }
+        ui { vm.tab = Tab.Library; vm.openLibraryAlbumDetail(albumKey, "t-lib-$albumKey") }
+        settle(vm)
+        assertEquals("前置：专辑详情必须打开", DetailType.Album, vm.openedDetail?.type)
+
+        ui { vm.goAlbumArtistOf(albumKey) }
+        settle(vm)
+        assertEquals("点歌手名必须开出歌手页", DetailType.Artist, vm.openedDetail?.type)
+
+        val hotTop = rule.onNodeWithText("热门").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "歌手页必须停在展开位（名字在写真左下角）；热门行被顶到顶部说明恢复了下滑位置，实际 top=$hotTop",
+            hotTop > 200.dp,
+        )
     }
 }
