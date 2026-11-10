@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow as boundsInWindowExt
@@ -364,6 +365,21 @@ fun PlayerScreen(vm: MainViewModel) {
                             }
                             .basicMarquee(initialDelayMillis = 6000, repeatDelayMillis = 6000),
                     )
+                    // R1：播放页 → 歌手页只飞**歌手名**。起点锚点按固定 key 归档，
+                    // 进出两个方向读同一份（与专辑页头部歌手名同一条机制）。
+                    // 多歌手会弹选择器、不开详情，因此只登记唯一歌手。
+                    val artistFlightKey = remember(track.artist) {
+                        com.shiyin.music.data.MediaScanner.splitArtists(track.artist)
+                            .singleOrNull()?.let { "player-artist-$it" }
+                    }
+                    val artistSrcAnchor = Modifier.onGloballyPositioned { coords ->
+                        val fk = artistFlightKey ?: return@onGloballyPositioned
+                        val b = coords.boundsInRoot()
+                        val a = com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 14.5f,
+                        )
+                        if (vm.srcTitleAnchors[fk] != a) vm.srcTitleAnchors[fk] = a
+                    }
                     Text(
                         track.artist,
                         style = body(14.5f, FontWeight.Normal, c.n600),
@@ -371,6 +387,7 @@ fun PlayerScreen(vm: MainViewModel) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { vm.goArtistOf(track.id, vm.playerCoverRectScreen) }
+                            .then(artistSrcAnchor)
                             .basicMarquee(initialDelayMillis = 6000, repeatDelayMillis = 6000),
                     )
                 }

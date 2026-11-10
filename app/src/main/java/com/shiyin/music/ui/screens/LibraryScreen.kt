@@ -1534,7 +1534,11 @@ internal fun AlbumDetail(
     val rootView = androidx.compose.ui.platform.LocalView.current
     // 只在「外部进入」（播放页/首页）时整页长大；库内列表点进去已有共享元素过渡，
     // 再叠整页缩放会让场景显得更大更不自然。标志取用即清，避免下次库内进入误播。
-    val externalEnter = remember(key) { if (overlay != null) false else vm.albumExternalEnter }
+    // instantAppear：作为"已经在下面、现在被露出来"的那一层（详情栈底层 / 提升返回的
+    // 目标层）时，第一帧就得是不透明原尺寸 —— 否则它底下露出的 tab 页会一起可见。
+    val externalEnter = remember(key) {
+        if (overlay != null) false else vm.albumExternalEnter
+    } && overlay?.instantAppear != true
     var appear by remember(key) { mutableStateOf(!externalEnter) }
     androidx.compose.runtime.LaunchedEffect(key) {
         if (overlay == null) vm.albumExternalEnter = false

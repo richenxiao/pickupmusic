@@ -169,6 +169,14 @@ internal data class AlbumOverlaySpec(
     val scrolling: Boolean = false,
     /** P7：所属底栏页是否在前台且切页已停。 */
     val pageActive: Boolean = true,
+    /**
+     * 这一份是"已经在下面、现在被露出来"的那一层（详情栈底层 / 提升返回的目标层）：
+     * 跳过 AlbumDetail 的整页 appear 动画，第一帧就完全不透明 + 原尺寸。
+     *
+     * 不这么做，新组合出来的底层会以 alpha 0→1、缩放 0.94→1 淡入，而它底下就是 tab 页
+     * ⇒ 退场那几帧能看到"专辑页与音乐库列表叠在一起"（用户报："乱切到其他页面"）。
+     */
+    val instantAppear: Boolean = false,
     /** P7：所属页在切页动画中的横向位移（绘制/布局期读取）。 */
     /** 详情封面在屏幕坐标下的矩形（主窗口手写飞行层的落点）。 */
     val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},

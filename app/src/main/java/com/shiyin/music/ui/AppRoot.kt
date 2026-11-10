@@ -4552,6 +4552,10 @@ private fun DetailOverlayHost(
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetailSurface(tab, true)
                 vm.detailBusy = false
+                // 提升为前台**不重播进入动画**（否则整页再淡入一次），但配色是另一回事：
+                // 退出方向已经把 colorProgress 动画到 0（歌手名变灰），这里不补回去就永远停在灰。
+                // 用与进入同一条曲线补 0→1，就是"返回时名字颜色渐变回橙色"。
+                launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
                 return@LaunchedEffect
             }
             if (vm.consumeDetailInstantClose(tab)) {
@@ -5020,10 +5024,18 @@ private fun DetailOverlayHost(
         // 取值顺序：detailStackBelow（新的压栈源层）优先，为 null 时回落到 detailBehind
         // —— E11/E13 那条"歌手页当底层"的老路径仍走 detailBehind，行为与改动前逐帧一致，
         // 这样本轮能"只用 E12 验证"，不会顺手改到别的入口。
-        val belowDetail = vm.detailStackBelow ?: vm.detailBehind
-        if (belowDetail != null && vm.detailStackBelow != null) {
+        //
+        // 2026-11-10 补：**提升返回**时目标层也要现在就组合出来。此前它要等退场结束才
+        // 提升，而退场期间页面已经淡出 ⇒ 中间 2–3 帧露出来的是 tab 页
+        // （用户报："过渡有乱切到其他页面的情况"，实测音乐库列表）。
+        val promoteTarget = if (open == null && vm.detailPromoteBehind) vm.detailBehind else null
+        val belowDetail = vm.detailStackBelow ?: promoteTarget
+        if (belowDetail != null && (vm.detailStackBelow != null || promoteTarget != null)) {
             // 压栈路径：任意类型都渲染。
-            Box(Modifier.fillMaxSize()) {
+            // 这一层自己必须有不透明底色：详情页内容本身没有背景（奶油底是 host 的 scrim），
+            // 而退出方向 scrim 会淡到 0 ⇒ 不加这一笔，退场那几帧底下就是 tab 页
+            // （实测：专辑页文字与音乐库列表叠在一起）。
+            Box(Modifier.fillMaxSize().background(c.bg)) {
                 when (belowDetail.type) {
                     com.shiyin.music.ui.DetailType.Album -> com.shiyin.music.ui.screens.AlbumDetail(
                         vm,
@@ -5038,6 +5050,9 @@ private fun DetailOverlayHost(
                             artistHidden = false,
                             coverTrackId = belowDetail.coverTrackId,
                             pageActive = false,
+                            // 这一层"本来就在下面"，要么被目标页盖着、要么正被露出来：
+                            // 第一帧就必须不透明原尺寸，不能播 appear 淡入（否则透出 tab 页）。
+                            instantAppear = true,
                             onTitleAnchor = {},
                             onArtistAnchor = {},
                             onBack = {},
@@ -5434,7 +5449,16 @@ private fun DetailOverlayHost(
                     src = srcTitleAnchor,
                     tgt = tgtTitle!!,
                     text = titleText,
-                    srcColor = c.text,
+                    // 歌手名的**另一端颜色**必须与那一端真实文字一致，否则落地会闪一下：
+                    // 专辑页头部那颗是强调色（详情打开态），播放页那颗是次要灰。
+                    // 之前一律用 c.text（黑）⇒ 退出时"白 → 黑 → 落地变橙"（用户实测）。
+                    srcColor = when {
+                        !isArtist -> c.text
+                        current.flightKey.startsWith("album-artist-") -> c.a700
+                        current.flightKey.startsWith("player-artist-") &&
+                            com.shiyin.music.ui.Flight.reverse -> c.a700
+                        else -> c.n600
+                    },
                     // 歌手名落点是写真左下角的白色大字（§4.3/§5.2），颜色要连续渐变到白。
                     tgtColor = if (isArtist) androidx.compose.ui.graphics.Color.White else c.text,
                     progress = com.shiyin.music.ui.Flight.geometryP,
