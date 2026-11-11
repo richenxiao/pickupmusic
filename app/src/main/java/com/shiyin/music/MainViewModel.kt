@@ -1512,32 +1512,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 歌手页里点专辑：记录返回栈，专辑覆盖层直显；返回回到歌手页。 */
-    fun openAlbumFromArtist(albumKey: String) {
-        val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist }
-        if (artist != null) detailReturnTo = artist
-        openAlbumDetailDirect(albumKey)
-    }
-
     /**
      * 歌手页专辑卡 → 专辑详情：**走 AppRoot 统一飞行层**（与列表入口同一条路）。
      *
-     * 2026-11-07 迁移：原先走手写层（manualCover=true + playerCoverRectScreen），
-     * 与统一层的起点归档是两套机制、两套隐藏判据；现在源矩形直接归档进
-     * [flightSrcRects]，飞行体/隐藏/回程全部由统一层负责（退出时统一层读
-     * flightExitTo = flightSrcRects[flightKey]）。
+     * 起点由卡片自己 `onGloballyPositioned` **常驻登记**：封面矩形写进
+     * [flightSrcRects]、专辑名锚点写进 `srcTitleAnchors`，key 都是 `artist-album-<专辑>`。
+     * 这里**不再**从点击处现抓矩形 —— 旧实现在点击帧用
+     * `positionInWindow() + getLocationOnScreen()` 现抓一份**屏幕坐标**，而统一层读的是
+     * root 坐标（要减 hostOriginRoot），两套坐标系混用会把封面起点算歪；而且抓不到时
+     * 还会退到 `openAlbumFromArtist`（无 behind、无飞行）—— 那正是"点专辑卡没动画、
+     * 返回还回不到歌手页"的来源。
+     *
+     * 歌手名**不**参与飞行（已经在歌手的页面里），所以不登记 artist 锚点。
      */
-    fun openAlbumFromArtistFlight(
-        albumKey: String,
-        coverRect: androidx.compose.ui.geometry.Rect,
-        titleAnchor: com.shiyin.music.ui.TextAnchor,
-    ) {
+    fun openAlbumFromArtistFlight(albumKey: String) {
         val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist } ?: return
         val first = albumOrder(albumKey).firstOrNull() ?: return
         detailReturnTo = artist
-        // 旧歌手详情先让位；飞行用刚抓到的卡片矩形，不依赖它继续组合。
-        openedDetail = null
-        flightSrcRects["artist-album-$albumKey"] = coverRect
+        // 不清 openedDetail：让 openDetailInternal 认出 behind 就是当前页 ⇒ stacking=true
+        // ⇒ 歌手页作为详情栈底层继续组合（进入期间不会透出底下的 tab 页），
+        // 返回时 promoteBehind 把同一份歌手页抬回前台。
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Album,
             albumKey,
@@ -1549,8 +1543,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             fastScrim = true,
             behind = artist,
         )
-        // 歌手页在打开专辑时会被替换，源锚点没有机会由布局回调写入，这里直接归档。
-        srcTitleAnchors["artist-album-$albumKey"] = titleAnchor
     }
 
     /** 音乐库列表/网格 → 歌手（写真页）。startWidth/radius 由源布局给出。 */
@@ -9326,20 +9318,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 相同，表现为"返回没反应"（用户实测：音乐库→专辑→歌手→返回专辑后，再按返回
         // 无效，要按第三次才回音乐库）。实测状态链见 tmp-animshots/D_FIX_REPORT.md。
         detailReturnTo = null
-    }
-
-    /**
-     * 歌手页专辑栏点某张卡（E13）：**这张卡就是来时那张专辑** ⇒ 当作返回，返回 true。
-     *
-     * 判据放在 VM 而不是 composable 里，是为了能被测试直接调用——Compose 的点击在
-     * 冻结时钟下点不动（performClick/waitForIdle 会等一个不推进的时钟），项目里
-     * E8/E9/E10 同理都改成调"点击处理器所调的那一个 VM 入口"。
-     */
-    fun tapArtistAlbumCardReturn(albumKey: String): Boolean {
-        val behind = detailBehind ?: return false
-        if (behind.type != com.shiyin.music.ui.DetailType.Album || behind.id != albumKey) return false
-        promoteBehind()
-        return true
     }
 
     // ── v1.1/v1.5 favorites + toast ────────────────────────────────────────

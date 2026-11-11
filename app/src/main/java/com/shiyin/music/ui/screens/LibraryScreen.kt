@@ -2949,13 +2949,13 @@ internal fun ArtistDetail(
                     ) {
                         for ((albKey, ts) in albums) {
                             val firstT = ts.first()
-                            var cardCoverRect by remember(albKey) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-                            var cardTitleAnchor by remember(albKey) { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
-                            val cardView = androidx.compose.ui.platform.LocalView.current
                             Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickableNoRipple {
-                                // E13：这张卡就是**来时那张专辑**（E12 从专辑页过来的）⇒
-                                // 点它 = 返回，不该再叠一层新的专辑详情。判据在 VM 里（可测）。
-                                if (!vm.tapArtistAlbumCardReturn(albKey) && overlay != null) {
+                                // 2026-11-11：点专辑栏任意一张卡都**新开一层专辑详情**（歌手页压在下面），
+                                // 不再有"这张卡就是来时那张 ⇒ 当作返回"的特例 —— 那个特例走提升路径，
+                                // 不播进入/退出飞行（用户："点专辑卡没有飞行动画，直接硬切"），而且提升的
+                                // 退场动画会让 detailBusy 吞掉紧接着的那一下返回（"第一次返回没反应，
+                                // 第二次直接回首页"）。
+                                if (overlay != null) {
                                     // 详情栈底层会用同一份歌手页，先把滚动位置写回快照。
                                     vm.saveArtistUiState(
                                         name,
@@ -2965,13 +2965,7 @@ internal fun ArtistDetail(
                                             listState.firstVisibleItemScrollOffset,
                                         ),
                                     )
-                                    val r = cardCoverRect
-                                    val a = cardTitleAnchor
-                                    if (r != null && a != null) {
-                                        vm.openAlbumFromArtistFlight(albKey, r, a)
-                                    } else {
-                                        vm.openAlbumFromArtist(albKey)
-                                    }
+                                    vm.openAlbumFromArtistFlight(albKey)
                                 } else vm.openAlbum(albKey)
                             }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 CoverArt(
@@ -2990,22 +2984,12 @@ internal fun ArtistDetail(
                                                 vm.artistReturnFlight
                                             ) 0f else 1f
                                         }
+                                        // 统一飞行层的起点（root 坐标）：无条件登记，点击帧即取。
                                         .onGloballyPositioned { coords ->
-                                            val p = coords.positionInWindow()
-                                            val loc = IntArray(2)
-                                            cardView.getLocationOnScreen(loc)
-                                            cardCoverRect = androidx.compose.ui.geometry.Rect(
-                                                loc[0] + p.x, loc[1] + p.y,
-                                                loc[0] + p.x + coords.size.width,
-                                                loc[1] + p.y + coords.size.height,
-                                            )
-                                            // 统一飞行层的起点（root 坐标）：无条件登记，点击帧即取。
-                                            val bRoot = coords.boundsInRoot()
+                                            val b = coords.boundsInRoot()
                                             val k = "artist-album-$albKey"
-                                            val rRoot = androidx.compose.ui.geometry.Rect(
-                                                bRoot.left, bRoot.top, bRoot.right, bRoot.bottom,
-                                            )
-                                            if (vm.flightSrcRects[k] != rRoot) vm.flightSrcRects[k] = rRoot
+                                            val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                                            if (vm.flightSrcRects[k] != r) vm.flightSrcRects[k] = r
                                         },
                                 )
                                 Text(
@@ -3017,11 +3001,13 @@ internal fun ArtistDetail(
                                         .graphicsLayer {
                                             alpha = if (vm.detailTextHiddenKey == "artist-album-$albKey") 0f else 1f
                                         }
+                                        // 专辑名的飞行起点：与首页卡片同一条机制（srcTitleAnchors 常驻登记）。
+                                        // 歌手名**不**登记 —— 已经在歌手的页面里，名字不参与飞行。
                                         .onGloballyPositioned { coords ->
                                             val b = coords.boundsInRoot()
-                                            cardTitleAnchor = com.shiyin.music.ui.TextAnchor(
-                                                b.left, b.top, b.width, b.height, 12.5f,
-                                            )
+                                            val k = "artist-album-$albKey"
+                                            val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 12.5f)
+                                            if (vm.srcTitleAnchors[k] != a) vm.srcTitleAnchors[k] = a
                                         },
                                 )
                                 Text("${ts.size} 首", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.offset(y = (-4).dp))

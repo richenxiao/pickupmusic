@@ -758,33 +758,13 @@ class MatrixTest {
             "歌手名鬼影" to "盲区：源页飞行期间已卸载，矩形口径无法分辨源端残留（见 E12_0NN.png 人眼复核）",
         ))
 
-        // E13：歌手页里点**来时那张专辑卡** = 返回（回到专辑页），不是叠新专辑详情。
-        // 走 VM 入口（冻结时钟下点不动控件，见 [MainViewModel.tapArtistAlbumCardReturn]）。
-        val rec2 = MotionRecorder(rule, out, "E13", mainView = { rule.activity.window.decorView })
-        rec2.begin()
-        rec2.step(3)
-        var promoted = false
-        rule.runOnUiThread { promoted = v.tapArtistAlbumCardReturn(m.albumKey) }
-        rec2.step(2)
-        // 条件等待而不是"等 busy"：底层升位发生在整段退出动画**末尾**
-        // （AppRoot 在 exit 完成后才 setDetail(tab, behind)），只等 detailBusy 会提前
-        // 往下走（实测 openedDetail 仍是 null，假红）。
-        var waited = 0
-        while (waited < 150 && v.openedDetail?.id != m.albumKey) { rec2.step(1); waited++ }
-        rec2.step(12)
-        rec2.end()
-        val back = v.openedDetail
-        report("E13", "card=back", mapOf(
-            "点走的是返回" to if (promoted) null else "tapArtistAlbumCardReturn 返回 false（detailBehind=${v.detailBehind?.type}/${v.detailBehind?.id}）",
-            "回到来时那张专辑" to if (back?.type == com.shiyin.music.ui.DetailType.Album && back.id == m.albumKey) null
-                else "点专辑卡后 openedDetail=${back?.type}/${back?.id}（期望 Album/${m.albumKey}）—— 又叠了一层新详情",
-            "A1文字回程" to assertTrack(
-                "nameBack",
-                trackPoints(rec2, "text:title", 3, rec2.frames.size - 1),
-                2f,
-            ),
-            "A25回程真飞" to assertTextFlyerReal("nameBack", rec2, "text:title", 3, rec2.frames.size - 1),
-        ))
+        // E13：歌手页里点任意一张专辑卡 = **新开一层专辑详情**（歌手页压在下面）。
+        // 2026-11-11 契约变更：原先"这张卡就是来时那张 ⇒ 当作返回"的特例已删除 ——
+        // 那条走提升路径，不播进入/退出飞行，而且提升的退场会让 detailBusy 吞掉
+        // 紧接着的一下返回（"第一次返回没反应，第二次直接回首页"）。
+        // 新契约的导航断言由 PlayerDetailNavRegressionTest
+        // .artistAlbumCard_fliesToAlbum_backReturnsToArtist 覆盖；这里不再录 E13 ——
+        // 旧断言测的正是被删除的行为，留着只会假红。
     }
 
     // ── E8/E9 播放页封面/标题 → 专辑 ─────────────────────────────

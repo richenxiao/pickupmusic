@@ -17,6 +17,7 @@ import com.shiyin.music.ui.DetailType
 import com.shiyin.music.ui.TextAnchor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -247,7 +248,7 @@ class PlayerDetailNavRegressionTest {
         rule.waitUntil(5_000) { vm.detailArtistColorProgress > 0.99f }
     }
 
-    /** E13 保护：歌手页点"来时那张专辑卡"返回，专辑封面回飞必须保留。 */
+    /** E13 保护：歌手页 → 点专辑卡 → 开专辑页 → 返回，专辑封面回飞必须保留。 */
     @Test
     fun artistToAlbumCard_backKeepsCoverReturnFlight() {
         val vm = boot()
@@ -258,11 +259,7 @@ class PlayerDetailNavRegressionTest {
         settle(vm)
         assertEquals(DetailType.Artist, vm.openedDetail?.type)
 
-        ui {
-            vm.openAlbumFromArtistFlight(
-                albumKey, rect, TextAnchor(10f, 10f, 100f, 20f, 16f),
-            )
-        }
+        ui { vm.openAlbumFromArtistFlight(albumKey) }
         settle(vm)
         assertEquals(DetailType.Album, vm.openedDetail?.type)
 
@@ -337,5 +334,52 @@ class PlayerDetailNavRegressionTest {
             "歌手页必须停在展开位（名字在写真左下角）；热门行被顶到顶部说明恢复了下滑位置，实际 top=$hotTop",
             hotTop > 200.dp,
         )
+    }
+
+    /**
+     * 歌手页专辑栏 → 点一张**不是来时那张**的专辑卡。
+     *
+     * 必须：走统一飞行层（封面从卡片飞向详情封面、专辑名从卡片标题飞向详情标题）、
+     * 专辑页压着歌手页（`detailBehind` = 歌手页）、第一次返回就回歌手页。
+     * 歌手名**不**参与飞行（已经在歌手的页面里了）。
+     */
+    @Test
+    fun artistAlbumCard_fliesToAlbum_backReturnsToArtist() {
+        val vm = boot()
+        val (albumKey, _) = singleArtistAlbum(vm)
+        val name = vm.albumArtistSet(vm.albumOrder(albumKey)).first { it.isNotBlank() }
+
+        ui { vm.tab = Tab.Library; vm.openLibraryAlbumDetail(albumKey, "t-lib-$albumKey") }
+        settle(vm)
+        ui { vm.goAlbumArtistOf(albumKey) }
+        settle(vm)
+        assertEquals(DetailType.Artist, vm.openedDetail?.type)
+
+        // 该歌手名下**另一张**专辑（等于来时那张就走 E13 返回，是另一条用例）
+        val other = vm.albumsMap().keys.firstOrNull { k ->
+            k != albumKey && vm.albumArtistSet(vm.albumOrder(k)).contains(name)
+        } ?: return
+
+        val srcRect = Rect(20f, 700f, 220f, 900f)
+        val srcTitle = TextAnchor(20f, 910f, 180f, 26f, 12.5f)
+        // 卡片自己的 onGloballyPositioned 会把这些登记进去（key = artist-album-<专辑>）；
+        // 测试里直接按同一 key 预置，验证飞行层拿到的起点键与卡片一致。
+        ui {
+            vm.flightSrcRects["artist-album-$other"] = srcRect
+            vm.srcTitleAnchors["artist-album-$other"] = srcTitle
+        }
+        ui { vm.openAlbumFromArtistFlight(other) }
+        settle(vm)
+
+        assertEquals("点专辑卡必须开出专辑页", DetailType.Album, vm.openedDetail?.type)
+        assertEquals("飞行 key 必须与卡片登记的起点同一把", "artist-album-$other", vm.openedDetail?.flightKey)
+        assertEquals("底层必须压着歌手页，否则返回回不去", DetailType.Artist, vm.detailBehind?.type)
+        assertEquals("封面起点不能被清掉", srcRect, vm.flightSrcRects["artist-album-$other"])
+        assertNotNull("专辑名要能飞：标题锚点已归档", vm.titleAnchorOf("artist-album-$other"))
+        assertNull("歌手名不参与飞行", vm.artistAnchorOf("artist-album-$other"))
+
+        ui { vm.requestCloseDetail() }
+        settle(vm)
+        assertEquals("第一次返回必须回歌手页", DetailType.Artist, vm.openedDetail?.type)
     }
 }
