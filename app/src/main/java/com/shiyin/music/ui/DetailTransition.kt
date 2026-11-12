@@ -72,6 +72,12 @@ data class DetailRef(
     val artistFlies: Boolean = false,
     /** 手写封面来自歌手页专辑卡（不是播放页 sheet）：不隐藏/关闭播放页。 */
     val manualNoSheet: Boolean = false,
+    /**
+     * 2026-11-12：这份引用重新成为当前页时，要按 MainViewModel.artistUiState 快照恢复滚动。
+     * 只给"被别的详情压下去、之后又回来的歌手页"打标（返回恢复）；新开一张不带标。
+     * ⚠️ 必须留在**最后一个参数**：openDetailInternal 是按位置构造它的。
+     */
+    val restoreScroll: Boolean = false,
 )
 
 /** 歌手详情（写真页）在覆盖层模式下的参数。 */

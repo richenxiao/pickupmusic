@@ -1326,6 +1326,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         manualNoSheet: Boolean = false,
         fastScrim: Boolean = false,
         behind: com.shiyin.music.ui.DetailRef? = null,
+        restoreScroll: Boolean = false,
     ) {
         // 详情层栈：目标页叠在**已打开的详情**之上时放行 —— 源页要保持组合并保持可见，
         // 不能像以前那样先把它撤掉。判据是"要保留的源层"与当前打开的详情是同一个，
@@ -1365,6 +1366,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
             coverTrackId, manualCover, artistFlies, manualNoSheet,
+            restoreScroll = restoreScroll,
         )
     }
 
@@ -1542,6 +1544,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             name,
             "direct-artist-$name",
             Tab.Library,
+            restoreScroll = true,
         )
         detailReturnTo = artist
         openDetailInternal(
@@ -1558,7 +1561,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAlbumFromArtistFlight(albumKey: String) {
-        val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist } ?: return
+        val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist }?.copy(restoreScroll = true) ?: return
         val first = albumOrder(albumKey).firstOrNull() ?: return
         detailReturnTo = artist
         // 不清 openedDetail：让 openDetailInternal 认出 behind 就是当前页 ⇒ stacking=true
@@ -1605,6 +1608,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             openDetailInternal(
                 back.type, back.id, back.flightKey, back.sourceTab,
                 back.startWidthPx, back.startRadiusDp,
+                // 回到"已存在的那张歌手页"：带上它的恢复标记（新开的不带）
+                restoreScroll = back.restoreScroll,
             )
             return
         }
