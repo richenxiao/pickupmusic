@@ -690,7 +690,10 @@ fun assertHandoff(
         return "A11 行高不一致：飞行 %.2f / 真实 %.2f".format(fLh, dLh)
     }
     val dLc = det.values["lineCount"] ?: 0f
-    val fLc = flyer.values["lineCount"] ?: 0f
+    // 前缀模型（22ff828）：飞行体只带前缀（自身排版恒 1 行），行数一致性的正确口径是
+    // 飞行体**终态测量**的行数 termLineCount 与真实标题一致；它比不出来才是接缝跳变。
+    // 没有 termLineCount 的老探针回退到飞行体自身行数（整段飞行模型）。
+    val fLc = flyer.values["termLineCount"] ?: flyer.values["lineCount"] ?: 0f
     if (dLc < 1f) return "A11 详情行数样本为 0"
     if (abs(fLc - dLc) > 0.01f) return "A11 行数不一致：飞行 %.0f 行 / 真实 %.0f 行".format(fLc, dLc)
 
@@ -719,6 +722,7 @@ fun assertHandoff(
     val b = maxOf(dy + dh, fy + fh).toInt() + margin
     val diff = regionDiff(rec.frames[fa], rec.frames[fb], l, t, r, b)
     // 再按 8% 字号缩小（M11）估算出的像素差远大于 0.12；正常残差只有几个百分点。
+    println("A11 交接像素差=%.2f%%（帧 %d→%d，矩形 %d,%d-%d,%d）".format(diff * 100, fa, fb, l, t, r, b))
     return if (diff > pixelMax) {
         "A11 交接帧文字区像素差 %.1f%% > %.1f%%（帧 %d→%d）".format(diff * 100, pixelMax * 100, fa, fb)
     } else null
