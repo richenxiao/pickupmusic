@@ -4465,6 +4465,11 @@ private fun DetailOverlayHost(
     LaunchedEffect(open) {
         val target = open
         if (target != null) {
+            // 详情栈返回（提升为前台）**不是打开**：这一层本来就一直在组合，绝不能
+            // 再播一次进入飞行。漏掉这一条时，飞行体会拿上一层（专辑）残留的起点矩形，
+            // 把歌手写真从专辑卡片位置放大到写真位再消失（用户 2026-11-12 逐帧录屏）。
+            // 提升分支的收尾（相位/配色/不重播）在下一个 LaunchedEffect(open) 里。
+            if (promotedRef?.flightKey == target.flightKey) return@LaunchedEffect
             // 进入的可见性/锚点已在组合期置好（见上方同步进入块），这里只跑时钟。
             //
             // ── H1：就绪后才起飞 ────────────────────────────────────────────
