@@ -4954,6 +4954,14 @@ private fun DetailOverlayHost(
     androidx.compose.runtime.SideEffect {
         vm.detailCoverHiddenKey = if (flyHiding) current.flightKey else null
     }
+    // SideEffect 只在成功组合后执行；退出落定与详情栈弹出同帧时，宿主直接移出组合，
+    // "写回 null"那次永远没机会跑 ⇒ 源行封面 alpha 恒 0（用户实测：退出落地后封面/
+    // 写真有概率消失，专辑、歌手两个入口同通道）。谁藏的谁还：移出组合时兜底归还。
+    androidx.compose.runtime.DisposableEffect(current.flightKey) {
+        onDispose {
+            if (vm.detailCoverHiddenKey == current.flightKey) vm.detailCoverHiddenKey = null
+        }
+    }
     // 退出期间（含飞行结束后到覆盖层被移除之间的那几帧）详情静态封面必须**一直**藏着。
     // 只按 flyHiding 藏的话，t 到 1 那一帧大封面会在终点重新出现、随后覆盖层才移除 ——
     // 实测退出末段 111–116 帧大封面在终点复现，观感就是"飞回去之后又弹回来一下"。

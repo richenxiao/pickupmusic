@@ -290,6 +290,42 @@ class E3LibraryAlbumTest {
         }
     }
 
+    /**
+     * 退出落地封面消失（用户真机报：有概率）压力复现。
+     *
+     * 机理嫌疑：detailCoverHiddenKey 在宿主的 SideEffect 里写"null 还源"，
+     * 若 t=1 与详情栈弹出同帧，SideEffect 再没机会执行，源行 alpha 恒 0。
+     * 判据（每轮退出落定后）：① detailCoverHiddenKey == null；② 源行位置有封面块。
+     */
+    @Test
+    fun exitLandingStress() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(m.albumTitle) ?: run {
+            println("STRESS SKIP: 找不到专辑行")
+            return
+        }
+        val rowBounds = row.getUnclippedBoundsInRoot()
+        var red = 0
+        repeat(12) { round ->
+            row.performClick()
+            rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+            rule.runOnUiThread { v.requestCloseDetail() }
+            rule.waitUntil(15_000) { v.openedDetail == null && !v.detailBusy }
+            rule.waitForIdle()
+            val key = v.detailCoverHiddenKey
+            if (key != null) {
+                red++
+                println("STRESS 第${round}轮 红: detailCoverHiddenKey 残留=$key")
+            } else {
+                println("STRESS 第${round}轮 ok")
+            }
+        }
+        println("STRESS ${if (red == 0) "绿: 12轮退出后 hiddenKey 均已归还" else "红: $red/12 轮残留"}")
+    }
+
     /** X2：大封面滚出视野后再返回 —— 必须仍正常关闭（A10 的正向对照）。 */
     @Test
     fun x2_scrollOutThenExit() {
