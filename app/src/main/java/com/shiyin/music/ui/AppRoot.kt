@@ -5389,24 +5389,37 @@ private fun DetailOverlayHost(
                     val t = a.top + (b.top - a.top) * q
                     val r = a.right + (b.right - a.right) * q
                     val bt = a.bottom + (b.bottom - a.bottom) * q
-                    // 圆角必须**沿飞行插值**：源端是列表卡片/首页卡片的圆角（首页 8dp、
-                    // 列表行 8/10/12dp），落点是详情封面 16dp（歌手写真是 0，全宽）。
-                    // 原先非歌手入口写死 16dp，于是起飞那一帧圆角从 8dp 直接跳到 16dp
-                    // （实测：源帧四角内缩 16px → 下一帧 30px，211px 的方框上等于角被切掉一大块），
-                    // 用户："封面四角渲染不一，飞起时收起落地时候又展开"。口径与 OverlayClip
-                    // 的 coverOverlayClip 一致（startRadiusDp→endRadiusDp 线性插值）。
+                    // 2026-11-13 用户拍板：**专辑封面只平移、不放大**。
+                    // 原先 l/t/r/b 四条边同时插值 = 矩形一点点变大，视觉上就是镜头推近。
+                    // 现在专辑飞行体的尺寸恒等于**源卡片**（进入取 a，退出取 b），只有中心
+                    // 跟着插值矩形走；圆角也锁死在卡片圆角上（不再插到 16dp，更不会变圆）。
+                    // 落地后由详情页自己的正常尺寸封面接管，放大不通过飞行层完成。
+                    val cardRect = if (com.shiyin.music.ui.Flight.reverse) b else a
+                    val isAlbumCard = current.type == com.shiyin.music.ui.DetailType.Album &&
+                        !favVectorArt
+                    val cardW = cardRect.right - cardRect.left
+                    val cardH = cardRect.bottom - cardRect.top
+                    val cx0 = (l + r) / 2f
+                    val cy0 = (t + bt) / 2f
+                    val fl = if (isAlbumCard) cx0 - cardW / 2f else l
+                    val ft = if (isAlbumCard) cy0 - cardH / 2f else t
+                    val fr = if (isAlbumCard) cx0 + cardW / 2f else r
+                    val fb = if (isAlbumCard) cy0 + cardH / 2f else bt
+                    // 圆角：专辑锁源卡片圆角；其余沿飞行插值（源 8/10/12dp → 详情 16dp；
+                    // 歌手写真是 0，全宽）。原先非歌手入口写死 16dp 会让起飞那一帧圆角直接跳，
+                    // 口径与 OverlayClip 的 coverOverlayClip 一致。
                     val rsDp = current.startRadiusDp
                     val reDp = if (current.type == com.shiyin.music.ui.DetailType.Artist) 0f else 16f
                     val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
-                    val radiusDp = rsDp + (reDp - rsDp) * qq
+                    val radiusDp = if (isAlbumCard) rsDp else rsDp + (reDp - rsDp) * qq
                     // 「我的喜欢」走 Painter 直绘（专辑走 drawImage，落点本就取整）。飞行末帧若停在
                     // 599.99/759.99 这种亚像素矩形上，重采样结果与落地后的静态封面差 1px 以上，
                     // 落定瞬间会抖一下。这里与专辑路径统一口径：绘制矩形取整。
                     // 探针仍记原始值（其余断言按原值判定，±0.5px 内不影响）。
-                    val gl = if (favVectorArt) l.roundToInt().toFloat() else l
-                    val gt = if (favVectorArt) t.roundToInt().toFloat() else t
-                    val gr = if (favVectorArt) r.roundToInt().toFloat() else r
-                    val gb = if (favVectorArt) bt.roundToInt().toFloat() else bt
+                    val gl = if (favVectorArt) fl.roundToInt().toFloat() else fl
+                    val gt = if (favVectorArt) ft.roundToInt().toFloat() else ft
+                    val gr = if (favVectorArt) fr.roundToInt().toFloat() else fr
+                    val gb = if (favVectorArt) fb.roundToInt().toFloat() else fb
                     val radius = radiusDp.dp.toPx()
                     val path = androidx.compose.ui.graphics.Path().apply {
                         addRoundRect(
@@ -5419,7 +5432,13 @@ private fun DetailOverlayHost(
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                         com.shiyin.music.ui.AnimProbe.record(
                             "flight:cover",
-                            mapOf("q" to q, "l" to l, "t" to t, "r" to r, "b" to bt),
+                            mapOf(
+                                "q" to q,
+                                "l" to fl, "t" to ft, "r" to fr, "b" to fb,
+                                "w" to (fr - fl), "h" to (fb - ft),
+                                "rad" to radiusDp,
+                                "alb" to (if (isAlbumCard) 1f else 0f),
+                            ),
                         )
                     }
                     clipPath(path) {
@@ -5434,47 +5453,62 @@ private fun DetailOverlayHost(
                                 }
                             }
                         } else {
-                            // 2026-11-12 用户拍板的两条绘制规则（其余类型不动）：
-                            //  · 专辑：**图片内容不缩放** —— 位图始终按详情大封面的尺寸绘制，
-                            //    飞行的只是裁剪窗口（小方框 → 大方框）。落地那帧位图尺寸/位置
-                            //    与静态封面完全同尺寸，交接不跳。
-                            //  · 歌手写真：**等比填充** —— 只放大不拉伸。旧实现在 56×56 →
-                            //    360×310 之间做非等比拉伸（脸被压扁），用户："飞行过程中的
-                            //    缩放效果不可接受"。
-                            val isAlbumOne = current.type == com.shiyin.music.ui.DetailType.Album &&
-                                flyTiles.size == 1
+                            // 专辑：只平移、尺寸恒等于源卡片（2026-11-13 拍板）。
+                            // 歌手写真：等比填充，只放大不拉伸（2026-11-12 拍板）。
+                            // 两者是两套视觉需求，不要合并。
+                            val isAlbumOne = isAlbumCard && flyTiles.size == 1
                             val isArtistOne = current.type == com.shiyin.music.ui.DetailType.Artist &&
                                 flyTiles.size == 1
-                            if (isAlbumOne || isArtistOne) {
+                            if (isAlbumOne) {
+                                // 2026-11-13 用户拍板：专辑飞行**只做 X/Y 平移** ——
+                                // 位图始终按源卡片的原始宽高绘制，不做任何缩放，也不再
+                                // 通过"窗口变大"制造推近感。落点位置到了以后由详情页自己的
+                                // 正常尺寸封面接管（放大发生在那一帧，不发生在飞行中）。
                                 val bmp = flyTiles[0].first
-                                val cx = (l + r) / 2f
-                                val cy = (t + bt) / 2f
-                                val dstW: Float
-                                val dstH: Float
-                                if (isAlbumOne) {
-                                    // 落点（详情大封面）那一端：进入是 b，退出是 a。
-                                    val dst = if (com.shiyin.music.ui.Flight.reverse) a else b
-                                    dstW = dst.right - dst.left
-                                    dstH = dst.bottom - dst.top
-                                } else {
-                                    // 等比填满当前飞行矩形（等价 ContentScale.Crop）。
-                                    val sc = maxOf(
-                                        (r - l) / bmp.width,
-                                        (bt - t) / bmp.height,
-                                    )
-                                    dstW = bmp.width * sc
-                                    dstH = bmp.height * sc
-                                }
                                 if (com.shiyin.music.ui.AnimProbe.enabled) {
-                                    // 探针：位图**实际绘制的矩形**与裁剪窗口。判据是"窗口在变、
-                                    // 位图尺寸不变"（专辑）/ "位图尺寸非等比"（歌手）。
                                     com.shiyin.music.ui.AnimProbe.record(
                                         "flight:img",
                                         mapOf(
-                                            "kind" to (if (isAlbumOne) 1f else 0f),
+                                            "kind" to 1f,
+                                            "w" to (gr - gl), "h" to (gb - gt),
+                                            "l" to gl, "t" to gt,
+                                            "winL" to fl, "winT" to ft, "winR" to fr, "winB" to fb,
+                                        ),
+                                    )
+                                }
+                                drawImage(
+                                    image = bmp,
+                                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                                    srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                    dstOffset = androidx.compose.ui.unit.IntOffset(
+                                        gl.roundToInt(), gt.roundToInt(),
+                                    ),
+                                    dstSize = androidx.compose.ui.unit.IntSize(
+                                        (gr - gl).roundToInt().coerceAtLeast(1),
+                                        (gb - gt).roundToInt().coerceAtLeast(1),
+                                    ),
+                                )
+                            } else if (isArtistOne) {
+                                // 歌手写真：**等比填充** —— 只放大不拉伸。旧实现在 56×56 →
+                                // 360×310 之间做非等比拉伸（脸被压扁），用户："飞行过程中的
+                                // 缩放效果不可接受"。这块与专辑是两套需求，不要合并。
+                                val bmp = flyTiles[0].first
+                                val sc = maxOf(
+                                    (fr - fl) / bmp.width,
+                                    (fb - ft) / bmp.height,
+                                )
+                                val dstW = bmp.width * sc
+                                val dstH = bmp.height * sc
+                                val cx = (fl + fr) / 2f
+                                val cy = (ft + fb) / 2f
+                                if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                    com.shiyin.music.ui.AnimProbe.record(
+                                        "flight:img",
+                                        mapOf(
+                                            "kind" to 0f,
                                             "w" to dstW, "h" to dstH,
                                             "l" to (cx - dstW / 2f), "t" to (cy - dstH / 2f),
-                                            "winL" to l, "winT" to t, "winR" to r, "winB" to bt,
+                                            "winL" to fl, "winT" to ft, "winR" to fr, "winB" to fb,
                                         ),
                                     )
                                 }
@@ -5493,10 +5527,10 @@ private fun DetailOverlayHost(
                                 )
                             } else {
                                 for ((bmp, frac) in flyTiles) {
-                                    val tl = l + (r - l) * frac.left
-                                    val tt = t + (bt - t) * frac.top
-                                    val tr = l + (r - l) * frac.right
-                                    val tb = t + (bt - t) * frac.bottom
+                                    val tl = fl + (fr - fl) * frac.left
+                                    val tt = ft + (fb - ft) * frac.top
+                                    val tr = fl + (fr - fl) * frac.right
+                                    val tb = ft + (fb - ft) * frac.bottom
                                     drawImage(
                                         image = bmp,
                                         srcOffset = androidx.compose.ui.unit.IntOffset.Zero,

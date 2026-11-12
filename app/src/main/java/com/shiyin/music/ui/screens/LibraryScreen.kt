@@ -1778,7 +1778,13 @@ internal fun AlbumDetail(
                             // **结束那一刻**才变 false ⇒ 观感变成"最后突然弹出一下阴影"。
                             // 用户要的是关掉，不是隐藏。⇒ 直接删。
                             .clip(RoundedCornerShape(16.dp))
-                            .background(barColor)
+                            // 2026-11-13：飞行层接管期间，这一笔槽底背景**也必须是透明**。
+                            // Image 已经不组合了，但 background(barColor) 仍是一个白/黑圆角
+                            // 矩形（浅色主题=白）；任何绕过 graphicsLayer(alpha=0) 的绘制都会
+                            // 把它画出来 —— 用户截图里的"提前出现的白色背景卡片"就是它。
+                            .background(
+                                if (overlay?.coverHidden == true) Color.Transparent else barColor
+                            )
                             // 播放页跨窗口入口：回报屏幕矩形作为手写飞行层落点。
                             .onGloballyPositioned { coords ->
                                 if (overlay != null) {
