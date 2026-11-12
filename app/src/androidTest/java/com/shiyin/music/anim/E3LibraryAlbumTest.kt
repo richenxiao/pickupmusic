@@ -198,6 +198,98 @@ class E3LibraryAlbumTest {
         println("WB ${if (worstRatio > 0.05) "红: 详情封面槽第${worstFrame}帧出现白底占位 (${(worstRatio * 100).toInt()}%)" else "绿"}")
     }
 
+    /**
+     * 任务 B 验证：不对称图案封面在飞行全程**相对位置不变**（刚体卡片，无拉近/变形）。
+     *
+     * 封面夹具临时改写为「品红底 + 左 1/4 蓝带 + 右上 1/4 黄块」（蓝/黄都不会出现在
+     * 背景里），在 q≈0/.25/.5/.75/1 五帧上量两个标记块的**相对质心**，进入/退出
+     * 两个方向的五帧都必须一致；跑完删除图案文件，让下次 seed 恢复纯色夹具。
+     */
+    @Test
+    fun patternConsistency() {
+        val v = boot()
+        val dir = java.io.File(ctx.filesDir, "fixtures").apply { mkdirs() }
+        val f = java.io.File(dir, "cover.png")
+        f.delete()
+        val bmp = android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Fixtures.COVER)
+        bmp.setPixels(IntArray(128 * 512) { 0xFF0000CC.toInt() }, 0, 128, 0, 0, 128, 512)
+        bmp.setPixels(IntArray(128 * 128) { 0xFFFFFF00.toInt() }, 0, 128, 384, 0, 128, 128)
+        f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        com.shiyin.music.ui.components.ArtCache.clearAll(ctx)
+        try {
+            val m = Fixtures.seed(ctx, v)
+            rule.runOnUiThread { v.tab = Tab.Library }
+            rule.waitForIdle()
+            val row = visibleText(m.albumTitle) ?: run {
+                println("PAT SKIP: 找不到专辑行")
+                return
+            }
+            val rec = MotionRecorder(rule, out, "PAT")
+            rec.begin()
+            row.performClick()
+            rec.step(2)
+            var n = 0
+            while (v.detailBusy && n < 150) { rec.step(1); n++ }
+            rec.step(5)
+            val enterEnd = rec.frames.size
+            rule.runOnUiThread { v.requestCloseDetail() }
+            rec.step(2)
+            n = 0
+            while (v.detailBusy && n < 150) { rec.step(1); n++ }
+            rec.step(10)
+            rec.end()
+
+            // 相对质心：在 flight:cover 矩形内找蓝带/黄块的质心，归一化到 [0,1]。
+            fun centroid(frame: Int, l: Int, t: Int, r: Int, b: Int, isBlue: Boolean): Pair<Float, Float>? {
+                val bmpF = rec.frames.getOrNull(frame) ?: return null
+                val cl = (l + 2).coerceAtLeast(0); val ct = (t + 2).coerceAtLeast(0)
+                val cr = (r - 2).coerceAtMost(bmpF.width); val cb = (b - 2).coerceAtMost(bmpF.height)
+                if (cr <= cl || cb <= ct) return null
+                var sx = 0.0; var sy = 0.0; var cnt = 0
+                val px = IntArray(cr - cl)
+                for (y in ct until cb) {
+                    bmpF.getPixels(px, 0, cr - cl, cl, y, cr - cl, 1)
+                    for (x in 0 until cr - cl) {
+                        val p = px[x]
+                        val rr = p shr 16 and 0xFF; val gg = p shr 8 and 0xFF; val bb = p and 0xFF
+                        val hit = if (isBlue) (bb > 150 && rr < 60 && gg < 60)
+                            else (rr > 235 && gg > 235 && bb < 30)
+                        if (hit) { sx += x + cl; sy += y; cnt++ }
+                    }
+                }
+                if (cnt < 20) return null
+                return Pair(
+                    (((sx / cnt) - l) / (r - l)).toFloat(),
+                    (((sy / cnt) - t) / (b - t)).toFloat(),
+                )
+            }
+
+            val rows = rec.series("flight:cover").filter { it.values["alb"] == 1f }
+            var bad = 0
+            for ((seg, range) in listOf("enter" to (0 until enterEnd), "exit" to (enterEnd until rec.frames.size))) {
+                val segRows = rows.filter { it.frame in range }
+                for (target in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+                    val row = segRows.minByOrNull { kotlin.math.abs((it.values["q"] ?: 0f) - target) } ?: continue
+                    val l = (row.values["l"] ?: 0f).toInt(); val t = (row.values["t"] ?: 0f).toInt()
+                    val r = (row.values["r"] ?: 0f).toInt(); val b = (row.values["b"] ?: 0f).toInt()
+                    val blue = centroid(row.frame, l, t, r, b, true)
+                    val yellow = centroid(row.frame, l, t, r, b, false)
+                    val ok = blue != null && yellow != null &&
+                        kotlin.math.abs(blue.first - 0.125f) < 0.06f && kotlin.math.abs(blue.second - 0.5f) < 0.06f &&
+                        kotlin.math.abs(yellow.first - 0.875f) < 0.06f && kotlin.math.abs(yellow.second - 0.125f) < 0.06f
+                    if (!ok) bad++
+                    println("PAT $seg q=${row.values["q"]} f=${row.frame} blue=$blue yellow=$yellow ${if (ok) "ok" else "**偏位**"}")
+                }
+            }
+            println("PAT ${if (bad == 0) "绿: 图案相对位置全程不变" else "红: $bad 帧图案偏位"}")
+        } finally {
+            f.delete()
+            com.shiyin.music.ui.components.ArtCache.clearAll(ctx)
+        }
+    }
+
     /** X2：大封面滚出视野后再返回 —— 必须仍正常关闭（A10 的正向对照）。 */
     @Test
     fun x2_scrollOutThenExit() {
