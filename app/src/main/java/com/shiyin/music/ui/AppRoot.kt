@@ -5517,15 +5517,18 @@ private fun DetailOverlayHost(
                 }
             }
         }
-        // 独立文字飞行层：在封面之上（z=5/6）、返回键（z=10）之下。
+        // 独立文字飞行层：在封面飞行层（z=7）之上（歌手名 z=8）、返回键（z=10）之下。
         if (showTitleFlyer && tgtTitle != null && srcTitleAnchor != null) {
             val isArtist = current.type == com.shiyin.music.ui.DetailType.Artist
             // 歌手页的歌曲列表/按钮被提到了共享 overlay（z=2）；文字飞行层若留在
-            // 普通层会被它们盖住（用户看到“只有图片在动”）。歌手名提到 z=6。
+            // 普通层会被它们盖住（用户看到“只有图片在动”）。
+            // z=8：必须在封面飞行层（z=7）**之上** —— 歌手名的落点在写真左下角，
+            // 全程与写真矩形重叠，低于 7 会被写真盖住（用户实测 2026-11-13；
+            // HTML 预览里文字飞行体也是后创建、压在封面飞行体之上）。返回键 z=10 仍最顶。
             val flyerLayer = if (isArtist)
                 with(sharedScope) {
                     Modifier.renderInSharedTransitionScopeOverlay(
-                        zIndexInOverlay = 6f,
+                        zIndexInOverlay = 8f,
                         renderInOverlay = { pageActive },
                     )
                 }
