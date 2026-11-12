@@ -5389,29 +5389,19 @@ private fun DetailOverlayHost(
                     val t = a.top + (b.top - a.top) * q
                     val r = a.right + (b.right - a.right) * q
                     val bt = a.bottom + (b.bottom - a.bottom) * q
-                    // 2026-11-13 用户拍板：**专辑封面只平移、不放大**。
-                    // 原先 l/t/r/b 四条边同时插值 = 矩形一点点变大，视觉上就是镜头推近。
-                    // 现在专辑飞行体的尺寸恒等于**源卡片**（进入取 a，退出取 b），只有中心
-                    // 跟着插值矩形走；圆角也锁死在卡片圆角上（不再插到 16dp，更不会变圆）。
-                    // 落地后由详情页自己的正常尺寸封面接管，放大不通过飞行层完成。
-                    val cardRect = if (com.shiyin.music.ui.Flight.reverse) b else a
-                    val isAlbumCard = current.type == com.shiyin.music.ui.DetailType.Album &&
-                        !favVectorArt
-                    val cardW = cardRect.right - cardRect.left
-                    val cardH = cardRect.bottom - cardRect.top
-                    val cx0 = (l + r) / 2f
-                    val cy0 = (t + bt) / 2f
-                    val fl = if (isAlbumCard) cx0 - cardW / 2f else l
-                    val ft = if (isAlbumCard) cy0 - cardH / 2f else t
-                    val fr = if (isAlbumCard) cx0 + cardW / 2f else r
-                    val fb = if (isAlbumCard) cy0 + cardH / 2f else bt
-                    // 圆角：专辑锁源卡片圆角；其余沿飞行插值（源 8/10/12dp → 详情 16dp；
-                    // 歌手写真是 0，全宽）。原先非歌手入口写死 16dp 会让起飞那一帧圆角直接跳，
-                    // 口径与 OverlayClip 的 coverOverlayClip 一致。
+                    // 专辑：**整卡等比放大**（2026-11-13 拍板，对照 HTML 预览）。
+                    // 位置、宽、高、圆角由同一个进度驱动；源卡片与目标封面都是 1:1，
+                    // 矩形插值自然保持方形，内部内容随卡片整体缩放、图案不变。
+                    // 圆角按屏幕像素从源卡片圆角插到目标圆角（8dp→16dp），不随缩放放大缩小。
+                    // 同一进度同时驱动，缓动无过冲，尺寸始终在源..目标之间。
+                    val fl = l
+                    val ft = t
+                    val fr = r
+                    val fb = bt
                     val rsDp = current.startRadiusDp
                     val reDp = if (current.type == com.shiyin.music.ui.DetailType.Artist) 0f else 16f
                     val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
-                    val radiusDp = if (isAlbumCard) rsDp else rsDp + (reDp - rsDp) * qq
+                    val radiusDp = rsDp + (reDp - rsDp) * qq
                     // 「我的喜欢」走 Painter 直绘（专辑走 drawImage，落点本就取整）。飞行末帧若停在
                     // 599.99/759.99 这种亚像素矩形上，重采样结果与落地后的静态封面差 1px 以上，
                     // 落定瞬间会抖一下。这里与专辑路径统一口径：绘制矩形取整。
@@ -5437,7 +5427,7 @@ private fun DetailOverlayHost(
                                 "l" to fl, "t" to ft, "r" to fr, "b" to fb,
                                 "w" to (fr - fl), "h" to (fb - ft),
                                 "rad" to radiusDp,
-                                "alb" to (if (isAlbumCard) 1f else 0f),
+                                "alb" to (if (current.type == com.shiyin.music.ui.DetailType.Album) 1f else 0f),
                             ),
                         )
                     }
@@ -5453,42 +5443,13 @@ private fun DetailOverlayHost(
                                 }
                             }
                         } else {
-                            // 专辑：只平移、尺寸恒等于源卡片（2026-11-13 拍板）。
+                            // 专辑：与歌单拼图同一出口 —— 位图铺满飞行矩形；矩形是方形时
+                            // 就是整卡等比放大、图案不变（2026-11-13 拍板，对照 HTML）。
                             // 歌手写真：等比填充，只放大不拉伸（2026-11-12 拍板）。
                             // 两者是两套视觉需求，不要合并。
-                            val isAlbumOne = isAlbumCard && flyTiles.size == 1
                             val isArtistOne = current.type == com.shiyin.music.ui.DetailType.Artist &&
                                 flyTiles.size == 1
-                            if (isAlbumOne) {
-                                // 2026-11-13 用户拍板：专辑飞行**只做 X/Y 平移** ——
-                                // 位图始终按源卡片的原始宽高绘制，不做任何缩放，也不再
-                                // 通过"窗口变大"制造推近感。落点位置到了以后由详情页自己的
-                                // 正常尺寸封面接管（放大发生在那一帧，不发生在飞行中）。
-                                val bmp = flyTiles[0].first
-                                if (com.shiyin.music.ui.AnimProbe.enabled) {
-                                    com.shiyin.music.ui.AnimProbe.record(
-                                        "flight:img",
-                                        mapOf(
-                                            "kind" to 1f,
-                                            "w" to (gr - gl), "h" to (gb - gt),
-                                            "l" to gl, "t" to gt,
-                                            "winL" to fl, "winT" to ft, "winR" to fr, "winB" to fb,
-                                        ),
-                                    )
-                                }
-                                drawImage(
-                                    image = bmp,
-                                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                    srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
-                                    dstOffset = androidx.compose.ui.unit.IntOffset(
-                                        gl.roundToInt(), gt.roundToInt(),
-                                    ),
-                                    dstSize = androidx.compose.ui.unit.IntSize(
-                                        (gr - gl).roundToInt().coerceAtLeast(1),
-                                        (gb - gt).roundToInt().coerceAtLeast(1),
-                                    ),
-                                )
-                            } else if (isArtistOne) {
+                            if (isArtistOne) {
                                 // 歌手写真：**等比填充** —— 只放大不拉伸。旧实现在 56×56 →
                                 // 360×310 之间做非等比拉伸（脸被压扁），用户："飞行过程中的
                                 // 缩放效果不可接受"。这块与专辑是两套需求，不要合并。
