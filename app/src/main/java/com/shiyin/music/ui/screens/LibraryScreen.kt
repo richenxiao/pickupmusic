@@ -1803,7 +1803,14 @@ internal fun AlbumDetail(
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (art != null) {
+                    // 2026-11-13：飞行层接管期间**不组合封面内容**，而不是只 alpha=0。
+                    // alpha 只作用在元素自己这一层；任何绕过它的绘制路径（把元素提进
+                    // SharedTransitionScope overlay、第二个宿主再画一遍）都会把封面再画
+                    // 一次 —— 用户实测："预定位置提前渲染好的封面 + 飞行的封面"同屏两份。
+                    // 留同尺寸占位 ⇒ 落点矩形照旧被量到，但内容在物理上不存在。
+                    if (overlay?.coverHidden == true) {
+                        // 故意不画
+                    } else if (art != null) {
                         // 槽内贴合分支：非方形 → Fit（两侧露黑/白条）；近似方形 → Crop（原状）。
                         val fit = !CoverRatio.shouldCropInSquare(
                             CoverRatio.ratioOf(art.width, art.height)
