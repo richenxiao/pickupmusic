@@ -1525,6 +1525,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *
      * 歌手名**不**参与飞行（已经在歌手的页面里），所以不登记 artist 锚点。
      */
+    /**
+     * 页内歌手页（音乐库 → 歌手）点专辑栏卡片。
+     *
+     * 为什么不走原来的 `openAlbum()`：那是**库内页内下钻**，它和 AppRoot 的统一飞行层
+     * 是两套互不清理的转场系统 —— 实测（用户 2026-11-12 截图）点下去两页同时可见、
+     * 退出时歌手页回到顶部导致封面没有落点、走完一轮后专辑栏封面全被隐掉。
+     * 这里改成把**当前歌手页原样提升成详情层**（`behind = 歌手页`），专辑页叠在上面：
+     * 源卡片隐藏、封面+专辑名飞行、返回提层都由那条已经验收的链路负责。
+     */
+    fun openAlbumFromInPageArtist(albumKey: String) {
+        val name = artistKey ?: return
+        val first = albumOrder(albumKey).firstOrNull() ?: return
+        val artist = com.shiyin.music.ui.DetailRef(
+            com.shiyin.music.ui.DetailType.Artist,
+            name,
+            "direct-artist-$name",
+            Tab.Library,
+        )
+        detailReturnTo = artist
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album,
+            albumKey,
+            "artist-album-$albumKey",
+            Tab.Library,
+            coverTrackId = first.id,
+            manualCover = false,
+            manualNoSheet = true,
+            fastScrim = true,
+            behind = artist,
+        )
+    }
+
     fun openAlbumFromArtistFlight(albumKey: String) {
         val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist } ?: return
         val first = albumOrder(albumKey).firstOrNull() ?: return

@@ -369,25 +369,41 @@ fun LibraryScreen(
         AnimatedContent(
         targetState = subKey,
         transitionSpec = {
-            // J7（2026-10-27）：**去掉整页位移，只留淡化**。
-            // 用户："封面→详情页转场很好。但其他元素……转场效果场景有点太大了，不自然。
-            // 虽然丝滑但不自然。" 原因是两种运动叠在一起：共享元素（封面）是**点对点**的
-            // 形变，观感好；而整页 `slideInHorizontally` 让**整个场景**同时在横移。
-            // 现在让封面形变成为**唯一的运动主体**，页面本身只负责交接淡化
-            // （旧页快速退场、新页延迟 90ms 进场 ⇒ 双层半透明叠加窗口 60ms）。
-            // ⚠️ 只改这一条：AppRoot 那条（跨 tab 切换）**保持不动**（用户明确要求）。
-            fadeIn(
-                animationSpec = tween(
-                    durationMillis = Motion.EnterMs,
-                    delayMillis = Motion.EnterDelayMs,
-                    easing = Motion.EmphasizedDecelerate,
-                ),
-            ) togetherWith fadeOut(
-                animationSpec = tween(
-                    durationMillis = Motion.ExitMs,
-                    easing = Motion.EmphasizedAccelerate,
-                ),
-            )
+            // 2026-11-12 歌手页 ⇄ 专辑页：**不做整页交叉淡入**。
+            // 实测（用户录屏 screen-20261112-030620.mp4 f17–f22）：这两页之间走的是
+            // 上一版"旧页退场 + 新页延迟 90ms 进场"的淡化 ⇒ 双层半透明的窗口长达 300ms+，
+            // 观感就是"专辑页整页淡入叠在歌手页上"（双重曝光、乱闪）。
+            // 这段转场本来就有封面/专辑名的共享元素在飞，页面本身应该**直接换**：
+            // 目标页第一帧就完全不透明（fadeIn 0ms），源页在同一帧被盖住。
+            // 其余入口（root ⇄ 详情、歌单等）保持原来的淡化不动。
+            val a = initialState
+            val t = targetState
+            val artistAlbumSwap =
+                (a.startsWith("art:") && t.startsWith("alb:")) ||
+                    (a.startsWith("alb:") && t.startsWith("art:"))
+            if (artistAlbumSwap) {
+                // 2026-11-12（按预览）：歌手页 ⇄ 专辑页 = **硬换页**，不淡入也不淡出。
+                // 为什么连淡出也不要：退出层是画在新页**之上**的，只要它还在，就会
+                // 出现"新旧两页同时可见"的那几帧（实测 f2–f3：专辑页半透明、底下
+                // 歌手页的行清晰可见）。而这段转场本来就有封面/专辑名的共享元素做
+                // 视觉衔接，页面本身不需要任何渐变。
+                // 顺带解决"点击瞬间歌手页跳回顶部"：退出层当帧就没了，跳也看不见。
+                androidx.compose.animation.EnterTransition.None togetherWith
+                    androidx.compose.animation.ExitTransition.None
+            } else {
+                fadeIn(
+                    animationSpec = tween(
+                        durationMillis = Motion.EnterMs,
+                        delayMillis = Motion.EnterDelayMs,
+                        easing = Motion.EmphasizedDecelerate,
+                    ),
+                ) togetherWith fadeOut(
+                    animationSpec = tween(
+                        durationMillis = Motion.ExitMs,
+                        easing = Motion.EmphasizedAccelerate,
+                    ),
+                )
+            }
         },
         label = "libSub",
     ) { key ->
@@ -2619,6 +2635,12 @@ internal fun ArtistDetail(
     name: String,
     sharedScope: androidx.compose.animation.SharedTransitionScope? = null,
     overlay: com.shiyin.music.ui.ArtistOverlaySpec? = null,
+    /**
+     * 详情栈**底层**那份歌手页要按快照恢复滚动（2026-11-12）。
+     * 它是"歌手页 → 点专辑卡 → 专辑叠上去"时的源页：必须回到用户离开时那一眼，
+     * 否则封面没有落点（用户图3/图4）。当前页那份（AppRoot:5235）保持默认（顶部）。
+     */
+    restoreSnapshot: Boolean = false,
 ) {
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
@@ -2649,7 +2671,12 @@ internal fun ArtistDetail(
     // 恢复出来的滚动量让 collapseProgress 首帧即为 1，歌手名直接落在顶栏折叠位 ——
     // AppRoot 从歌手页读到的名字落点因此是"顶栏那颗小字"而不是写真左下角的大字，
     // 用户报"专辑页点歌手名，飞到了下滑之后的小歌手名"。
-    val savedUi = if (overlay == null) vm.artistUiState(name)
+    // 2026-11-12：除了"页内下钻"（overlay == null），作为详情栈**底层**重新组合的那份
+    // （restoreSnapshot = true）也要读快照：它是"歌手页 → 点专辑卡 → 专辑压上来"的源页，
+    // 必须回到点击那一刻，否则封面没有落点（用户图3/图4）。
+    // 新开一张歌手页（goAlbumArtistOf / goArtistOf / 覆盖层入口）保持 351ba62 的语义：
+    // 顶部 + 写真展开位，不继承任何旧位移。
+    val savedUi = if (overlay == null || restoreSnapshot) vm.artistUiState(name)
     else com.shiyin.music.ui.ArtistUiState()
     var showAllAlbums by remember(name) { mutableStateOf(savedUi.showAllAlbums) }
     // v4.3: song list grows 5 at a time when the user taps 展开 — no longer a
@@ -2658,6 +2685,15 @@ internal fun ArtistDetail(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(
         savedUi.firstVisibleIndex, savedUi.firstVisibleOffset,
     )
+    // ⚠️ 临时验证日志：组合后一帧的滚动位置（= 返回落点），验证完删
+    androidx.compose.runtime.LaunchedEffect(name, overlay != null) {
+        androidx.compose.runtime.withFrameNanos { }
+        android.util.Log.i(
+            "ARTIDX",
+            "COMPOSE overlay=${overlay != null} restore=$restoreSnapshot " +
+                "idx=${listState.firstVisibleItemIndex} off=${listState.firstVisibleItemScrollOffset}",
+        )
+    }
     // 离开组合(下钻专辑/完整退出)立即写回快照——写回是恢复的充分条件,清理由
     // RootBackHandler 在"完整退出"时统一做,两层职责分开。
     // v1.3.3b bug 修:完整退出歌手页后快照仍被写回——退出路径(RootBackHandler/顶栏
@@ -2950,6 +2986,8 @@ internal fun ArtistDetail(
                         for ((albKey, ts) in albums) {
                             val firstT = ts.first()
                             Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickableNoRipple {
+                                // ⚠️ 临时验证日志：点击瞬间的滚动位置（验证完删）
+                                android.util.Log.i("ARTIDX", "CLICK overlay=${overlay != null} idx=${listState.firstVisibleItemIndex} off=${listState.firstVisibleItemScrollOffset}")
                                 // 2026-11-11：点专辑栏任意一张卡都**新开一层专辑详情**（歌手页压在下面），
                                 // 不再有"这张卡就是来时那张 ⇒ 当作返回"的特例 —— 那个特例走提升路径，
                                 // 不播进入/退出飞行（用户："点专辑卡没有飞行动画，直接硬切"），而且提升的
@@ -2966,7 +3004,18 @@ internal fun ArtistDetail(
                                         ),
                                     )
                                     vm.openAlbumFromArtistFlight(albKey)
-                                } else vm.openAlbum(albKey)
+                                } else {
+                                    // 先把滚动位置写回快照，再走"提升歌手页 + 叠专辑层"。
+                                    vm.saveArtistUiState(
+                                        name,
+                                        com.shiyin.music.ui.ArtistUiState(
+                                            showAllAlbums, songCap,
+                                            listState.firstVisibleItemIndex,
+                                            listState.firstVisibleItemScrollOffset,
+                                        ),
+                                    )
+                                    vm.openAlbumFromInPageArtist(albKey)
+                                }
                             }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 CoverArt(
                                     firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38,

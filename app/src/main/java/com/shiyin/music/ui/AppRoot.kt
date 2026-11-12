@@ -5079,6 +5079,8 @@ private fun DetailOverlayHost(
                             vm,
                             belowDetail.id,
                             sharedScope,
+                            // 底层那份 = 被专辑页压在下面的歌手页：按快照回到点击时那一眼
+                            restoreSnapshot = true,
                             overlay = com.shiyin.music.ui.ArtistOverlaySpec(
                                 heroKey = com.shiyin.music.ui.homeCoverKey(belowDetail.flightKey),
                                 visible = true,
@@ -5103,6 +5105,7 @@ private fun DetailOverlayHost(
                 vm,
                 belowDetail.id,
                 sharedScope,
+                restoreSnapshot = true,
                 overlay = com.shiyin.music.ui.ArtistOverlaySpec(
                     heroKey = com.shiyin.music.ui.homeCoverKey(belowDetail.flightKey),
                     visible = true,
