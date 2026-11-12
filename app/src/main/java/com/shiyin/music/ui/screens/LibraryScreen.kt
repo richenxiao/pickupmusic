@@ -2685,15 +2685,6 @@ internal fun ArtistDetail(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(
         savedUi.firstVisibleIndex, savedUi.firstVisibleOffset,
     )
-    // ⚠️ 临时验证日志：组合后一帧的滚动位置（= 返回落点），验证完删
-    androidx.compose.runtime.LaunchedEffect(name, overlay != null) {
-        androidx.compose.runtime.withFrameNanos { }
-        android.util.Log.i(
-            "ARTIDX",
-            "COMPOSE overlay=${overlay != null} restore=$restoreSnapshot " +
-                "idx=${listState.firstVisibleItemIndex} off=${listState.firstVisibleItemScrollOffset}",
-        )
-    }
     // 离开组合(下钻专辑/完整退出)立即写回快照——写回是恢复的充分条件,清理由
     // RootBackHandler 在"完整退出"时统一做,两层职责分开。
     // v1.3.3b bug 修:完整退出歌手页后快照仍被写回——退出路径(RootBackHandler/顶栏
@@ -2777,9 +2768,24 @@ internal fun ArtistDetail(
         }
     }
     val effectiveMax = minOf(heroMaxPx, actualMaxScroll)
+    // 2026-11-12：返回升位时这份页面是**新组合**。列表要等首帧布局才落到快照恢复位，
+    // 在那之前 collapseProgress 会算成 0 ⇒ 写真以"展开态"画一两帧再被收回去，
+    // 用户看到的是"落地后歌手写真从上面弹出来"（且看起来像从落地的专辑卡位置飞出）。
+    // 有快照恢复位时，布局就绪前一律按已折叠画。
+    val restoredScrolled = remember(name) {
+        savedUi.firstVisibleIndex > 0 || savedUi.firstVisibleOffset > 0
+    }
+    var collapseReady by remember(name) { mutableStateOf(!restoredScrolled) }
+    androidx.compose.runtime.LaunchedEffect(name, listState) {
+        if (collapseReady) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        collapseReady = true
+    }
     val collapseProgress by remember {
         derivedStateOf {
-            if (effectiveMax <= 0f) 0f
+            if (!collapseReady) 1f
+            else if (effectiveMax <= 0f) 0f
             else (rawScrolled / effectiveMax).coerceIn(0f, 1f)
         }
     }
@@ -2986,8 +2992,6 @@ internal fun ArtistDetail(
                         for ((albKey, ts) in albums) {
                             val firstT = ts.first()
                             Column(Modifier.width(106.dp).clip(RoundedCornerShape(10.dp)).testTag("artist_album_$albKey").clickableNoRipple {
-                                // ⚠️ 临时验证日志：点击瞬间的滚动位置（验证完删）
-                                android.util.Log.i("ARTIDX", "CLICK overlay=${overlay != null} idx=${listState.firstVisibleItemIndex} off=${listState.firstVisibleItemScrollOffset}")
                                 // 2026-11-11：点专辑栏任意一张卡都**新开一层专辑详情**（歌手页压在下面），
                                 // 不再有"这张卡就是来时那张 ⇒ 当作返回"的特例 —— 那个特例走提升路径，
                                 // 不播进入/退出飞行（用户："点专辑卡没有飞行动画，直接硬切"），而且提升的
@@ -3003,7 +3007,7 @@ internal fun ArtistDetail(
                                             listState.firstVisibleItemScrollOffset,
                                         ),
                                     )
-                                    vm.openAlbumFromArtistFlight(albKey)
+                                    vm.openAlbumFromArtistFlight(albKey, with(density) { 106.dp.toPx() }, 8f)
                                 } else {
                                     // 先把滚动位置写回快照，再走"提升歌手页 + 叠专辑层"。
                                     vm.saveArtistUiState(
@@ -3014,7 +3018,7 @@ internal fun ArtistDetail(
                                             listState.firstVisibleItemScrollOffset,
                                         ),
                                     )
-                                    vm.openAlbumFromInPageArtist(albKey)
+                                    vm.openAlbumFromInPageArtist(albKey, with(density) { 106.dp.toPx() }, 8f)
                                 }
                             }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 CoverArt(

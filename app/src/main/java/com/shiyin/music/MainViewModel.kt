@@ -1536,7 +1536,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 这里改成把**当前歌手页原样提升成详情层**（`behind = 歌手页`），专辑页叠在上面：
      * 源卡片隐藏、封面+专辑名飞行、返回提层都由那条已经验收的链路负责。
      */
-    fun openAlbumFromInPageArtist(albumKey: String) {
+    fun openAlbumFromInPageArtist(
+        albumKey: String,
+        startWidthPx: Float = 56f,
+        startRadiusDp: Float = 28f,
+    ) {
         val name = artistKey ?: return
         val first = albumOrder(albumKey).firstOrNull() ?: return
         val artist = com.shiyin.music.ui.DetailRef(
@@ -1552,6 +1556,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             albumKey,
             "artist-album-$albumKey",
             Tab.Library,
+            startWidthPx,
+            startRadiusDp,
             coverTrackId = first.id,
             manualCover = false,
             manualNoSheet = true,
@@ -1560,7 +1566,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun openAlbumFromArtistFlight(albumKey: String) {
+    fun openAlbumFromArtistFlight(
+        albumKey: String,
+        startWidthPx: Float = 56f,
+        startRadiusDp: Float = 28f,
+    ) {
         val artist = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Artist }?.copy(restoreScroll = true) ?: return
         val first = albumOrder(albumKey).firstOrNull() ?: return
         detailReturnTo = artist
@@ -1572,6 +1582,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             albumKey,
             "artist-album-$albumKey",
             Tab.Library,
+            startWidthPx,
+            startRadiusDp,
             coverTrackId = first.id,
             manualCover = false,
             manualNoSheet = true,
@@ -9342,12 +9354,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun promoteBehind() {
         if (detailBehind == null || detailBusy) return
         detailPromoteBehind = true
-        // 专辑封面回飞（AppRoot 的 artistReturnFlight 效果）只属于 E13：
-        // 歌手页 → 点"来时那张专辑卡" → 返回，**被抬回前台的是歌手页**。
-        // 无条件置真会让"专辑页 → 歌手页 → 返回"也飞一次专辑封面 —— 真机实测
-        // `artistReturn START Rect(0,0,720,640) -> Rect(48,252,672,876)`
-        // （歌手写真位 → 播放页封面位），用户报"退出时凭空出现专辑封面落地"。
-        artistReturnFlight = detailBehind?.type == com.shiyin.music.ui.DetailType.Artist
+        // 2026-11-12：不再置 artistReturnFlight。它原本只服务 E13（"歌手页里点来时那张
+        // 专辑卡 ⇒ 当返回"），而那个特例 2026-11-11 已删除——现在点任意专辑卡都是**新开一层**，
+        // 返回由统一飞行层（Flight.arm(exiting) + flightSrcRects 的卡片矩形）负责把封面飞回
+        // 专辑栏卡片。这里再置真会**叠一层**手写 Canvas 飞行：实测 6.3–6.7s 出现"小缩略图
+        // 从卡片位置飞起、放大成通栏写真"（用户报"重播了一次打开歌手页的封面飞行"）。
+        artistReturnFlight = false
         openedDetail = null
         // 返回栈：把上一层抬回前台**就是**那次入栈要的返回，返回目的当场兑现。
         // 不清的话 detailReturnTo 还指着刚被抬回来的这一层，下一次返回会走

@@ -4734,7 +4734,12 @@ private fun DetailOverlayHost(
     val current = shown ?: return
     // 无起点退出时不要逐元素/scrim 各自退场，统一由 wholeExitAlpha 整层淡出。
     val noSourceExiting = open == null && current.manualCover && !vm.detailPromoteBehind
-    val visualPhase = if (noSourceExiting)
+    // 详情栈返回（歌手页→专辑→返回）：源页要**原样留在屏幕上直到封面飞回卡片**，
+    // 不能提前淡出成"整页淡出到歌手页"（用户 2026-11-12："我在下面点击的专辑，
+    // 那就要改在退出后飞回原来的地方，而不是淡出到歌手页面"）。底层歌手页此刻
+    // 已在组合（见 promoteTarget），奶油底必须保持不透明，否则两层会叠化。
+    val promotingExit = open == null && vm.detailPromoteBehind
+    val visualPhase = if (noSourceExiting || promotingExit)
         com.shiyin.music.ui.OverlayPhase.Idle else phase
 
     // ── 标题飞行的共享切分（必须与详情真实标题用同一份）──────────────────
@@ -4982,10 +4987,13 @@ private fun DetailOverlayHost(
     // 背景淡入淡出同样由统一时钟求值（预览：进入前 0.5d 线性；退出延迟 0.25d、0.75d 线性）。
     // 在 graphicsLayer 块内求值，逐帧只失效绘制层，不触发整页重组。
     fun scrimNow(): Float {
-        // 详情→详情的**压栈**转场不用奶油底 scrim：源页本身就是另一个不透明的详情页，
-        // 由目标页自己的背景盖上去（H4：任何时刻可见的页面层 ⊆ {源页, 目标页}）。
-        // 继续用 scrim 会把源页洗成一片奶油色 —— 真机上就是"两页半透明叠化好几帧才稳定"。
-        if (vm.detailStackBelow != null) return 0f
+        // 详情→详情的**压栈**转场不用奶油底"淡入遮罩"的老写法：源页本身就是另一个不透明
+        // 详情页，任何一帧只允许一页可见。进入时奶油底在前 35% 内盖住源页（源页淡成背景），
+        // 目标页 45% 后才淡入（见内容层的 alpha）。
+        if (vm.detailStackBelow != null) return com.shiyin.music.ui.Flight.sub(0f, 0.35f)
+        // 详情栈返回（promote）：源页内容先淡出，奶油底保持到半程再让出，
+        // 露出底层详情页 —— 全程不存在"两页同时可见"。
+        if (promotingExit) return 1f - com.shiyin.music.ui.Flight.sub(0.5f, 1f)
         return when (visualPhase) {
         com.shiyin.music.ui.OverlayPhase.Entering -> com.shiyin.music.ui.Flight.sub(
             0f,
@@ -5154,17 +5162,21 @@ private fun DetailOverlayHost(
                         }
                     } else Modifier
                 )
-                // 压栈（详情叠详情）：目标页**根透明度 0→1、线性、时长 d*0.5**
-                // —— 预览 openArtistText（HTML 246）就是这一条。源页全程不动，
-                // 只在飞行结束后才撤（同文件 236/265），所以不需要奶油底 scrim 帮忙遮挡；
-                // 非压栈路径恒 1，逐帧行为不变。
-                // 放在 graphicsLayer 里求值：只失效绘制层，不触发目标页整棵重组。
-                .graphicsLayer {
-                    if (vm.detailStackBelow != null) {
-                        alpha = com.shiyin.music.ui.Flight.sub(0f, Motion.EnterBgDurF)
+                // 页面内容的淡入淡出**只作用于页面**（见下面的内层 Box）；飞行体常显。
+        ) {
+            // 2026-11-12（参考 GIF「歌手页打开、退出对应专辑页动画」）：
+            // ① 压栈进入：源页先被奶油底盖住、目标页在后半段淡入 —— 任何一帧都只有一页；
+            // ② 详情栈返回：源页内容先整页淡出（只剩飞行封面），底层页随 scrim 让出。
+            // 飞行层（封面）不在这个 alpha 里：它从第一帧就画，页面内容后到。
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    when {
+                        vm.detailStackBelow != null ->
+                            alpha = com.shiyin.music.ui.Flight.sub(0.45f, 0.9f)
+                        promotingExit -> alpha = 1f - com.shiyin.music.ui.Flight.sub(0f, 0.35f)
                     }
                 }
-        ) {
+            ) {
             when (current.type) {
                 com.shiyin.music.ui.DetailType.Album -> com.shiyin.music.ui.screens.AlbumDetail(
                     vm,
@@ -5239,6 +5251,10 @@ private fun DetailOverlayHost(
                     vm,
                     current.id,
                     sharedScope,
+                    // 返回升位（歌手页→专辑→返回）：这份页面是**重新成为当前页**，不是新开，
+                    // 必须按离开时的快照恢复滚动（引用自带的 restoreScroll 由返回路径打标）。
+                    // 新开入口（goArtistOf/goAlbumArtistOf/库内歌手行）引用不带标，仍从顶部开始。
+                    restoreSnapshot = current.restoreScroll,
                     overlay = com.shiyin.music.ui.ArtistOverlaySpec(
                         heroKey = com.shiyin.music.ui.homeCoverKey(current.flightKey),
                         visible = open?.flightKey == current.flightKey,
@@ -5271,6 +5287,7 @@ private fun DetailOverlayHost(
                     ),
                 )
                 else -> Unit
+            }
             }
         }
         // P1：播放页跨窗口封面飞行层（唯一飞行来源；详情封面此时隐藏）。
