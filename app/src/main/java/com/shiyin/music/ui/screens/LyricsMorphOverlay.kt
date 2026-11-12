@@ -57,6 +57,41 @@ fun LyricsMorphOverlay(vm: MainViewModel, morph: LyricsMorphState, interactive: 
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
+    // ── 2026-11-11 歌词页编辑弹窗（Sliders）──
+    // 面板本身在最外层 Box 渲染（见本函数末尾）：那儿在 statusBars/navigationBars 内缩框
+    // **之外**，遮罩才能盖到状态栏与导航栏。这里只负责三件事：
+    //   ① 记录按钮位置（面板落点与小三角都按它算）
+    //   ② 退出动画期间保持挂载（vm.lySheet 已置假，但动画要跑完）
+    //   ③ 歌词页一下滑收起就把面板复位（否则遮罩/面板残留、下次进来还是展开态）
+    var slidersBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    // 编辑按钮的图标色：遮罩之上重画的按钮副本沿用同一颜色。
+    var slidersTint by remember { mutableStateOf(androidx.compose.ui.graphics.Color.White) }
+    var sheetMounted by remember { mutableStateOf(false) }
+    var sheetLy by remember { mutableStateOf<com.shiyin.music.LoadedLyrics?>(null) }
+    LaunchedEffect(vm.lySheet) {
+        if (vm.lySheet) {
+            sheetMounted = true
+        } else {
+            kotlinx.coroutines.delay(200)
+            sheetMounted = false
+        }
+    }
+    // 内容快照：删除后 currentLyrics 会换/变空，退出动画期间继续画旧内容（不然会闪一下空面板）。
+    LaunchedEffect(vm.currentLyrics, vm.lySheet) {
+        val cur = vm.currentLyrics
+        if (vm.lySheet && cur != null) sheetLy = cur
+    }
+    LaunchedEffect(morph) {
+        androidx.compose.runtime.snapshotFlow { morph.progress.value }
+            .collect { if (it < 0.999f) vm.lySheet = false }
+    }
+
+    // 「弹窗这一份存在」的唯一判据 —— 同时驱动：①渲染遮罩/面板 ②顶栏那颗按钮 alpha=0。
+    // 两者必须同生同死：任何一帧要么只有顶栏那颗、要么只有遮罩上那颗，绝不能同时两颗
+    // （2026-11-11 真机反馈的重影），也不能两颗都没有（会闪一下空位）。
+    val sheetLyNow0 = sheetLy
+    val showSheet = sheetMounted && sheetLyNow0 != null && sheetLyNow0.canAdjust
+
     // v1.3.x 预组合(morph 帧率收尾):overlay 可在预热期(interactive=false)提前
     // 挂载——隐形(progress=0 时两层 alpha 本来就是 0)+ 可穿透(interactive=false
     // 时整页零命中测试,LyricsScreen 的全部 pointerInput/clickable 条件不挂)。
@@ -319,9 +354,45 @@ fun LyricsMorphOverlay(vm: MainViewModel, morph: LyricsMorphState, interactive: 
                         .statusBarsPadding()
                         .navigationBarsPadding()
                 ) {
-                    LyricsScreen(vm, interactive)
+                    LyricsScreen(
+                        vm = vm,
+                        interactive = interactive,
+                        // 传 lambda 而不是值：在 LyricsScreen 的 graphicsLayer 里延迟读，
+                        // 免得 morph 每一帧都把整页重组一遍。
+                        morphProgress = { morph.progress.value },
+                        onSlidersBounds = { b, tint -> slidersBounds = b; slidersTint = tint },
+                        // 弹窗挂着期间顶栏那颗必须透明（布局占位保留 ⇒ 顶栏不重排），
+                        // 与下面那份同源 —— 永不同时可见、也永不双双消失。
+                        hideSlidersButton = showSheet,
+                    )
                 }
             }
+        }
+
+        // ── 编辑弹窗（2026-11-11）──
+        // 放在**最外层** Box：这一层不在上面的 statusBars/navigationBars 内缩框里，
+        // 遮罩才能铺满整个窗口（含状态栏与导航栏）。按钮在歌词页里、本来就画在遮罩之上，
+        // 因此不需要"按窗口坐标重画一份按钮"（用 Dialog/Popup 才需要）。
+        val sheetLyNow = sheetLyNow0
+        if (showSheet && sheetLyNow != null) {
+            LyricsAdjustSheet(
+                visible = vm.lySheet,
+                anchor = slidersBounds,
+                btnTint = slidersTint,
+                ly = sheetLyNow,
+                onDismiss = { vm.lySheet = false },
+                onBumpOffset = { vm.bumpLyricsOffset(it) },
+                onOpenSourcePicker = { vm.lyricsSourcePicker = true },
+                onRefetchFurigana = { vm.ensureFuriganaEvidence(force = true) },
+                furiganaAssistStatus = vm.furiganaAssistStatus,
+                showFuriganaVerify = remember(sheetLyNow) {
+                    sheetLyNow.parsed.lines.any { l -> l.text.any { ch -> ch.code in 0x3040..0x30FF } }
+                },
+                onSave = { vm.saveLyrics() },
+                onDelete = { vm.deleteLyrics() },
+                onDeleteFuriganaCache = { vm.deleteFuriganaCache() },
+                onDeleteTranslationCache = { vm.deleteTranslationCache() },
+            )
         }
     }
 }

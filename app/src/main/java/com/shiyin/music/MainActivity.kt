@@ -30,6 +30,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 2026-11-11 歌词页编辑弹窗：三键导航时系统会给导航栏糊一层对比度底，
+        // 自绘遮罩盖不住它（屏幕最底会留一条亮边）。关掉它，遮罩才能一直画到屏幕底。
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         // v1.4.0：**首帧就用对主题**（方案①）+ 让窗口/启动画面底色跟随应用内主题。
         // 为什么在 setContent 之前：应用内主题存在 DataStore（异步），首帧拿不到 → 会先按系统

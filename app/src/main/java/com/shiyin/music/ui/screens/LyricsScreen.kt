@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -64,11 +66,15 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow as boundsInWindowExt
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -94,6 +100,7 @@ import com.shiyin.music.ui.components.shadowMd
 import com.shiyin.music.ui.icons.Lucide
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 
 /**
@@ -105,7 +112,20 @@ import kotlinx.coroutines.withContext
  */
 
 @Composable
-fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
+fun LyricsScreen(
+    vm: MainViewModel,
+    interactive: Boolean = true,
+    /** morph 进度（1 = 完全展开的稳定态）。传 lambda：在 graphicsLayer 里延迟读，避免每帧重组整页。 */
+    morphProgress: () -> Float = { 1f },
+    /** Sliders（编辑）按钮在 window 坐标下的矩形：编辑弹窗按它算落点与小三角。 */
+    onSlidersBounds: (androidx.compose.ui.geometry.Rect, androidx.compose.ui.graphics.Color) -> Unit = { _, _ -> },
+    /**
+     * 编辑弹窗挂着的时候为真 —— 顶栏那颗按钮必须**完全不可见**（alpha=0，布局占位保留），
+     * 因为遮罩之上已经重画了一份（同一 Composable）。两份同时可见会重影（2026-11-11 真机反馈）。
+     * 与"弹窗那份渲染条件"必须是同一个布尔：任何一帧都恰好只有一颗按钮。
+     */
+    hideSlidersButton: Boolean = false,
+) {
     val track = vm.trackById(vm.player.currentId) ?: return
     val ly = vm.currentLyrics ?: return
     // v3.3: adaptive-contrast tint. The extractor returns the cover's main
@@ -266,6 +286,23 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
     val listState = rememberLazyListState()
     // 当前行的完整高度可能包含振假名和译文；以其中心对齐底部渐隐之上的安全区中心。
     val bottomFadePx = with(LocalDensity.current) { 110.dp.toPx() }
+    // 2026-11-11 编辑弹窗：面板打开时**只有歌词列表区域**缩到 0.985（见下方列表 Box），
+    // 顶栏/进度条/播放控件/麦克风逐像素不动。
+    // **只在 morph 稳定态叠加** —— morph 动画进行中内容层自己已经有一个 graphicsLayer
+    // 在做 scale/translationY，此时再叠一层会互相打架；那种情况下这里恒为 1f，不碰 morph。
+    val sheetScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (vm.lySheet) 0.985f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(
+            240,
+            easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f),
+        ),
+        label = "lySheetScale",
+    )
+    // 2026-11-12：**不做整页模糊**。
+    // 上一版把整页 18dp 模糊掉，结果：①面板背后透出来的是平色，面板看上去变成全黑；
+    // ②面板外面整页糊掉，"啥都看不清"。与 v1.4.0 的观感完全相反（v1.4.0 面板是
+    // Black@0.78 叠在**清晰**的歌词上，所以能看见歌词形状透出来）。
+    // 磨砂感改由"半透明面板 + 面板内局部柔和化"承担，页面上其它区域保持清晰。
     Box(Modifier
         .fillMaxSize()
         .background(safeBg)
@@ -390,19 +427,34 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
                 }
                 if (ly.canAdjust) {
                     // v1.3.x 虚影终版:同关闭按钮——无背景,图标悬浮,clickable 触区。
+                    // 2026-11-11 编辑弹窗改版：展开时按钮必须浮在遮罩**之上**且带一层白 20%
+                    // 圆底（180ms 渐变），否则会被遮罩压暗、弹窗与按钮之间没有衔接。
+                    // 遮罩是自绘覆盖层（不是 Dialog/Popup），按钮本来就在它上面，无需重画副本。
                     val slidersSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    Box(
-                        Modifier
+                    val slidersBgA by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (vm.lySheet) 0.20f else 0f,
+                        animationSpec = androidx.compose.animation.core.tween(180),
+                        label = "slidersBtnBg",
+                    )
+                    SlidersGlyph(
+                        tint = artFg,
+                        bgAlpha = slidersBgA,
+                        modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .size(38.dp)
-                            .clip(CircleShape)
+                            // 弹窗挂着时整颗按钮透明（保留布局占位 ⇒ 顶栏不重排）。
+                            // 与弹窗里那份的渲染条件同源，二者不会同时可见。
+                            .graphicsLayer { alpha = if (hideSlidersButton) 0f else 1f }
                             .pressFeedback(slidersSrc)
                             .then(if (interactive) Modifier.clickable(
                                 interactionSource = slidersSrc,
                                 indication = null,
-                            ) { vm.lySheet = !vm.lySheet } else Modifier),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) { OIcon(Lucide.SlidersBold, 19.dp, artFg) }
+                            ) { vm.lySheet = !vm.lySheet } else Modifier)
+                            // 弹窗面板的落点与小三角都按按钮的**实际**位置算；同时上报图标色，
+                            // 供弹窗在遮罩之上重画一份"不压暗"的按钮副本。
+                            .onGloballyPositioned {
+                                onSlidersBounds(it.boundsInWindowExt(), artFg)
+                            },
+                    )
                 }
             } else {
                 // 打轴模式顶栏:进度 + 退出。A33 第2版:Box 父级下这三个子项必须自己
@@ -653,6 +705,14 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                // 2026-11-11 编辑弹窗：0.985 只加在歌词列表这一层（transformOrigin 默认
+                // 即该区域中心）。顶栏、进度条/时间、播放控件、麦克风都不在这层里 ⇒
+                // 弹窗开合时它们逐像素不动。morph 进行中恒 1f，不与内容层 scale 叠加。
+                .graphicsLayer {
+                    val s = if (morphProgress() >= 0.999f) sheetScale else 1f
+                    scaleX = s
+                    scaleY = s
+                }
                 .onGloballyPositioned { coords ->
                     val b = coords.boundsInWindowExt()
                     vm.lyricsListTopPx = b.top
@@ -1428,28 +1488,11 @@ fun LyricsScreen(vm: MainViewModel, interactive: Boolean = true) {
         }
         }
     }
-    // Bug4c: render the adjust sheet as an overlay ON TOP of the lyrics
-    // column. It slides down from above with a tween, full-screen scrim
-    // catches outside taps to dismiss.
-    if (vm.lySheet && ly.canAdjust) {
-        LyricsAdjustSheet(
-            onDismiss = { vm.lySheet = false },
-            artFg = artFg,
-            dimC = dimC,
-            btnBg = btnBg,
-            safeBg = safeBg,
-            ly = ly,
-            onBumpOffset = { vm.bumpLyricsOffset(it) },
-            onOpenSourcePicker = { vm.lyricsSourcePicker = true },
-            onRefetchFurigana = { vm.ensureFuriganaEvidence(force = true) },
-            furiganaAssistStatus = vm.furiganaAssistStatus,
-            showFuriganaVerify = hasKana,
-            onSave = { vm.saveLyrics() },
-            onDelete = { vm.deleteLyrics() },
-            onDeleteFuriganaCache = { vm.deleteFuriganaCache() },
-            onDeleteTranslationCache = { vm.deleteTranslationCache() },
-        )
-    }
+    // 2026-11-11：编辑弹窗已**上提**到 LyricsMorphOverlay 的外层满窗口 Box 里渲染。
+    // 原因：本函数的整棵子树被宿主包在 `.statusBarsPadding().navigationBarsPadding()`
+    // 之内，任何 `fillMaxSize()` 的遮罩都只能铺到内缩框里 —— 状态栏/导航栏永远露出
+    // 一圈亮边。上提后遮罩天然铺满整个窗口，且按钮在主窗口里、不被压暗（无需重画副本）。
+    // 面板本身仍是下面的 LyricsAdjustSheet（本文件内，internal）。
     // V1.1: 长按编辑 Song Override —— 行注音段选择器
     // 对话框用与歌词页同源的暗色 colorScheme（封面取色 safeBg/artFg），避免 Material3
     // 默认亮色方案在暗色歌词页上"亮得刺眼"。
@@ -1731,29 +1774,28 @@ private fun CalibAdjustButton(
     ) { Text(label, style = body(10.5f, FontWeight.Bold, fg)) }
 }
 
-@Composable
-private fun SheetPill(text: String, bg: Color, fg: Color, onClick: () -> Unit) {    Box(
-        Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
-    ) { Text(text, style = body(12f, FontWeight.ExtraBold, fg), maxLines = 1) }
-}
+// SheetPill 已并入 PanelBtn（2026-11-11：弹窗按钮统一成"白 14% 底 / 按下 24%"一套）。
 
-/** Bug4c: fullscreen overlay for the lyrics adjust panel. A scrim catches
- *  outside taps to dismiss; the panel itself slides down from above with a
- *  tween so the appearance feels anchored at the Sliders button, not a flash.
- *  Anchored at top-center, well below the top bar so it doesn't cover the
- *  Sliders/Close buttons (user can still tap Close to leave lyrics entirely). */
+/**
+ * 歌词页右上角「编辑」弹窗（2026-11-11 按预览重做）。
+ *
+ * 由 `LyricsMorphOverlay` 在**最外层满窗口** Box 里调用 —— 不在歌词页的
+ * `statusBarsPadding()/navigationBarsPadding()` 内缩框内。旧版留在状态栏/导航栏
+ * 上的那圈亮边就是那个内缩框造成的；上提之后遮罩天然铺满整个窗口。
+ *
+ * 视觉参数取自预览（360dp 基准，dp/ms 直接用）：径向椭圆遮罩、面板 26dp 圆角、
+ * #281238@90%、指向按钮的小三角、进出 240/180ms 两条曲线、逐行 53+i×40ms 错开。
+ */
 @Composable
-private fun LyricsAdjustSheet(
-    onDismiss: () -> Unit,
-    artFg: Color,
-    dimC: Color,
-    btnBg: Color,
-    safeBg: Color,
+internal fun LyricsAdjustSheet(
+    /** 是否应展开（= vm.lySheet）。收起后本层仍留在组合里播完退出动画，由调用方卸载。 */
+    visible: Boolean,
+    /** Sliders 按钮在 window 坐标下的矩形：面板落点与小三角都按它算，不写死。 */
+    anchor: androidx.compose.ui.geometry.Rect?,
+    /** Sliders 图标色：遮罩之上重画的按钮副本沿用同一颜色。 */
+    btnTint: androidx.compose.ui.graphics.Color = Color.White,
     ly: com.shiyin.music.LoadedLyrics,
+    onDismiss: () -> Unit,
     onBumpOffset: (Long) -> Unit,
     onOpenSourcePicker: () -> Unit,
     onRefetchFurigana: () -> Unit,
@@ -1767,95 +1809,301 @@ private fun LyricsAdjustSheet(
     onDeleteFuriganaCache: () -> Unit,
     onDeleteTranslationCache: () -> Unit,
 ) {
-    // v5.2 #76: 面板用固定高对比配色,不再依赖封面取色 artFg/safeBg——取色失败时
-    // artFg 落到深灰、在半透明黑底(0.78)上几乎看不见("黑漆漆看不清")。改固定白字
-    // + 半透明白按钮 + 深底,任何取色结果都可读。
+    // ── 配色：恢复到本轮需求之前的原始设计 ──
+    // 出处：`git show HEAD:app/.../LyricsScreen.kt` 的 LyricsAdjustSheet（v5.2 #76 定稿）
+    //   panelFg    = Color.White
+    //   panelDim   = Color.White @ 0.55
+    //   panelBtnBg = Color.White @ 0.14
+    //   面板底色   = Color.Black @ 0.78（深色半透明）
+    // 即：固定黑白高对比体系，不依赖封面取色（取色失败时 artFg 会掉到深灰、在深底上
+    // 看不见，所以 v5.2 起就固定了），也不再使用本轮临时写死的紫色 #2A1538。
     val panelFg = Color.White
     val panelDim = Color.White.copy(alpha = 0.55f)
-    val panelBtnBg = Color.White.copy(alpha = 0.14f)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        // v5.2 Bug4: bubble-style sheet anchored right under the Sliders button
-        // (top-right of the lyrics page). No drop shadow (the old shadow was
-        // the ugly piece) — instead the panel is a solid dark surface with a
-        // triangular pointer drawn at its top edge to visually connect it to
-        // the button, like a chat bubble. The slide-in tween mirrors the
-        // player's queue sheet for a consistent "pop in" feel.
-        AnimatedVisibility(
-            visible = true,
-            enter = slideInVertically(animationSpec = tween(260, easing = androidx.compose.animation.core.EaseOutBack)) { -it / 3 } + fadeIn(animationSpec = tween(180)),
-            exit = slideOutVertically(animationSpec = tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it / 4 } + fadeOut(animationSpec = tween(120)),
-            modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .padding(top = 76.dp)
+    // 普通按钮底色沿用原值 White @ 0.14（见 PanelBtn 的 bgAlpha 默认值）。
+    // 毛玻璃 = 半透明面板本身（和 v1.4.0 一致的那套）。0.76 与原值 0.78 基本持平：
+    // 面板底下是**清晰**的歌词，能看见形状透上来，不是一块实心黑。
+    val panelBg = Color.Black.copy(alpha = 0.78f)
+    val panelCorner = 26.dp
+    val panelSide = 14.dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    // 面板顶边 = 按钮底边 + 16dp；小三角水平中心 = 按钮水平中心（都按按钮实际位置算）。
+    val anchorCx = anchor?.center?.x ?: with(density) { 300.dp.toPx() }
+    val tipY = (anchor?.bottom ?: with(density) { 92.dp.toPx() }) + with(density) { 16.dp.toPx() }
+    val sidePx = with(density) { panelSide.toPx() }
+    // 小三角：底边半宽 11dp、露出 7dp，尖端用二次贝塞尔收一点圆角（全是"柔和"语言）。
+    val triHalf = with(density) { 11.dp.toPx() }
+    val triProtrude = with(density) { 7.dp.toPx() }
+    val triCxInPanel = anchorCx - sidePx
+
+    // 三段时间线（预览参数）：遮罩 240/180、面板 240（带回弹）/180、面板透明度 132/180。
+    val scrimA by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (visible)
+            androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        else androidx.compose.animation.core.tween(180, easing = androidx.compose.animation.core.FastOutLinearInEasing),
+        label = "sheetScrim",
+    )
+    val panelT by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (visible)
+            androidx.compose.animation.core.tween(
+                240,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.95f, 0.25f, 1.12f),
+            )
+        else androidx.compose.animation.core.tween(
+            180,
+            easing = androidx.compose.animation.core.CubicBezierEasing(0.4f, 0f, 1f, 1f),
+        ),
+        label = "sheetPanel",
+    )
+    val panelA by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(
+            (if (visible) 132 else 180),
+            easing = androidx.compose.animation.core.LinearEasing,
+        ),
+        label = "sheetPanelAlpha",
+    )
+
+    // 删除走"先收起、等退出动画跑完再删"：deleteLyrics 会让 canAdjust 变假，
+    // 若当场删，调用方会把子树直接摘掉，退出动画根本不会跑（用户要求单独说明，见汇报）。
+    var pendingDelete by remember { mutableStateOf(false) }
+    if (pendingDelete) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(190)
+            onDelete()
+            pendingDelete = false
+        }
+    }
+
+    // 系统返回键也要能关（原先没有 BackHandler，返回键直接退出歌词页）。
+    androidx.activity.compose.BackHandler(enabled = visible) { onDismiss() }
+
+    // ── 导航栏遮罩（2026-11-11）────────────────────────────────────────────
+    // 根因（模拟器实测）：歌词页跑在 ModalBottomSheet 的**对话框窗口**里，该窗口的
+    // isNavigationBarContrastEnforced 默认为 true → 系统在三键导航栏区域画一层
+    // 白 90%（#E6FFFFFF）的对比度纱罩。它画在本窗口内容**之上**，自绘遮罩永远盖不住，
+    // 所以底部一直留亮边；状态栏没有这层纱罩，因此只有底部没被压暗。
+    // 修法：本层挂载期间把它关掉，并在最底部自绘一层同色同高的复刻（见下），
+    // 卸载时恢复原值 ⇒ 弹窗关着时外观与改前逐像素一致。
+    val navBandPx = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density)
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    val dialogWindow = remember(hostView) { findHostDialogWindow(hostView) }
+    androidx.compose.runtime.DisposableEffect(dialogWindow) {
+        val w = dialogWindow
+        val prev = w?.isNavigationBarContrastEnforced
+        if (w != null) w.isNavigationBarContrastEnforced = false
+        onDispose { if (w != null && prev != null) w.isNavigationBarContrastEnforced = prev }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // 系统导航栏纱罩的复刻层（白 90%）：只在本次挂载期间存在，保证关闭态外观不变。
+        // 透明度随遮罩淡入同步退场 —— 遮罩铺满时这一层必须完全消失，否则导航栏区域的
+        // 底色仍是白纱（压完比屏幕其他区域亮一截，"没有一样被压暗"）。
+        if (navBandPx > 0) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { navBandPx.toDp() })
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer { alpha = 1f - scrimA }
+                    .background(Color.White.copy(alpha = 0xE6 / 255f)),
+            )
+        }
+
+        // ── 遮罩：以按钮为中心的径向椭圆渐变，铺满整个窗口（含状态栏/导航栏）──
+        // 椭圆做法：建一个圆形 RadialGradient，再用 Matrix 在 Y 方向按 ry/rx 缩放。
+        // 不做背景虚化（Compose 无现成实现，用户明确不要）。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = scrimA }
+                .drawBehind {
+                    val cy = tipY - 6.dp.toPx()
+                    val rx = size.width * 1.3f
+                    val ry = size.height * 0.8f
+                    val shader = android.graphics.RadialGradient(
+                        anchorCx, cy, rx,
+                        intArrayOf(0x6B1C0A28, 0xB3160620L.toInt()), null,
+                        android.graphics.Shader.TileMode.CLAMP,
+                    )
+                    shader.setLocalMatrix(
+                        android.graphics.Matrix().apply { setScale(1f, ry / rx, anchorCx, cy) },
+                    )
+                    drawRect(brush = androidx.compose.ui.graphics.ShaderBrush(shader))
+                }
+                .clickable(onClick = onDismiss),
+        )
+
+        // ── 编辑按钮「浮起副本」──
+        // 真按钮在歌词页里，会被遮罩压暗（实测遮罩 alpha≈0.42 打在上面），且与这份
+        // 会重影，所以展开期间顶栏那颗 alpha=0（见 hideSlidersButton），只留这一份。
+        // 用**同一个** SlidersGlyph（同尺寸 40dp、同对齐）⇒ 两份逐像素重合。
+        if (anchor != null) {
+            val copyBgA by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (visible) 0.20f else 0f,
+                animationSpec = androidx.compose.animation.core.tween(180),
+                label = "slidersCopyBg",
+            )
+            SlidersGlyph(
+                tint = btnTint,
+                bgAlpha = copyBgA,
+                modifier = Modifier
+                    .offset {
+                        androidx.compose.ui.unit.IntOffset(
+                            anchor.left.roundToInt(),
+                            anchor.top.roundToInt(),
+                        )
+                    },
+            )
+        }
+
+        // ── 面板 ──
+        Box(
+            Modifier
                 .fillMaxWidth()
-                .clickable(enabled = false) { /* swallow clicks so they don't dismiss */ },
+                .padding(horizontal = panelSide)
+                .offset { androidx.compose.ui.unit.IntOffset(0, tipY.roundToInt()) }
+                .graphicsLayer {
+                    // 动画原点 = 按钮水平中心 / 面板顶边上方 6dp（小三角尖端）
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                        (triCxInPanel / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f),
+                        -6.dp.toPx() / size.height.coerceAtLeast(1f),
+                    )
+                    val t = panelT
+                    val s = 0.6f + 0.4f * t
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - t) * 10.dp.toPx()
+                    alpha = panelA
+                }
+                .drawBehind {
+                    // ── 轮廓：面板圆角矩形 ∪ 顶部小三角，合成**一条路径**一次填充 ──
+                    // 为什么必须并成一条：面板是半透明的（毛玻璃），分两次画的话三角与面板
+                    // 重叠处会叠两层 alpha ⇒ 接缝明显更深；并成一条路径就只有一个 alpha。
+                    val r = panelCorner.toPx()
+                    val w = size.width
+                    val h = size.height
+                    val left = (triCxInPanel - triHalf).coerceIn(r, w - r)
+                    val right = (triCxInPanel + triHalf).coerceIn(left, w - r)
+                    val cx = ((left + right) / 2f).coerceIn(r, w - r)
+                    val outline = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(r, 0f)
+                        lineTo(left, 0f)
+                        // 三角两腰带一点圆角（二次贝塞尔），比硬折角更柔和
+                        quadraticBezierTo(cx - triHalf * 0.45f, -triProtrude * 0.92f, cx, -triProtrude)
+                        quadraticBezierTo(cx + triHalf * 0.45f, -triProtrude * 0.92f, right, 0f)
+                        lineTo(w - r, 0f)
+                        arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, w, 2 * r), -90f, 90f, false)
+                        lineTo(w, h - r)
+                        arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, w, h), 0f, 90f, false)
+                        lineTo(r, h)
+                        arcTo(androidx.compose.ui.geometry.Rect(0f, h - 2 * r, 2 * r, h), 90f, 90f, false)
+                        lineTo(0f, r)
+                        arcTo(androidx.compose.ui.geometry.Rect(0f, 0f, 2 * r, 2 * r), 180f, 90f, false)
+                        close()
+                    }
+
+                    // ── 悬浮阴影：真·模糊（setShadowLayer），两层克制叠出浮起感 ──
+                    // ⚠️ 不用 Modifier.shadow：实测在本页（ModalBottomSheet 的对话框窗口）
+                    // 里它画不出可见阴影（面板外侧亮度是平的）。自绘实测有效。
+                    // ⚠️ paint 必须用阴影色**实心填充**：全透明 paint + setShadowLayer 画不出东西。
+                    listOf(
+                        Triple(14.dp.toPx(), 5.dp.toPx(), 0.34f),
+                        Triple(44.dp.toPx(), 18.dp.toPx(), 0.26f),
+                    ).forEach { (blur, dy, a) ->
+                        drawIntoCanvas { c ->
+                            val sc = android.graphics.Color.argb((a * 255f).toInt(), 0x00, 0x00, 0x00)
+                            val p = android.graphics.Paint().apply {
+                                isAntiAlias = true
+                                color = sc
+                                setShadowLayer(blur, 0f, dy, sc)
+                            }
+                            c.nativeCanvas.drawPath(outline.asAndroidPath(), p)
+                        }
+                    }
+
+                    // ── 本体：深色半透明（毛玻璃）+ 细腻边缘高光 ──
+                    // 2026-11-12 决定：**不做面板内局部模糊**。
+                    // 试过"把面板之下那片页面录进 GraphicsLayer、模糊后裁进面板路径"，
+                    // 实测只覆盖到面板上半截（下半截透出清晰笔画），换显式 record 尺寸、
+                    // 改逐帧重录都没解决。与其交半成品，直接回到 v1.4.0 的观感：
+                    // 半透明深色面板叠在**清晰**页面上 —— 能看见歌词透上来，不是实心黑。
+                    drawPath(outline, panelBg)
+                    drawPath(
+                        outline,
+                        Color.White.copy(alpha = 0.12f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
+                    )
+                },
         ) {
             Column(
                 Modifier
-                    // v5.2 Bug4: draw the bubble pointer (triangle) at the top
-                    // edge, right-aligned so it points up at the Sliders
-                    // button. The pointer is part of the panel background so
-                    // the rounded-corner clip doesn't cut it.
-                    .drawWithContent {
-                        val pointerW = 18.dp.toPx()
-                        val pointerH = 9.dp.toPx()
-                        val pointerX = size.width - 32.dp.toPx() - pointerW
-                        drawContent()
-                        drawRect(
-                            color = Color.Black.copy(alpha = 0.78f),
-                            topLeft = androidx.compose.ui.geometry.Offset(pointerX, 0f),
-                            size = androidx.compose.ui.geometry.Size(pointerW, 0.5.dp.toPx()),
-                        )
-                        // triangle pointer
-                        val path = androidx.compose.ui.graphics.Path().apply {
-                            moveTo(pointerX, 0f)
-                            lineTo(pointerX + pointerW, 0f)
-                            lineTo(pointerX + pointerW / 2f, pointerH)
-                            close()
-                        }
-                        drawPath(path = path, color = Color.Black.copy(alpha = 0.78f))
-                    }
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 17.dp, vertical = 15.dp),
-                verticalArrangement = Arrangement.spacedBy(13.dp),
+                    // 圆角裁剪只作用在内容上；背景/阴影/小三角由上面的 drawBehind 画，
+                    // 所以小三角不会被圆角裁掉。
+                    .clip(RoundedCornerShape(panelCorner))
+                    // 内边距：上/左/右/下各 16dp。最后一行下面不再补行间距（spacedBy 只作用于行之间），
+// 所以"最后一行按钮底边 → 面板底边"正好 16dp。
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
+                    .clickable(enabled = false) { /* 吞掉点击，别穿透到遮罩把面板关掉 */ },
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("时间微调", style = body(12.5f, FontWeight.ExtraBold, panelFg))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SheetPill("−0.5s", panelBtnBg, panelFg) { onBumpOffset(-500) }
-                        val off = ly.offsetMs / 1000.0
-                        Text(
-                            (if (off > 0) "+" else "") + "%.1f 秒".format(off),
-                            style = body(12.5f, FontWeight.ExtraBold, panelFg),
-                            modifier = Modifier.width(54.dp),
-                            textAlign = TextAlign.Center,
-                        )
-                        SheetPill("+0.5s", panelBtnBg, panelFg) { onBumpOffset(500) }
+                // 逐行错开：打开 53ms + 行序号×40ms；关闭 108ms 一起淡出、不延迟（见 SheetRow）。
+                var rowI = 0
+                SheetRow(rowI++, visible) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("时间微调", style = body(13f, FontWeight.Bold, panelFg))
+                        // 2026-11-12：加减键 + 数值作为**一个紧凑整体**贴在右侧成组
+                        // （内部 6dp、按钮 32dp 高/11dp 圆角、近似方形），不再被均匀
+                        // 摊成"左右分散"的三段。
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PanelBtn(
+                                "−0.5s", height = 32.dp, hPad = 10.dp, radius = 11.dp,
+                                fontSize = 12f, fontWeight = FontWeight.Bold,
+                            ) { onBumpOffset(-500) }
+                            val off = ly.offsetMs / 1000.0
+                            Text(
+                                (if (off > 0) "+" else "") + "%.1f 秒".format(off),
+                                style = body(13f, FontWeight.Bold, panelFg),
+                                modifier = Modifier.width(52.dp),
+                                textAlign = TextAlign.Center,
+                            )
+                            PanelBtn(
+                                "+0.5s", height = 32.dp, hPad = 10.dp, radius = 11.dp,
+                                fontSize = 12f, fontWeight = FontWeight.Bold,
+                            ) { onBumpOffset(500) }
+                        }
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "匹配来源 · ${ly.source}",
-                        style = body(12.5f, FontWeight.ExtraBold, panelFg),
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SheetPill("切换来源", panelBtnBg, panelFg) { onOpenSourcePicker() }
+                // 歌词来源：标签 → 来源值（次要色、可省略号）→ 操作，三段一条基线对齐，
+                // 长来源名不会把「切换来源」推来推去。
+                SheetRow(rowI++, visible) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("歌词来源", style = body(13f, FontWeight.Bold, panelFg))
+                        Text(
+                            "· ${ly.source}",
+                            style = body(13f, FontWeight.Normal, panelDim),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PanelBtn(
+                            "切换来源", height = 32.dp, hPad = 14.dp,
+                            fontSize = 12f, fontWeight = FontWeight.Bold,
+                        ) { onOpenSourcePicker() }
+                    }
                 }
                 // v1.3.x: 旧"AI 补全"行已下线(DeepSeekService 直连无联网、依赖的 deepseek-chat
                 // 模型名已停用)——联网搜歌词并入歌词来源菜单的"agent websearch"项,进度在
@@ -1866,7 +2114,8 @@ private fun LyricsAdjustSheet(
                 // 单层按钮由本入口取代(同一 evidence 表,旧缓存数据继续有效)。
                 // v1.3.x code-review(F5):仅日语歌(showFuriganaVerify=hasKana)显示——
                 // 中英文歌点重新校验会把汉字段当空缺喂 LLM 烧 token 写无效行。
-                if (showFuriganaVerify) Row(Modifier.fillMaxWidth()) {
+                // 注：预览里没有这一行（它是有条件出现的功能行），这里保留、按同一套样式走。
+                if (showFuriganaVerify) SheetRow(rowI++, visible) {
                     val status = furiganaAssistStatus
                     val running = status == ""
                     val label = when {
@@ -1874,74 +2123,176 @@ private fun LyricsAdjustSheet(
                         status.isNullOrBlank() -> "振假名校验(开启时已自动跑)"
                         else -> "校验:$status"
                     }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(panelBtnBg)
-                            .clickable(enabled = !running) { onRefetchFurigana() }
-                            .padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, style = body(12.5f, FontWeight.ExtraBold, panelFg))
-                    }
+                    PanelBtn(label, modifier = Modifier.fillMaxWidth(), enabled = !running) { onRefetchFurigana() }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(panelFg)
-                            .clickable { onSave() }
-                            .padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
+                // 主操作 = 保存（白底高亮，原有设计）；删除是破坏性操作，降权成低对比
+                // 无边框按钮 —— 位置/尺寸不变（仍一眼能找到），但不与保存抢注意力。
+                SheetRow(rowI++, visible) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        PanelBtn(
                             if (ly.saved) "已保存到本地 ✓" else "确认并保存到本地",
-                            style = body(13f, FontWeight.ExtraBold, Color.Black),
-                        )
+                            modifier = Modifier.weight(1f),
+                            height = 44.dp,
+                            fontSize = 14f,
+                            fontWeight = FontWeight.Bold,
+                            bgAlpha = 1f,
+                            pressedAlpha = 0.85f,
+                            bg = Color.White,
+                            fg = if (ly.saved) Color(0xFF2A1536) else Color.Black,
+                        ) { onSave() }
+                        // 删除**不**当场执行：先收起面板，等退出动画跑完再由 pendingDelete 触发。
+                        PanelBtn(
+                            "删除歌词",
+                            modifier = Modifier.weight(0.55f),
+                            height = 44.dp,
+                            radius = 12.dp,
+                            fontSize = 14f,
+                            fontWeight = FontWeight.Bold,
+                            bgAlpha = 0.07f,
+                            pressedAlpha = 0.16f,
+                            fg = Color.White.copy(alpha = 0.76f),
+                        ) { pendingDelete = true; onDismiss() }
                     }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(panelBtnBg)
-                            .clickable { onDelete() }
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("删除歌词", style = body(13f, FontWeight.ExtraBold, panelFg)) }
                 }
                 // v1.3.x 需求6:缓存清理行——紧接「保存在本地」下一行,一行两个。
                 // 「删除振假名缓存」只清**外部 evidence**(UtaTen 等抓来的注音缓存),
                 // 不动用户手改的 Song Override(那是用户数据不是缓存);
                 // 「删除翻译缓存」清本曲本版本的已保存译文。两者都按
                 // (mediaId + lyricsHash) 精确定位,不牵连其它歌、也不牵连换源前的旧版本。
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(panelBtnBg)
-                            .clickable { onDeleteFuriganaCache() }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("删除振假名缓存", style = body(12f, FontWeight.Bold, panelFg)) }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(panelBtnBg)
-                            .clickable { onDeleteTranslationCache() }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("删除翻译缓存", style = body(12f, FontWeight.Bold, panelFg)) }
+                // 2026-11-12：归为**次级操作层**——更矮(36dp)、更小圆角(10dp)、
+                // 更低对比(白 7% 底 / 白 72% 字)，不和保存键抢视线。
+                SheetRow(rowI++, visible) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        PanelBtn(
+                            "删除振假名缓存",
+                            modifier = Modifier.weight(1f),
+                            height = 36.dp,
+                            radius = 10.dp,
+                            fontSize = 12f,
+                            fontWeight = FontWeight.Bold,
+                            bgAlpha = 0.07f,
+                            pressedAlpha = 0.16f,
+                            fg = Color.White.copy(alpha = 0.72f),
+                        ) { onDeleteFuriganaCache() }
+                        PanelBtn(
+                            "删除翻译缓存",
+                            modifier = Modifier.weight(1f),
+                            height = 36.dp,
+                            radius = 10.dp,
+                            fontSize = 12f,
+                            fontWeight = FontWeight.Bold,
+                            bgAlpha = 0.07f,
+                            pressedAlpha = 0.16f,
+                            fg = Color.White.copy(alpha = 0.72f),
+                        ) { onDeleteTranslationCache() }
+                    }
                 }
-                Text(
-                    "保存后写入本地歌词库，下次打开自动加载，无需重新匹配。",
-                    style = body(11f, FontWeight.Normal, panelDim).copy(lineHeight = 16.sp),
-                )
             }
         }
     }
+}
+
+/**
+ * 编辑（Sliders）按钮本体：40dp 圆底 + 图标（贴内容右缘，沿用顶栏原对齐）。
+ *
+ * ⚠️ 顶栏那颗与弹窗遮罩之上那颗**必须是同一个 Composable、同一尺寸、同一对齐**。
+ * 2026-11-11 真机反馈的"两个滑块图标错位叠加"就是这里分叉出来的：顶栏那份写的是
+ * `contentAlignment = CenterEnd`，弹窗里手抄的那份写成 `Center`，同一 40dp 盒子内
+ * 字形差 (40-19)/2 = 10.5dp，于是叠出双影。
+ */
+@Composable
+private fun SlidersGlyph(
+    tint: Color,
+    bgAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = bgAlpha)),
+        // 2026-11-12 真机反馈"圆形对不准按钮"：原来字形贴右(CenterEnd)，圆底是 40dp
+        // 居中圆 ⇒ 图标偏在圆内右缘。改成与圆底同心。
+        contentAlignment = Alignment.Center,
+    ) { OIcon(Lucide.SlidersBold, 19.dp, tint) }
+}
+
+/** 面板内一行：打开时按 53ms + 行序号×40ms 错开淡入 + 上移 8dp；关闭时 108ms 一起淡出。 */
+@Composable
+private fun SheetRow(index: Int, visible: Boolean, content: @Composable () -> Unit) {
+    val p by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (visible)
+            androidx.compose.animation.core.tween(
+                240,
+                delayMillis = 53 + index * 40,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f),
+            )
+        else androidx.compose.animation.core.tween(108, easing = androidx.compose.animation.core.LinearEasing),
+        label = "sheetRow$index",
+    )
+    Box(
+        Modifier.graphicsLayer {
+            alpha = p
+            translationY = (1f - p) * 8.dp.toPx()
+        },
+    ) { content() }
+}
+
+/**
+ * 面板普通按钮：白 14% 底、按下 24%、胶囊圆角、加粗白字（预览参数）。
+ * [bg]/[bgAlpha]/[pressedAlpha]/[fg] 可覆盖 —— 「已保存到本地」是白底深色字。
+ *
+ * ⚠️ 底色与文字色必须分开：[fg] 只当文字色。2026-11-11 之前这里把 `fg` 同时当底色用，
+ * 于是「已保存到本地」传 `fg = Black` 就画成了一整块**纯黑**（黑底黑字，文字还看不见）。
+ */
+@Composable
+private fun PanelBtn(
+    text: String,
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp? = null,
+    hPad: androidx.compose.ui.unit.Dp = 13.dp,
+    vPad: androidx.compose.ui.unit.Dp = 7.dp,
+    fontSize: Float = 12f,
+    fontWeight: FontWeight = FontWeight.ExtraBold,
+    bg: Color? = null,
+    bgAlpha: Float = 0.14f,
+    pressedAlpha: Float = 0.24f,
+    fg: Color = Color.White,
+    // 2026-11-12：胶囊(999dp) → 柔和圆角矩形。文字按钮 12dp、紧凑小按钮 11dp，
+    // 全面板统一这套圆角语言（不再出现"一头胶囊一头方"）。
+    radius: androidx.compose.ui.unit.Dp = 12.dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val m = if (height != null) modifier.height(height) else modifier
+    val bgColor = bg ?: fg
+    Box(
+        m.clip(RoundedCornerShape(radius))
+            .background(bgColor.copy(alpha = if (pressed) pressedAlpha else bgAlpha))
+            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+            .padding(horizontal = hPad, vertical = vPad),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = body(fontSize, fontWeight, fg), maxLines = 1)
+    }
+}
+
+/**
+ * 找承载本 Composable 的**对话框窗口**（歌词页在 ModalBottomSheet 的独立窗口里）。
+ * material3 的 ModalBottomSheetDialogLayout 实现了 DialogWindowProvider，沿 View 父链
+ * 向上找即可拿到。找不到返回 null —— 调用方按"没有窗口可改"处理，不崩。
+ */
+private fun findHostDialogWindow(v: android.view.View): android.view.Window? {
+    var p: android.view.ViewParent? = v.parent
+    var depth = 0
+    while (p != null && depth++ < 12) {
+        if (p is androidx.compose.ui.window.DialogWindowProvider) return p.window
+        p = (p as? android.view.View)?.parent
+    }
+    return null
 }
 
 // ── v3.3 note ───────────────────────────────────────────────────────────────
