@@ -139,6 +139,65 @@ class E3LibraryAlbumTest {
         println("SPIKE-E3 framesAt=$out")
     }
 
+    /**
+     * 白块复现（任务 A）：冷缓存下 音乐库→专辑，逐帧检测**目的地封面槽**是否有白底占位。
+     *
+     * 冷缓存是用户真机的触发条件（位图未就绪）：清空内存缓存后，详情封面的
+     * `rememberAlbumArt` 要重新读盘/联网，期间容器（背景 + 占位字母）会露出来。
+     * 判据：详情封面矩形内出现大面积近白像素即红。
+     */
+    @Test
+    fun whiteBlockColdCache() {
+        val v = boot()
+        val m = Fixtures.seed(ctx, v)
+        // 冷缓存：模拟真机"详情侧位图还没就绪"。
+        com.shiyin.music.ui.components.ArtCache.clearAll(ctx)
+        rule.runOnUiThread { v.tab = Tab.Library }
+        rule.waitForIdle()
+        val row = visibleText(m.albumTitle) ?: run {
+            println("WB SKIP: 找不到专辑行")
+            return
+        }
+        val rec = MotionRecorder(rule, out, "WB")
+        rec.begin()
+        row.performClick()
+        rec.step(2)
+        var n = 0
+        while (v.detailBusy && n < 150) { rec.step(1); n++ }
+        rec.step(10)
+        rec.end()
+        // 目的地封面槽（root 坐标 px）来自 detail:coverPos 探针。
+        val pos = rec.series("detail:coverPos").lastOrNull() ?: run {
+            println("WB 红: 没有 detail:coverPos 探针")
+            return
+        }
+        val L = (pos.values["left"] ?: 0f).toInt()
+        val T = (pos.values["top"] ?: 0f).toInt()
+        val R = (pos.values["right"] ?: 0f).toInt()
+        val B = (pos.values["bottom"] ?: 0f).toInt()
+        println("WB dst=$L,$T-$R,$B")
+        var worstFrame = -1
+        var worstRatio = 0f
+        for (f in 0 until rec.frames.size) {
+            val bmp = rec.frames[f]
+            val l = L.coerceAtLeast(0); val t = T.coerceAtLeast(0)
+            val r = R.coerceAtMost(bmp.width); val b = B.coerceAtMost(bmp.height)
+            if (r <= l || b <= t) continue
+            val w = r - l; val h = b - t
+            val px = IntArray(w * h)
+            bmp.getPixels(px, 0, w, l, t, w, h)
+            var white = 0
+            for (p in px) {
+                val rr = p shr 16 and 0xFF; val gg = p shr 8 and 0xFF; val bb = p and 0xFF
+                if (rr > 235 && gg > 235 && bb > 235) white++
+            }
+            val ratio = white.toFloat() / px.size
+            if (ratio > worstRatio) { worstRatio = ratio; worstFrame = f }
+        }
+        println("WB 结果: worstFrame=$worstFrame whiteRatio=%.3f".format(worstRatio))
+        println("WB ${if (worstRatio > 0.05) "红: 详情封面槽第${worstFrame}帧出现白底占位 (${(worstRatio * 100).toInt()}%)" else "绿"}")
+    }
+
     /** X2：大封面滚出视野后再返回 —— 必须仍正常关闭（A10 的正向对照）。 */
     @Test
     fun x2_scrollOutThenExit() {

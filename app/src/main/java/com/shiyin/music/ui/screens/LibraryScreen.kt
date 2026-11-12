@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -113,6 +114,7 @@ import com.shiyin.music.ui.components.body
 import com.shiyin.music.ui.components.coverPalette
 import com.shiyin.music.ui.components.heading
 import com.shiyin.music.ui.components.rememberAlbumArt
+import com.shiyin.music.ui.components.rememberAlbumArtState
 import com.shiyin.music.ui.components.shadowLg
 import com.shiyin.music.ui.components.shadowMd
 import com.shiyin.music.ui.components.shadowSm
@@ -1710,7 +1712,12 @@ internal fun AlbumDetail(
             }
             // 播放页入口：详情大封面跟随来源曲目（合集/albumId≤0 两端同图）。
             val coverTrack = overlay?.coverTrackId?.let { vm.trackById(it) } ?: first
-            val art = rememberAlbumArt(coverTrack, 320.dp)
+            val artState = rememberAlbumArtState(coverTrack, 320.dp)
+            // 落地时位图还没就绪：复用飞行层持有的同一张位图（同一个 ArtCache，
+            // 任意尺寸桶），绝不先画一张白底占位（任务 A 要求 4）。
+            val art = artState.art
+                ?: com.shiyin.music.ui.components.ArtCache.getCachedAnySize(coverTrack)
+                    ?.asImageBitmap()
             val ratio = CoverRatio.ratioOf(art?.width ?: 0, art?.height ?: 0)
             val slotRatio = if (vm.coverOriginalRatio) CoverRatio.slotRatio(ratio) else 1f
             // Fit 留边底色 = 固定黑（深色主题）/白（浅色主题），与唱片封套观感一致。
@@ -1828,7 +1835,8 @@ internal fun AlbumDetail(
                                 androidx.compose.ui.layout.ContentScale.Fit
                             else androidx.compose.ui.layout.ContentScale.Crop,
                         )
-                    } else {
+                    } else if (artState.resolved) {
+                        // 确认"这首确实没有封面"才画占位字母（任务 A：位图加载间隙绝不画白底）。
                         Box(
                             Modifier
                                 .size(220.dp)
@@ -1842,6 +1850,7 @@ internal fun AlbumDetail(
                             style = body(88f, FontWeight.Normal, fg).copy(fontFamily = Caprasimo),
                         )
                     }
+                    // artState.resolved == false（还在加载）：留白（透明），绝不画白底占位。
                 }
             }
         }
