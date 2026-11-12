@@ -1447,7 +1447,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 音乐库列表/网格 → 专辑：源仍在音乐库页，因此不抑制音乐库自身。 */
     fun openLibraryAlbumDetail(key: String, flightKey: String) {
-        openDetailInternal(com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Library)
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Library,
+            // 音乐库专辑封面（列表行与网格用的是同一个 item.shape）= RoundedCornerShape(8.dp)。
+            // 不传就落到 DetailRef 的默认 28dp —— 56dp 的列表行上 28dp 是**正圆**，
+            // 起飞那一帧看到的就是"专辑封面变成圆形"（2026-11-12 逐帧实测帧 2）。
+            startRadiusDp = 8f,
+        )
     }
 
     /** 音乐库列表/网格 → 歌单。 */
@@ -1461,6 +1467,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Album, key, flightKey, Tab.Search,
             artistFlies = true,
+            // 搜索结果/歌手热门专辑行封面同为 RoundedCornerShape(8.dp)（46dp / 56dp）。
+            startRadiusDp = 8f,
         )
     }
 
