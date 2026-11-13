@@ -34,7 +34,8 @@ param(
     [string[]]$Only = @(),
     [switch]$Build,
     [switch]$SkipInstall,
-    [switch]$Resume
+    [switch]$Resume,
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +48,17 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if (-not $OutDir) { $OutDir = Join-Path $root "tmp-animshots\suite" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+# 内存闸门：本套件（模拟器 + 逐例 instrument）在 16GB 机器上只要可用物理内存
+# 低于 ~3GB，就很容易被宿主的低内存守护终止（2026-11-13 两次实测）。
+$osInfo = Get-CimInstance Win32_OperatingSystem
+$freeMB = [int]($osInfo.FreePhysicalMemory / 1KB)
+$totalMB = [int]($osInfo.TotalVisibleMemorySize / 1KB)
+Write-Host ("== 可用物理内存 {0:N0} MB / 共 {1:N0} MB ==" -f $freeMB, $totalMB)
+if ($freeMB -lt 3072 -and -not $Force) {
+    Write-Host "可用内存不足 3GB：先关闭浏览器/IDE 等占用大户再跑；确需现在跑加 -Force。"
+    exit 2
+}
 
 $pkgName = "com.shiyin.music"
 $runner = "com.shiyin.music.test/androidx.test.runner.AndroidJUnitRunner"
