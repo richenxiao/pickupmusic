@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -45,6 +46,67 @@ class LongNameCaptureTest {
             rule.activity.window.decorView.dispatchTouchEvent(up)
         }
         down.recycle(); up.recycle()
+    }
+
+    /**
+     * 首页入口变体（用户 2026-11-13 真机现象）：首页卡片窄，前缀断在单词中间
+     * （"help ever hurt ne|ver"），尾部飞行中浮现时接缝豁口可见。
+     * 把长名专辑写进「每日推荐」缓存（与 E1 同一机关），点卡片录进入+退出。
+     */
+    @Test
+    fun captureLongNameHomeEnterExit() {
+        val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
+        rule.runOnUiThread {
+            v.finishScan()
+            if (!v.hasMediaPermission) v.onPermissionGranted()
+        }
+        rule.waitForIdle()
+        rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
+        val m = Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.waitForIdle()
+        val cardMatcher = rule.onNodeWithTag("home_album_home-recent-${m.albumKey}")
+        runCatching {
+            rule.waitUntil(15_000) { runCatching { cardMatcher.fetchSemanticsNode() }.isSuccess }
+        }
+        val pt = runCatching { cardMatcher.fetchSemanticsNode().boundsInWindow.center }.getOrNull()
+        if (pt == null) {
+            println("LNHOME 红：首页最近播放里找不到长名卡片")
+            return
+        }
+        val rec = MotionRecorder(rule, out, "LNH", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        rawClick(pt.x, pt.y)
+        rec.step(70)
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec.step(60)
+        rec.end()
+        File(out, "LNH_probe.txt").writeText(buildString {
+            rec.rows.forEach { r ->
+                append(r.frame).append('\t').append(r.key).append('\t')
+                append(r.values.entries.joinToString(" ") { "${it.key}=${it.value}" })
+                append('\n')
+            }
+        })
+        // 尾部接缝（首页入口专属红绿，判据与 MatrixTest.assertTailSeam 同口径）。
+        val tails = rec.series("title:tail")
+        val titles = rec.series("text:title").associateBy { it.frame }
+        var worst = 0f
+        var wf = -1
+        var n = 0
+        for (t in tails) {
+            if ((t.values["alpha"] ?: 0f) <= 0.05f) continue
+            val f = titles[t.frame] ?: continue
+            val x = f.values["x"] ?: continue
+            val sx = f.values["sx"] ?: continue
+            val w = f.values["segWTerm"] ?: continue
+            val gap = kotlin.math.abs(x + w * sx - ((f.values["exRoot"] ?: continue) + w))
+            if (gap > worst) { worst = gap; wf = t.frame }
+            n++
+        }
+        println("LNHOME 尾缝=${if (n == 0) "红 样本0" else if (worst > 8f) "红 %.0fpx(帧%d)".format(worst, wf) else "绿 worst=%.0fpx".format(worst)} 尾部可见帧=$n")
+        println("LNHOME frames=${rec.frames.size} rows=${rec.rows.size}")
     }
 
     @Test

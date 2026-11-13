@@ -4788,10 +4788,23 @@ private fun DetailOverlayHost(
         if (titleTruncated && tgtTitle != null && detailSideTextHidden &&
             com.shiyin.music.ui.Flight.key == current.flightKey && flyerReadyForHandoff
         ) {
+            // 尾部可见窗口按**几何进度**收口（2026-11-13）：前缀按终态排版缩着飞，
+            // 右端在飞行前段一直越过尾部起点（首页卡片实测起点越 120px、按线性 0.4d
+            // 就开始淡入时仍压出 20px+），两段叠成一团、落地再挤回对齐 —— 就是用户
+            // 说的"前部分落地后与后部分跳动对齐"。实测缝隙在 gp≈0.93 收敛到 8px 以内，
+            // 所以尾部只在 gp 0.93→0.99 内出现：位置依旧不动、只做透明度（预览模型
+            // 不变），进入/退出共用一条（gp 两个方向对称）。
+            val tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.93f) / 0.06f)
+                .coerceIn(0f, 1f)
+            if (com.shiyin.music.ui.AnimProbe.enabled) {
+                com.shiyin.music.ui.AnimProbe.record(
+                    "title:tail",
+                    mapOf("alpha" to tailAlpha, "gp" to com.shiyin.music.ui.Flight.geometryP),
+                )
+            }
             com.shiyin.music.ui.TextFlyState(
                 prefixLen = titlePrefixLen,
-                tailAlpha = if (flyerEntering) ((tauNow - 0.4f) / 0.5f).coerceIn(0f, 1f)
-                else (1f - tauNow / 0.35f).coerceIn(0f, 1f),
+                tailAlpha = tailAlpha,
             )
         } else null
     // 退出方向："隐藏真实标题"必须等飞行体**真的能画**。退出第 1–2 帧源行锚点还没登记
@@ -4850,8 +4863,9 @@ private fun DetailOverlayHost(
         ) {
             com.shiyin.music.ui.TextFlyState(
                 prefixLen = artistPrefixLen,
-                tailAlpha = if (flyerEntering) ((tauNow - 0.4f) / 0.5f).coerceIn(0f, 1f)
-                else (1f - tauNow / 0.35f).coerceIn(0f, 1f),
+                // 与标题同一条收口规则（见 titleFlyState 上方注释）：gp 0.93→0.99。
+                tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.93f) / 0.06f)
+                    .coerceIn(0f, 1f),
             )
         } else null
 

@@ -903,6 +903,41 @@ class MatrixTest {
     }
 
     // ── A11 长名文字飞行（专辑页 2–3 行）────────────────────────────
+    /**
+     * 尾部接缝检测（任务：长名落地"跳动对齐"）。
+     *
+     * 前缀按终态排版、被 graphicsLayer 缩着飞（实际绘制宽度 = segWTerm × sx），右端在
+     * 飞行前段会越过尾部起点；尾部若在前缀还压着它的时候就浮现，两段文字叠成一团、
+     * 落地再挤回对齐（用户 2026-11-13 截图）。
+     * ⚠️ 不能用 segWNow：它是在插值字号下重测的，19.9999sp→514px / 20sp→538px 有
+     * 字体 hinting 悬崖，比实际绘制窄 24px，会误判。
+     * 判据：尾部**可见**（alpha>0.05）的每一帧，前缀右端与尾部起点的偏差 ≤ 8px。
+     * 未覆盖/样本 0 判红。
+     */
+    private fun assertTailSeam(rec: MotionRecorder): String? {
+        val tails = rec.series("title:tail")
+        if (tails.isEmpty()) return "A11尾 无 title:tail 样本 (0)"
+        val titles = rec.series("text:title").associateBy { it.frame }
+        var worst = 0f
+        var worstFrame = -1
+        var n = 0
+        for (t in tails) {
+            if ((t.values["alpha"] ?: 0f) <= 0.05f) continue
+            val f = titles[t.frame] ?: continue
+            val x = f.values["x"] ?: continue
+            val sx = f.values["sx"] ?: continue
+            val w = f.values["segWTerm"] ?: continue
+            val tailStart = (f.values["exRoot"] ?: continue) + w
+            val gap = kotlin.math.abs(x + w * sx - tailStart)
+            if (gap > worst) { worst = gap; worstFrame = t.frame }
+            n++
+        }
+        if (n == 0) return "A11尾 尾部可见帧样本为 0"
+        return if (worst > 8f) {
+            "A11尾 尾部可见时接缝偏移 %.0fpx（帧 %d）".format(worst, worstFrame)
+        } else null
+    }
+
     @Test
     fun a11_longNameFlight() {
         val v = boot()
@@ -920,6 +955,7 @@ class MatrixTest {
         report("A11", "enter", mapOf(
             "A11交接" to a11Enter,
             "A2" to assertText("title", rec, "text:title"),
+            "A11尾缝" to assertTailSeam(rec),
         ))
         println("MATRIX[A11] enter 样本 飞行=${rec.series("text:title").size} 详情=${rec.series("detail:title").size}")
         val exitBase = exit(v, rec)
@@ -929,6 +965,7 @@ class MatrixTest {
         report("A11", "exit", mapOf(
             "A11交接" to a11Exit,
             "A5" to assertLanding(rec, "text:title"),
+            "A11尾缝" to assertTailSeam(rec),
         ))
         println("MATRIX[A11] exit 样本 飞行=${rec.series("text:title").size} 详情=${rec.series("detail:title").size} 总样本=$a11EnterN+$a11ExitN")
     }
