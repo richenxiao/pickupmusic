@@ -1458,7 +1458,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 音乐库列表/网格 → 歌单。 */
     fun openLibraryPlaylistDetail(pid: String, flightKey: String) {
-        openDetailInternal(com.shiyin.music.ui.DetailType.Playlist, pid, flightKey, Tab.Library)
+        openDetailInternal(
+            com.shiyin.music.ui.DetailType.Playlist, pid, flightKey, Tab.Library,
+            // 歌单行封面是 RoundedCornerShape(10.dp)。不传会落到 DetailRef 默认 28f
+            // （歌手头像"56dp 方 + 28dp = 圆"的参数）⇒ 起飞时封面变成圆（用户实测 2026-11-13）。
+            startRadiusDp = 10f,
+        )
     }
 
     /** 搜索页 → 专辑：源在搜索页，详情打开后搜索词/结果/滚动位置保持不变（§9.6）。 */
