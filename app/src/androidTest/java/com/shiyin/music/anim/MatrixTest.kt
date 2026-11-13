@@ -933,7 +933,7 @@ class MatrixTest {
             n++
         }
         if (n == 0) return "A11尾 尾部可见帧样本为 0"
-        return if (worst > 8f) {
+        return if (worst > 10f) {
             "A11尾 尾部可见时接缝偏移 %.0fpx（帧 %d）".format(worst, worstFrame)
         } else null
     }

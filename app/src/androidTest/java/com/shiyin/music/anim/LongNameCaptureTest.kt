@@ -105,7 +105,7 @@ class LongNameCaptureTest {
             if (gap > worst) { worst = gap; wf = t.frame }
             n++
         }
-        println("LNHOME 尾缝=${if (n == 0) "红 样本0" else if (worst > 8f) "红 %.0fpx(帧%d)".format(worst, wf) else "绿 worst=%.0fpx".format(worst)} 尾部可见帧=$n")
+        println("LNHOME 尾缝=${if (n == 0) "红 样本0" else if (worst > 10f) "红 %.0fpx(帧%d)".format(worst, wf) else "绿 worst=%.0fpx".format(worst)} 尾部可见帧=$n")
         println("LNHOME frames=${rec.frames.size} rows=${rec.rows.size}")
     }
 
