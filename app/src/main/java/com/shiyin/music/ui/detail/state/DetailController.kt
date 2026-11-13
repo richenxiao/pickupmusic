@@ -26,7 +26,11 @@ import com.shiyin.music.ui.DetailRef
  *  · [State.returnTo] —— `detailReturnTo`：现有入口设置 behind 的调用方同时设它；
  *    closeTop 在 behind 为空时消费它（把那一层**重新打开一遍**，特征测试 S7 已固化）。
  */
-class DetailController(initialTab: Tab = Tab.Home) {
+class DetailController(
+    initialTab: Tab = Tab.Home,
+    /** 每次状态变化回调（VM 适配层用它把状态桥进 Compose 的 mutableStateOf）。 */
+    private val onChange: ((State) -> Unit)? = null,
+) {
 
     /** 快照：一次命令后的全部导航状态（只读暴露，I1；busy 由 transition 派生，不独立写入）。 */
     data class State(
@@ -39,6 +43,8 @@ class DetailController(initialTab: Tab = Tab.Home) {
         val transition: Transition,
         /** 正在退出的那份详情（退出期间 opened 已为 null，动画仍需知道是谁）。 */
         val exitingKey: String? = null,
+        /** 飞行层正在接管的卡片 key（源卡片必须藏起来，由 [hiddenAnchors] 派生）。 */
+        val flyerCoverKey: String? = null,
     ) {
         val opened: DetailRef? get() = detailByTab[tab]
         val busy: Boolean get() = transition !== Transition.Idle
@@ -56,6 +62,7 @@ class DetailController(initialTab: Tab = Tab.Home) {
         returnTo = null,
         transition = Transition.Idle,
     )
+        set(value) { field = value; onChange?.invoke(value) }
 
     val state: State get() = s
     val openedDetail: DetailRef? get() = s.opened
@@ -70,9 +77,21 @@ class DetailController(initialTab: Tab = Tab.Home) {
      * 空集 = 没有飞行，所有锚点正常绘制。
      */
     fun hiddenAnchors(): Set<String> {
-        if (s.transition === Transition.Idle) return emptySet()
-        val k = s.opened?.flightKey ?: s.exitingKey ?: return emptySet()
-        return setOf(k)
+        val flyer = s.flyerCoverKey
+        if (s.transition === Transition.Idle) return setOfNotNull(flyer)
+        val k = s.opened?.flightKey ?: s.exitingKey ?: return setOfNotNull(flyer)
+        return setOfNotNull(k, flyer)
+    }
+
+    /**
+     * 飞行层接管时源卡片要藏的 key；null = 都快照可见。
+     *
+     * 这是 `detailCoverHiddenKey` 的**唯一写入点**（P1.3 第 1 步）：原先由 AppRoot 的
+     * SideEffect 直接写 VM，再由 onDispose 兜底归还；现在都走这条命令，派生值只读。
+     */
+    fun setCoverHiddenByFlyer(key: String?) {
+        if (s.flyerCoverKey == key) return
+        s = s.copy(flyerCoverKey = key)
     }
 
     /**

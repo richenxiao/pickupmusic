@@ -4965,14 +4965,14 @@ private fun DetailOverlayHost(
     val flyHiding = flyArmed && (flyTiles.isNotEmpty() || favVectorArt)
     // 飞行层接管时两端静态封面都藏起来：源卡片看 detailCoverHiddenKey，详情页看 coverHidden。
     androidx.compose.runtime.SideEffect {
-        vm.detailCoverHiddenKey = if (flyHiding) current.flightKey else null
+        vm.setCoverHiddenByFlyer(if (flyHiding) current.flightKey else null)
     }
     // SideEffect 只在成功组合后执行；退出落定与详情栈弹出同帧时，宿主直接移出组合，
     // "写回 null"那次永远没机会跑 ⇒ 源行封面 alpha 恒 0（用户实测：退出落地后封面/
     // 写真有概率消失，专辑、歌手两个入口同通道）。谁藏的谁还：移出组合时兜底归还。
     androidx.compose.runtime.DisposableEffect(current.flightKey) {
         onDispose {
-            if (vm.detailCoverHiddenKey == current.flightKey) vm.detailCoverHiddenKey = null
+            if (vm.detailCoverHiddenKey == current.flightKey) vm.setCoverHiddenByFlyer(null)
         }
     }
     // 退出期间（含飞行结束后到覆盖层被移除之间的那几帧）详情静态封面必须**一直**藏着。

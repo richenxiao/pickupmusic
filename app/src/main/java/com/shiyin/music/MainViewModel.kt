@@ -1225,8 +1225,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val flightSrcRects =
         androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
 
-    /** 飞行层接管期间，源卡片/详情页要把静态封面藏起来（避免两处同时可见）。 */
-    var detailCoverHiddenKey by mutableStateOf<String?>(null)
+    /**
+     * 飞行层接管期间，源卡片/详情页要把静态封面藏起来（避免两处同时可见）。
+     *
+     * P1.3（第 1 步）：改为由 [detailNav] **派生**的只读属性。唯一写入点是
+     * [setCoverHiddenByFlyer]（AppRoot 的飞行层武装/onDispose 兜底都走它）。
+     */
+    private val detailNavState =
+        mutableStateOf<com.shiyin.music.ui.detail.state.DetailController.State?>(null)
+    private val detailNav = com.shiyin.music.ui.detail.state.DetailController(
+        initialTab = Tab.Home,
+        onChange = { detailNavState.value = it },
+    )
+    val detailCoverHiddenKey: String?
+        get() = detailNavState.value?.flyerCoverKey
+
+    /** 唯一写入点：飞行层接管（key）或撤销（null）。 */
+    fun setCoverHiddenByFlyer(key: String?) {
+        detailNav.setCoverHiddenByFlyer(key)
+    }
 
     /**
      * 退出飞行的起终点**快照**：在 arm(退出) 那一刻拍下。

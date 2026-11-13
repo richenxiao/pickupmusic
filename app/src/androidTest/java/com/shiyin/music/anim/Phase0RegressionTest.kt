@@ -92,8 +92,11 @@ class Phase0RegressionTest {
         // 布局在绘制中被触发）——它不是断言失败，别让它把整例打死。
         runCatching { rule.waitForIdle() }
         val artistName = m.artists.firstOrNull() ?: "Dirty Moss"
+        // 切到 artists 筛选后列表要一帧才重组出来：直接找会偶发"找不到歌手行"
+        // （2026-11-13 全量跑实测）。waitUntil 会泵帧，等到行真的上屏。
+        runCatching { rule.waitUntil(10_000) { visibleText(artistName) != null } }
         val artistRow = visibleText(artistName) ?: run {
-            println("P0A 红: 找不到歌手行"); return
+            println("P0A 红: 找不到歌手行（候选=${m.artists}）"); return
         }
         artistRow.performClick()
         // 进入侧同样有"点击帧 busy 还没置位"的空窗：先等 busy=true 再等落定。

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
@@ -861,8 +862,12 @@ class MatrixTest {
         rule.waitForIdle()
         // 必须从**音乐库歌手行的 overlay 入口**进歌手页：`vm.openArtist` 走页内路由，
         // 那里 ArtistDetail 的 overlay == null，点专辑卡只会走普通路由、没有手动飞行层。
+        // 切到 artists 筛选后列表要一帧才重组出来：直接找会偶发"找不到歌手行"
+        // （2026-11-13 全量 + 子集复跑各见一次）。waitUntil 会泵帧。
+        runCatching { rule.waitUntil(15_000) { visibleText(m.artists[0]) != null } }
         val artistRow = visibleText(m.artists[0]) ?: run {
-            println("MATRIX[E11] 红：歌手栏视口内找不到 '${m.artists[0]}'")
+            println("MATRIX[E11] 红：歌手栏视口内找不到 '${m.artists[0]}' 候选=${m.artists} 库歌手=${runCatching { v.libraryArtistEntries().map { it.key } }.getOrNull()}")
+            runCatching { rule.onRoot().printToLog("E11DUMP") }
             return
         }
         artistRow.performClick()
