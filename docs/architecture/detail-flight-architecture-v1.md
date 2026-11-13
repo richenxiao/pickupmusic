@@ -199,6 +199,10 @@ data class DetailState(val stack: List<DetailEntry> = emptyList(), val transitio
 
 ### Phase 2 · 渲染单实例（风险最高，用户可见）
 顺序：**歌手 → 专辑 → 歌单**，每个单独提交。
+
+**产品决定（2026-11-13，用户拍板）**：专辑A → 点歌手名进歌手页 → 点歌手页里另一张专辑B，
+连续返回必须是 **返回歌手页 → 再返回专辑A**（完整栈 3 层）。当前实现的单槽返回
+（`detailBehind/returnTo` 只记一层）不满足，Phase 2 的栈模型按"完整栈"设计。
 - 每个详情页只剩 1 个调用点（`DetailHost` 内）；库页内路由、`artistKey` 页内 UI 路径删除；入口统一 `open(...)`。
   - **入口审计落点**：先核实 `SearchScreen:509 openArtist` 是否仍可达，不可达即删。
 - 删除 `savedUi / artistUiStates / restoreScroll / restoreSnapshot / artistEnterRestoreScroll`。
