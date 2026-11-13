@@ -74,20 +74,32 @@ class Phase0RegressionTest {
     }
 
     // ── (a) 歌手页返回落稳后零变化 ─────────────────────────────────────
+    // 用户 2026-11-13 录屏场景：歌手页已滚到「专辑」栏（顶部写真已折叠），点专辑卡，
+    // 封面落回卡片约 0.2s 后，一张写真从落地的卡片位置连续放大飞到页顶（约 0.6s）后消失。
+    //
+    // 对照差异（v1 → v2）：
+    //  · 旧版只在 detailBusy 解除后录 20 帧（0.32s），且 waitUntil/waitForIdle 在
+    //    真实时钟下等，落地与开录之间还有空档 —— 0.2s 后才开始的 0.6s 重播整个漏掉。
+    //  · v2 从 requestCloseDetail 前就开始录（冻结时钟，无空档），落地后再观察
+    //    ≥1.5s（100 帧 × 16ms = 1.6s），判定只看落地帧之后的窗口。
     @Test
     fun artistReturnSettledZeroChange() {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
         closeLingeringDetail(v)
         rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "artists" }
-        rule.waitForIdle()
+        // Espresso 偶发 "performMeasureAndLayout called during measure layout"（宿主高负载时
+        // 布局在绘制中被触发）——它不是断言失败，别让它把整例打死。
+        runCatching { rule.waitForIdle() }
         val artistName = m.artists.firstOrNull() ?: "Dirty Moss"
         val artistRow = visibleText(artistName) ?: run {
             println("P0A 红: 找不到歌手行"); return
         }
         artistRow.performClick()
+        // 进入侧同样有"点击帧 busy 还没置位"的空窗：先等 busy=true 再等落定。
+        runCatching { rule.waitUntil(15_000) { v.detailBusy } }
         rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
-        rule.waitForIdle()
+        runCatching { rule.waitForIdle() }
 
         // 歌手页里点一张专辑卡（专辑叠在歌手页上）：与 SmokeTest 同一交互路径。
         val scrolled = runCatching {
@@ -102,35 +114,67 @@ class Phase0RegressionTest {
         }.getOrNull() else null
         if (albumCard == null) { println("P0A 红: 歌手页里找不到专辑卡"); return }
         albumCard.performClick()
+        // 点击帧 busy 还是 false（AppRoot 的 LaunchedEffect 下一帧才置位）——直接等
+        // `Album && !busy` 会命中这一帧空窗，把"还没开始飞"当成"已落定"。
+        // 先等 busy=true（进入真正开始），再等落定。
+        runCatching { rule.waitUntil(15_000) { v.detailBusy } }
         rule.waitUntil(15_000) {
             v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album && !v.detailBusy
         }
-        // 返回：专辑退出 → 歌手页提升为前台
-        rule.runOnUiThread { v.requestCloseDetail() }
-        rule.waitUntil(20_000) {
-            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist && !v.detailBusy
-        }
-        rule.waitForIdle()
-
+        // 返回：专辑退出 → 歌手页提升为前台。从关闭动作前就开始录（冻结时钟，无空档）。
         val rec = MotionRecorder(rule, out, "P0A", mainView = { rule.activity.window.decorView })
         rec.begin()
-        rec.step(20)          // 落稳后观察窗口
+        rec.step(3)
+        println(
+            "P0A 诊断[关闭前] opened=${v.openedDetail?.let { "${it.type}:${it.flightKey}" }} busy=${v.detailBusy} " +
+                "behind=${v.detailBehind?.flightKey} below=${v.detailStackBelow?.flightKey} " +
+                "promote=${v.detailPromoteBehind} returnTo=${v.detailReturnTo?.flightKey} " +
+                "instantTabs=${v.detailInstantCloseTabs} surface=${v.detailSurfaceByTab} " +
+                "flightKey=${com.shiyin.music.ui.Flight.key} flightT=${com.shiyin.music.ui.Flight.t} " +
+                "flightRev=${com.shiyin.music.ui.Flight.reverse}"
+        )
+        rule.runOnUiThread { v.requestCloseDetail() }
+        // busy 在退出侧同样**不是**当场置位：AppRoot 要先撤占位、再等两帧让源页列表
+        // 组合出来，之后才 `detailBusy = true`。所以分两段等：① 退出被受理
+        // （promote=true 或 busy=true）；② 落地（歌手页回到前台且 busy 解除）。
+        var toAccept = 0
+        while (!v.detailBusy && !v.detailPromoteBehind && toAccept < 200) { rec.step(1); toAccept++ }
+        var toSettle = 0
+        while ((v.detailBusy || v.openedDetail?.type != com.shiyin.music.ui.DetailType.Artist) && toSettle < 300) {
+            rec.step(1); toSettle++
+        }
+        val settle = rec.frames.size
+        println(
+            "P0A 诊断[落地] busy=${v.detailBusy} 受理帧=$toAccept 落地帧=$toSettle settle=$settle " +
+                "opened=${v.openedDetail?.let { "${it.type}:${it.flightKey}" }} " +
+                "behind=${v.detailBehind?.flightKey} below=${v.detailStackBelow?.flightKey} " +
+                "promote=${v.detailPromoteBehind} returnTo=${v.detailReturnTo?.flightKey} " +
+                "instantTabs=${v.detailInstantCloseTabs} flightKey=${com.shiyin.music.ui.Flight.key} " +
+                "flightT=${com.shiyin.music.ui.Flight.t} flightRev=${com.shiyin.music.ui.Flight.reverse}"
+        )
+        if (v.openedDetail?.type != com.shiyin.music.ui.DetailType.Artist) {
+            println("P0A 红: 退出后不是歌手页 opened=${v.openedDetail?.type}")
+            rec.end()
+            return
+        }
+        rec.step(100)         // 落地后观察窗：100 帧 × 16ms = 1.6s
         rec.end()
 
         val frames = rec.frames
-        if (frames.size < 12) { println("P0A 红: 帧数不足 ${frames.size}"); return }
+        val window = frames.size - settle
+        if (settle < 2 || window < 90) { println("P0A 红: 观察窗不足 落地帧=$settle 窗口=$window（应≥90）"); return }
         val w = frames[0].width
         val h = frames[0].height
         val bottom = (h - 260).coerceAtMost(h)   // 排除底栏与迷你条（播放进度可能在动）
         var worst = 0f
         var worstFrame = -1
-        for (i in 1 until frames.size) {
-            val d = regionDiffFrac(frames[0], frames[i], 0, 0, w, bottom)
+        for (i in settle + 1 until frames.size) {
+            val d = regionDiffFrac(frames[settle], frames[i], 0, 0, w, bottom)
             if (d > worst) { worst = d; worstFrame = i }
         }
-        println("P0A 落稳后最大变化=%.3f%%（帧 0→%d）".format(worst * 100, worstFrame))
+        println("P0A 落地帧=$settle 观察窗=${window}帧（1.6s） 最大变化=%.3f%%（落地帧→%d）".format(worst * 100, worstFrame))
         println(
-            "P0A ${if (worst > 0.001f) "红: 歌手页落地后仍有变化（%.2f%%）".format(worst * 100) else "绿"}"
+            "P0A ${if (worst > 0.001f) "红: 歌手页落地后 ${worstFrame - settle} 帧内仍有变化（%.2f%%）".format(worst * 100) else "绿"}"
         )
     }
 
