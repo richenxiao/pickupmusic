@@ -11,6 +11,15 @@
     pwsh scripts/run-anim-suite.ps1 -Build              # 先 gradle 构建再跑
     pwsh scripts/run-anim-suite.ps1 -Only 'MatrixTest#e1_homeAlbum','E3LibraryAlbumTest'
     pwsh scripts/run-anim-suite.ps1 -TimeoutSec 240 -Device emulator-5554
+    pwsh scripts/run-anim-suite.ps1 -Resume -OutDir <旧目录>   # 跳过已出结论的用例，接着跑
+
+  续跑（-Resume）：
+    每例结论**即时**写入 <OutDir>/res_<用例>.json；中断后带同一 -OutDir 再跑
+    -Resume 即从断点继续。旧一轮只有 raw_/log_ 没有 res_ 的（Phase 0 早期），
+    只要 raw 里有最终结论行也迁移成 res_。
+
+  宿主内存：gradle daemon（~2GB commit）在跑套件期间闲置白占内存，是上一轮
+  终局全量跑被宿主内存保护终止的主要挤压源。构建完先 `gradlew --stop` 再跑套件。
 
   结果判定：
     绿 = instrumentation OK 且 输出/日志里没有 "红" 判定行
@@ -24,10 +33,17 @@ param(
     [string]$OutDir = "",
     [string[]]$Only = @(),
     [switch]$Build,
-    [switch]$SkipInstall
+    [switch]$SkipInstall,
+    [switch]$Resume
 )
 
 $ErrorActionPreference = "Stop"
+# adb/logcat 输出是 UTF-8；从不同宿主（git-bash / PowerShell 工具窗）启动 pwsh 时
+# 控制台代码页可能不是 UTF-8，原生命令输出会被按 GBK 解码 ⇒ 日志里的「红」变成乱码，
+# 红判定正则**静默失效**、所有用例都判绿（2026-11-13 实测：7 个真红被判绿）。
+# 入口处强制一次，后面所有原生命令输出都按 UTF-8 解码。
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if (-not $OutDir) { $OutDir = Join-Path $root "tmp-animshots\suite" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -107,20 +123,79 @@ if (Test-Path $expectedFile) {
     }
 }
 
-Write-Host "== 共 $($tests.Count) 个用例，每个独立 instrumentation 进程 =="
+# ── 单例判定：从 raw_/log_ 归档算结论（跑完与 -Resume 迁移共用同一条口径） ──
+function Get-Verdict {
+    param([string]$Id, [bool]$TimedOut, [double]$Sec)
+    $safe = $Id -replace '[#:]', '_'
+    $rawFile = Join-Path $OutDir ("raw_" + $safe + ".txt")
+    $logFile = Join-Path $OutDir ("log_" + $safe + ".txt")
+    if (-not (Test-Path $rawFile)) { return $null }
+    $raw = Get-Content $rawFile -Raw -Encoding utf8
+    # 迁移旧轮次时只认有最终结论行的 raw；跑到一半被杀的不算完成。
+    if ($raw -notmatch 'OK \(\d+ tests?\)|FAILURES!!!|Process crashed') { return $null }
+    $log = if (Test-Path $logFile) { Get-Content $logFile -Raw -Encoding utf8 } else { $null }
+    if ($null -eq $log) { return $null }
+
+    $crash = $raw -match "Process crashed"
+    $ok = $raw -match "OK \(1 test\)"
+    # 日志里的判定行：`…=红`、`红：`（全角冒号，MATRIX 早期用例都是这个写法）、`红 `（正文里的"红: …"）
+    $redLines = ([regex]::Matches($log, '(?m)^.*System\.out: .*(=红\b|红[:：]|红 )') |
+        ForEach-Object { ($_.Value -replace '.*System\.out: ', '').Trim() } |
+        Where-Object { $_ -match '(=红\b|红[:：]|红 )' }) | Select-Object -Unique -First 3
+    $keyLines = [regex]::Matches($log, '(?m)^.*System\.out: ((?:MATRIX|SPIKE|P0A|P0B|P0C|WB |LNHOME|PAT |A11 |PROBE|NAV)[^\r\n]*)') |
+        ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique -First 3
+
+    $status = "绿"
+    if ($TimedOut) { $status = "超时" }
+    elseif ($crash) { $status = "崩溃" }
+    elseif (-not $ok) { $status = "红" }
+    elseif ($redLines.Count -gt 0) { $status = "红" }
+    $key = if ($redLines.Count -gt 0) { $redLines -join " ; " } else { ($keyLines -join " ; ") }
+    if ($key.Length -gt 220) { $key = $key.Substring(0, 220) }
+    return [pscustomobject]@{
+        Id     = $Id
+        Status = $status
+        Sec    = [math]::Round($Sec, 1)
+        Key    = $key
+        Note   = if ($TimedOut) { "timeout>${TimeoutSec}s" } elseif ($crash) { "process crashed" } else { "" }
+    }
+}
+
+function Save-Res { param($R)
+    ($R | ConvertTo-Json -Compress) | Out-File -Encoding utf8 (Join-Path $OutDir ("res_" + ($R.Id -replace '[#:]', '_') + ".json")) }
+function Load-Res { param([string]$Id)
+    $f = Join-Path $OutDir ("res_" + ($Id -replace '[#:]', '_') + ".json")
+    if (-not (Test-Path $f)) { return $null }
+    try { return Get-Content $f -Raw -Encoding utf8 | ConvertFrom-Json } catch { return $null }
+}
+
+Write-Host "== 共 $($tests.Count) 个用例，每个独立 instrumentation 进程$(if ($Resume) { "（续跑：跳过已有结论的用例）" }) =="
 
 $results = New-Object System.Collections.Generic.List[object]
 $idx = 0
 foreach ($t in $tests) {
     $idx++
     $id = $t.Id
+
+    if ($Resume) {
+        $old = Load-Res $id
+        if ($null -eq $old) {
+            $old = Get-Verdict -Id $id -TimedOut $false -Sec 0
+            if ($null -ne $old) { Save-Res $old }
+        }
+        if ($null -ne $old) {
+            $results.Add($old)
+            Write-Host ("[{0,3}/{1}] {2}  {3}（沿用已有结论）" -f $idx, $tests.Count, $id, $old.Status)
+            continue
+        }
+    }
+
     Write-Host ("[{0,3}/{1}] {2}" -f $idx, $tests.Count, $id) -NoNewline
     # 进程隔离的关键：instrumentation 结束后目标 app 进程可能还活着，带着上一轮的
     # Bitmap 内存与详情栈状态。每个用例前先 force-stop，保证"每个方法一个全新进程"。
     & adb -s $Device shell am force-stop $pkgName 2>&1 | Out-Null
     & adb -s $Device logcat -c 2>&1 | Out-Null
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $raw = ""
     $timedOut = $false
     $rawFile = Join-Path $OutDir ("raw_" + ($id -replace '[#:]', '_') + ".txt")
     $p = Start-Process -FilePath "adb" -ArgumentList @(
@@ -135,7 +210,7 @@ foreach ($t in $tests) {
         if ($len -gt 0 -and $len -eq $lastLen) { $stable++ } else { $stable = 0 }
         $lastLen = $len
         if ($stable -ge 3 -and (Test-Path $rawFile)) {
-            $txt = Get-Content $rawFile -Raw
+            $txt = Get-Content $rawFile -Raw -Encoding utf8
             if ($txt -match 'OK \(\d+ tests?\)|FAILURES!!!|Process crashed') { $completed = $true; break }
         }
     }
@@ -147,39 +222,22 @@ foreach ($t in $tests) {
         try { $p.Kill($true) } catch { }
     }
     $sw.Stop()
-    if (Test-Path $rawFile) { $raw = Get-Content $rawFile -Raw }
     # logcat 用直连：实测 Start-Process + 重定向时 adb 客户端会"输出已完整但不退出"，
-# 每次白等 60s 超时（整轮 70 例 = 多花 70 分钟）。直连实测 0.1s。
+    # 每次白等 60s 超时（整轮 70 例 = 多花 70 分钟）。直连实测 0.1s。
     $log = (& adb -s $Device logcat -d -s System.out 2>&1) -join "`n"
     # 每个用例的 System.out 原样留档（判定行、探针数值的证据链）
     $logFile = Join-Path $OutDir ("log_" + ($id -replace '[#:]', '_') + ".txt")
     $log | Out-File -Encoding utf8 $logFile
+    Remove-Variable log -ErrorAction SilentlyContinue
 
-    $crash = $raw -match "Process crashed"
-    $ok = $raw -match "OK \(1 test\)"
-    # 日志里的判定行：`…=红`、`红：`（全角冒号，MATRIX 早期用例都是这个写法）、`红 `（正文里的“红: …”）
-    $redLines = ([regex]::Matches($log, '(?m)^.*System\.out: .*(=红\b|红[:：]|红 )') |
-        ForEach-Object { ($_.Value -replace '.*System\.out: ', '').Trim() } |
-        Where-Object { $_ -match '(=红\b|红[:：]|红 )' }) | Select-Object -Unique -First 3
-    $keyLines = [regex]::Matches($log, '(?m)^.*System\.out: ((?:MATRIX|SPIKE|WB |LNHOME|PAT |A11 |PROBE)[^\r\n]*)') |
-        ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique -First 3
-
-    $status = "绿"
-    if ($timedOut) { $status = "超时" }
-    elseif ($crash) { $status = "崩溃" }
-    elseif (-not $ok) { $status = "红" }
-    elseif ($redLines.Count -gt 0) { $status = "红" }
-    $key = if ($redLines.Count -gt 0) { $redLines -join " ; " } else { ($keyLines -join " ; ") }
-    if ($key.Length -gt 220) { $key = $key.Substring(0, 220) }
-
-    $results.Add([pscustomobject]@{
-        Id     = $id
-        Status = $status
-        Sec    = [math]::Round($sw.Elapsed.TotalSeconds, 1)
-        Key    = $key
-        Note   = if ($timedOut) { "timeout>${TimeoutSec}s" } elseif ($crash) { "process crashed" } else { "" }
-    })
-    Write-Host ("  {0}  {1}s" -f $status, [math]::Round($sw.Elapsed.TotalSeconds, 1))
+    $r = Get-Verdict -Id $id -TimedOut $timedOut -Sec $sw.Elapsed.TotalSeconds
+    if ($null -eq $r) {
+        # raw 没有结论行（被杀/半途断）：按超时口径记录，保证 -Resume 也能覆盖。
+        $r = [pscustomobject]@{ Id = $id; Status = "超时"; Sec = [math]::Round($sw.Elapsed.TotalSeconds, 1); Key = ""; Note = "no verdict in raw" }
+    }
+    Save-Res $r
+    $results.Add($r)
+    Write-Host ("  {0}  {1}s" -f $r.Status, $r.Sec)
 }
 
 # ── 汇总报告 ──
