@@ -690,10 +690,9 @@ class MatrixTest {
         rule.waitForIdle()
         // 搜索是异步流水线，waitForIdle 不保证结果已出来（实测同一用例冷启动会
         // 6.7s 就返回"找不到专辑卡"，隔一轮独立跑又全绿）。显式等卡片出现。
-        runCatching { rule.waitUntil(10_000) {
-            rule.onAllNodesWithText(m.albumTitle).fetchSemanticsNodes()
-                .any { it.boundsInRoot.top >= 200f * rule.density.density }
-        } }
+        // 等待谓词必须与选择谓词**同一个**：只等"有同名节点在上半屏"会被
+        // 别的面板/不可见节点命中，随后按完整可见性选卡又失败（2026-11-13 实测）。
+        runCatching { rule.waitUntil(10_000) { visibleText(m.albumTitle, minTop = 200f) != null } }
         val card = visibleText(m.albumTitle, minTop = 200f) ?: run {
             println("MATRIX[E6专辑] 红：搜索结果里找不到专辑卡")
             return
