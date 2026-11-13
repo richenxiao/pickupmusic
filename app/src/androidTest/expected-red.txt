@@ -1,0 +1,26 @@
+# expected-red 棘轮（Phase 0 §0.6）
+# 格式：用例名 | BUG编号 | 预计变绿的 Phase
+# 规则：出现未登记的红 → runner 失败；登记的红变绿 → 提示从本文件删除（不判失败）；新增登记需用户批准。
+#
+# 归类依据：docs/architecture/baseline-2026-11-13.md §7（每条红都有编号与归属，无“已知基线”）
+com.shiyin.music.anim.E3LibraryAlbumTest#x2_scrollOutThenExit | BUG-1 | Phase 3
+com.shiyin.music.anim.MatrixTest#x2_libraryAlbumScrollOutExit | BUG-1 | Phase 3
+com.shiyin.music.anim.MatrixTest#x2_libraryPlaylistScrollOutExit | BUG-1 | Phase 3
+com.shiyin.music.anim.MatrixTest#x2_e1_homeAlbumScrollOutExit | BUG-1 | Phase 3
+com.shiyin.music.anim.MatrixTest#x2_e4_libraryPlaylistScrollOutExit | BUG-1 | Phase 3
+com.shiyin.music.anim.MatrixTest#x2_e6b_searchAlbumScrollOutExit | BUG-1 | Phase 3
+com.shiyin.music.anim.MatrixTest#x2_e2_homePlaylistScrollOutExit | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#x2_e8_playerCoverScrollOutExit | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#x2_e9_playerTitleScrollOutExit | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#x2_e10_playerArtistScrollOutExit | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#d10a_exitBackButton | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#d10b_exitBackGesture | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#d10c_exitTabTag | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#e10_playerArtist | BUG-2 | Phase 2
+com.shiyin.music.anim.MatrixTest#e12_albumArtistName | BUG-3 | Phase 2
+com.shiyin.music.anim.MatrixTest#d5_exitStabilityNoGhost | BUG-4 | Phase 2
+com.shiyin.music.anim.MatrixTest#d4_exitOtherCoverStatic | BUG-5 | Phase 2
+com.shiyin.music.anim.MatrixTest#d2b_artistRailNoFlashNoStall | BUG-6 | Phase 2
+# 同一现象（进入首帧区域差 4.4–4.5%，中位 0.4–1.0%）在两次全量里 D2/D2b 交替出现，
+# 单独复跑均为绿 ⇒ 间歇性闪烁，归 Phase 2 复核（见 baseline §7 BUG-6）。
+com.shiyin.music.anim.MatrixTest#d2_enterNoFlashNoStall | BUG-6 | Phase 2
