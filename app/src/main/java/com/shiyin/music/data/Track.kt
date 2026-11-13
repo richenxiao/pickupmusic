@@ -25,7 +25,13 @@ data class Track(
     val albumArtist: String = "",
 ) {
     val durationSec: Long get() = durationMs / 1000
-    val initial: String get() = title.firstOrNull()?.uppercase() ?: "♪"
+    /**
+     * 默认封面占位字母（2026-11-13 用户：同一张专辑在列表与详情**两套逻辑**——
+     * 列表取曲名首字、详情取专辑名首字，同一张唱片出现两个字母）。
+     * 封面代表的是专辑，统一按**专辑名**算；专辑名缺失（空串）才退回曲名。
+     */
+    val initial: String
+        get() = (album.firstOrNull() ?: title.firstOrNull())?.uppercase()?.toString() ?: "♪"
     /** Stable palette slot for the generative cover placeholder (id mod 5, per handoff). */
     val paletteIndex: Int get() = (id % 5).toInt()
 }
