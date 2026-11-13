@@ -309,9 +309,20 @@ class E3LibraryAlbumTest {
         }
         val rowBounds = row.getUnclippedBoundsInRoot()
         var red = 0
+        var clicksRetried = 0
         repeat(12) { round ->
             row.performClick()
-            rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+            // 冷启动/上轮刚收场时偶发第一下点击被吞（实测基线一次 15s 都没打开）。
+            // 重试一次并计数；主线判据仍是"退出后 detailCoverHiddenKey 归还"。
+            val opened = runCatching {
+                rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+                true
+            }.getOrDefault(false)
+            if (!opened) {
+                clicksRetried++
+                row.performClick()
+                rule.waitUntil(20_000) { v.openedDetail != null && !v.detailBusy }
+            }
             rule.runOnUiThread { v.requestCloseDetail() }
             rule.waitUntil(15_000) { v.openedDetail == null && !v.detailBusy }
             rule.waitForIdle()
@@ -323,7 +334,7 @@ class E3LibraryAlbumTest {
                 println("STRESS 第${round}轮 ok")
             }
         }
-        println("STRESS ${if (red == 0) "绿: 12轮退出后 hiddenKey 均已归还" else "红: $red/12 轮残留"}")
+        println("STRESS ${if (red == 0) "绿: 12轮退出后 hiddenKey 均已归还（首点重试=$clicksRetried）" else "红: $red/12 轮残留（首点重试=$clicksRetried）"}")
     }
 
     /** X2：大封面滚出视野后再返回 —— 必须仍正常关闭（A10 的正向对照）。 */

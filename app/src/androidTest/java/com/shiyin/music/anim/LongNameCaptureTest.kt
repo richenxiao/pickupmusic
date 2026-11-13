@@ -63,11 +63,15 @@ class LongNameCaptureTest {
         rule.waitForIdle()
         rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
         val m = Fixtures.seed(ctx, v)
+        // 「最近播放」是播放历史驱动的：其它用例播过的歌会把夹具专辑挤出前几位，
+        // 实测基线有一次 15s 等不到卡片。先播一首夹具专辑的曲目，保证它进最近播放。
+        rule.runOnUiThread { v.play(m.trackIds.first()) }
+        rule.waitForIdle()
         rule.runOnUiThread { v.tab = Tab.Home }
         rule.waitForIdle()
         val cardMatcher = rule.onNodeWithTag("home_album_home-recent-${m.albumKey}")
         runCatching {
-            rule.waitUntil(15_000) { runCatching { cardMatcher.fetchSemanticsNode() }.isSuccess }
+            rule.waitUntil(20_000) { runCatching { cardMatcher.fetchSemanticsNode() }.isSuccess }
         }
         val pt = runCatching { cardMatcher.fetchSemanticsNode().boundsInWindow.center }.getOrNull()
         if (pt == null) {

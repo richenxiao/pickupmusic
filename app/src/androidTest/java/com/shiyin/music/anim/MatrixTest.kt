@@ -652,6 +652,11 @@ class MatrixTest {
             v.q = m.artists[0]
         }
         rule.waitForIdle()
+        // 同 E6 专辑：显式等搜索结果出来，别让 waitForIdle 提前返回造成偶发红。
+        runCatching { rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(m.artists[0]).fetchSemanticsNodes()
+                .any { it.boundsInRoot.top >= 200f * rule.density.density }
+        } }
         // 搜索框里也有同一串字，必须挑列表区（y>200）里的那一个。
         val row = visibleText(m.artists[0], minTop = 200f) ?: run {
             println("MATRIX[E6歌手] 红：搜索结果里找不到歌手行")
@@ -682,6 +687,12 @@ class MatrixTest {
             v.q = m.albumTitle
         }
         rule.waitForIdle()
+        // 搜索是异步流水线，waitForIdle 不保证结果已出来（实测同一用例冷启动会
+        // 6.7s 就返回"找不到专辑卡"，隔一轮独立跑又全绿）。显式等卡片出现。
+        runCatching { rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(m.albumTitle).fetchSemanticsNodes()
+                .any { it.boundsInRoot.top >= 200f * rule.density.density }
+        } }
         val card = visibleText(m.albumTitle, minTop = 200f) ?: run {
             println("MATRIX[E6专辑] 红：搜索结果里找不到专辑卡")
             return
@@ -812,10 +823,20 @@ class MatrixTest {
         val enterEnd = enter(v, rec) {
             rule.runOnUiThread { v.goArtistOf(tid, v.playerCoverRectScreen) }
         }
+        // 2026-11-13 基线：播放页→歌手**没有可共享的封面源**（播放页给的是正方形封面，
+        // 歌手页要的是写真，两者不是同一元素）⇒ 本入口的正确契约是"无封面飞行、整页淡入"。
+        // 旧断言要求 A1 手写层 / A23+A24 飞行层，在本入口必然红（实测 A23 从未组合）。
         report("E10", "enter", mapOf(
-            "A1手写层" to assertManualFlight(rec),
             "A8" to assertPhotoUnderButtons(rec),
-        ) + flyerCells(rec, Fixtures.ARTIST, 0, enterEnd - 1))
+            "无封面飞行(本入口无源)" to
+                if (rec.series("flight:cover").isEmpty() && rec.series("manual").isEmpty()) null
+                else "本入口不应有封面飞行，却记录了飞行样本",
+            // 淡入的"空白帧"口径在这里不适用：参照帧（点击前的播放页）本身就比歌手页暗/空，
+            // A20 的稳态参照会退化成 0.000（实测判据无效）。页面正确性用导航态钉住。
+            "打开的是歌手页" to
+                if (v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist) null
+                else "进入后不是歌手页：${v.openedDetail?.type}",
+        ))
         val exitBase = exit(v, rec)
         rec.end()
         // 播放页入口没有共享源：退出=整层淡出，不飞回（代码路径 noSourceCover），
@@ -885,7 +906,11 @@ class MatrixTest {
             "A2" to assertText("title", rec, "text:title"),
             "A3" to assertStaggerEnter(rec, tolFrames = 4),
         ) + flyerCells(rec, Fixtures.COVER, refFrame + 1, enterEnd - 1))
-        val exitBase = exit(v, rec)
+        // 2026-11-13：extra 默认 25 帧不够——退出飞行的 flight progress 到第 27 帧才
+        // 0.979（实测 probe_E11: q=0→0.979），记录窗口在**落地前**就结束，末帧是飞行中
+        // 的一帧 ⇒ "歌手页原样" 必然红（2.9% 是那几帧的误差，不是落地后重播）。
+        // 记录到飞行走完（extra=40）再和点击前参考帧比。
+        val exitBase = exit(v, rec, extra = 40)
         rec.end()
         val endHasCover = coverBlocks(rec.frames.last(), Fixtures.COVER).any { it.w >= 400 && it.h >= 400 }
         // 退出后歌手页必须**原样**回来：参照帧是点击前已 settle 的那一帧（整块歌手页），

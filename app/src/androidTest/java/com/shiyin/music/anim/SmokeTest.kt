@@ -91,8 +91,13 @@ class SmokeTest {
             return
         }
         val albumArtists = v.albumArtistSet(albumTracks)
-        // 走真实路径：先进专辑页（库内路由），再点头部歌手名所调的那个入口。
-        rule.runOnUiThread { v.openAlbum(key) }
+        // 走真实路径：先进专辑页（统一详情覆盖层），再点头部歌手名所调的那个入口。
+        // 2026-11-13：旧的 `v.openAlbum(key)` 是**页内路由**（albumKey），不会产生
+        // openedDetail，下面的 waitUntil 必然 30s 超时（基线实红）。列表入口现在一律
+        // 走 openLibraryAlbumDetail（overlay）。
+        rule.runOnUiThread {
+            v.openLibraryAlbumDetail(key, com.shiyin.music.ui.libFlightKey("album:$key"))
+        }
         rule.waitUntil(30_000) { v.openedDetail != null && !v.detailBusy }
         rule.runOnUiThread { v.goAlbumArtistOf(key) }
         rule.waitForIdle()

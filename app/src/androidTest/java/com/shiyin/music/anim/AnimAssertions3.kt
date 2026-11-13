@@ -92,12 +92,23 @@ fun assertCoverFlyerReal(
     // 直接取纯色 bbox，同一批帧上与探针 rect 中心差 ≤1px（见 tmp-animshots/e3probe）。
     val px = ArrayList<Triple<Int, Float, Float>>()
     val missing = ArrayList<Int>()
-    for (f in from..to) {
+    // 只检查**飞行层真的画过封面**的帧（有 flight:cover 探针行）。
+    // 旧的 `from..to` 把落地之后的帧也算进来：飞行体已经撤掉，像素上当然没有封面，
+    // 于是"落地后剩余帧"被误判成"像素上没有飞行体"（E11 exit 修好记录窗口后出现 7 帧假红）。
+    val probeFrames = rows.map { it.frame }.distinct().sorted()
+    for (f in probeFrames) {
         if (f !in rec.frames.indices) break
         // tol 与 area 门槛跟 A6/coverBlocks 保持同一口径，否则并集 bbox 会把边缘抗锯齿
         // 像素也算进来、比探针滞后（实测 tol=72 时 E1/E4 帧 4→5 位移差 36–55px）。
-        val bs = findBlocks(rec.frames[f], argb, tol = 48)
+        val all = findBlocks(rec.frames[f], argb, tol = 48)
             .filter { it.w >= minSide && it.h >= minSide && it.area >= 900 }
+        // 同一颜色可能还有**没参与转场**的静态块（E11 歌手页「热门」行里就摆着同一张
+        // 专辑封面）。旧实现把所有块做并集 bbox，静态块会把中心拉偏（实测差 217px）。
+        // 只取与探针矩形相交的块：飞行体碎片仍在其内，远处的静态块被排除。
+        val pr = rows.firstOrNull { it.frame == f }?.let { rect(it) }
+        val bs = if (pr == null) all else all.filter {
+            it.right >= pr[0] && it.left <= pr[2] && it.bottom >= pr[1] && it.top <= pr[3]
+        }
         if (bs.isEmpty()) { missing += f; continue }
         val l = bs.minOf { it.left }; val t = bs.minOf { it.top }
         val r = bs.maxOf { it.right }; val b = bs.maxOf { it.bottom }
