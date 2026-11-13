@@ -4785,15 +4785,14 @@ private fun DetailOverlayHost(
     // 位置上，只做透明度 —— 进入 delay 0.4d、dur 0.5d 线性淡入；退出 0.35d 线性淡出。
     // 因为尾部不动，就不存在"等尾部对齐"的抽动；飞行体只需落到自己的前缀槽位上。
     val titleFlyState: com.shiyin.music.ui.TextFlyState? =
-        if (titleTruncated && tgtTitle != null && detailSideTextHidden &&
+        // 只有**进入**用尾部层（尾部在终点按透明度浮现，缝隙收敛后才出现）。
+        // 退出不用尾部层：卡片本来只显示"前缀+…"，尾部在退出的第一帧起就不参与，
+        // 由飞行体单独把前缀（带省略号）飞回卡片 —— 落地与卡片逐像素一致。
+        // 反过来做（尾部在退出时淡出）实测无解：gp 收口只剩 2 帧（"啪"一下），
+        // 线性 0.35d 淡出则前缀扫过尾部时三行叠成一团（2026-11-13 实帧）。
+        if (flyerEntering && titleTruncated && tgtTitle != null && detailSideTextHidden &&
             com.shiyin.music.ui.Flight.key == current.flightKey && flyerReadyForHandoff
         ) {
-            // 尾部可见窗口按**几何进度**收口（2026-11-13）：前缀按终态排版缩着飞，
-            // 右端在飞行前段一直越过尾部起点（首页卡片实测起点越 120px、按线性 0.4d
-            // 就开始淡入时仍压出 20px+），两段叠成一团、落地再挤回对齐 —— 就是用户
-            // 说的"前部分落地后与后部分跳动对齐"。实测缝隙在 gp≈0.93 收敛到 8px 以内，
-            // 所以尾部只在 gp 0.93→0.99 内出现：位置依旧不动、只做透明度（预览模型
-            // 不变），进入/退出共用一条（gp 两个方向对称）。
             val tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.93f) / 0.06f)
                 .coerceIn(0f, 1f)
             if (com.shiyin.music.ui.AnimProbe.enabled) {
@@ -4856,14 +4855,14 @@ private fun DetailOverlayHost(
     // 时序与标题逐字一致：进入 delay 0.4d / dur 0.5d 线性淡入；退出 0.35d 线性淡出。
     // 尾部全程停在落点最终位置上，只做透明度 —— 所以不存在"等尾部对齐"的抽动。
     val artistFlyState: com.shiyin.music.ui.TextFlyState? =
-        if (artistTruncated && tgtArtist != null && detailSideTextHidden &&
+        // 与标题同一条规则（见 titleFlyState 上方注释）：尾部层只在进入时启用。
+        if (flyerEntering && artistTruncated && tgtArtist != null && detailSideTextHidden &&
             com.shiyin.music.ui.Flight.key == current.flightKey &&
             (visualPhase != com.shiyin.music.ui.OverlayPhase.Exiting ||
                 (showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null))
         ) {
             com.shiyin.music.ui.TextFlyState(
                 prefixLen = artistPrefixLen,
-                // 与标题同一条收口规则（见 titleFlyState 上方注释）：gp 0.93→0.99。
                 tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.93f) / 0.06f)
                     .coerceIn(0f, 1f),
             )
