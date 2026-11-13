@@ -1237,9 +1237,21 @@ internal fun PlaylistDetail(
                                         )
                                 else Modifier
                             )
-                            .shadowLg(RoundedCornerShape(16.dp))
+                            // 飞行接管期间阴影也不画（落地后恢复；静态观感不变）。
+                            .then(
+                                if (overlay?.coverHidden == true) Modifier
+                                else Modifier.shadowLg(RoundedCornerShape(16.dp))
+                            )
                             .clip(RoundedCornerShape(16.dp))
-                            .then(if (isHeartPl) Modifier else Modifier.background(bg))
+                            // 2026-11-13：与专辑页同一口径 —— 飞行层接管期间槽底背景必须透明。
+                            // 只 alpha=0 挡不住绕过 graphicsLayer 的绘制路径（共享元素 overlay
+                            // 把内容再画一遍）：实测 E4 第 4 帧终点已多画一个黄色大块 + 阴影。
+                            .then(
+                                if (isHeartPl) Modifier
+                                else Modifier.background(
+                                    if (overlay?.coverHidden == true) Color.Transparent else bg
+                                )
+                            )
                             .onGloballyPositioned { coords ->
                                 val b = coords.boundsInRoot()
                                 if (overlay != null) {
@@ -1262,7 +1274,12 @@ internal fun PlaylistDetail(
                     },
                     contentAlignment = Alignment.Center,
                 ) {
-                    when {
+                    // 2026-11-13：与专辑页同一口径 —— 飞行层接管期间**不组合封面内容**，
+                    // 而不是只 alpha=0：任何绕过它的绘制路径（共享元素 overlay 再画一遍）
+                    // 都会在终点提前留一份封面。留同尺寸占位 ⇒ 落点矩形照旧被量到。
+                    if (overlay?.coverHidden == true) {
+                        // 故意不画
+                    } else when {
                         // 自定义封面优先于"空歌单占位"——空歌单也能设封面，设了就显示。
                         // （没设过的用户 customCoverUri == null，走下面三条**原有**分支。）
                         customCoverUri != null -> PlaylistCustomCover(customCoverUri, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
