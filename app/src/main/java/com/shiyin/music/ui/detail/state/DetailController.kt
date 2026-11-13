@@ -37,6 +37,8 @@ class DetailController(initialTab: Tab = Tab.Home) {
         val promote: Boolean,
         val returnTo: DetailRef?,
         val transition: Transition,
+        /** 正在退出的那份详情（退出期间 opened 已为 null，动画仍需知道是谁）。 */
+        val exitingKey: String? = null,
     ) {
         val opened: DetailRef? get() = detailByTab[tab]
         val busy: Boolean get() = transition !== Transition.Idle
@@ -59,6 +61,19 @@ class DetailController(initialTab: Tab = Tab.Home) {
     val openedDetail: DetailRef? get() = s.opened
     val busy: Boolean get() = s.busy
     fun detailFor(t: Tab): DetailRef? = s.detailByTab[t]
+
+    /**
+     * 派生（只读，不能独立写入，I1）：**本帧不许绘制的锚点**。
+     *
+     * 唯一口径：飞行期间源锚点与目的地锚点都不画（架构 I4/§5.3）。现有实现把这套规则
+     * 散在 AppRoot 的 SideEffect / 各详情页的 coverHidden 里，Phase 1.3 收敛到这一个函数。
+     * 空集 = 没有飞行，所有锚点正常绘制。
+     */
+    fun hiddenAnchors(): Set<String> {
+        if (s.transition === Transition.Idle) return emptySet()
+        val k = s.opened?.flightKey ?: s.exitingKey ?: return emptySet()
+        return setOf(k)
+    }
 
     /**
      * 打开详情。behind != null 表示"叠在当前已打开的详情之上"（压栈）——仅当
@@ -91,6 +106,7 @@ class DetailController(initialTab: Tab = Tab.Home) {
             promote = false,
             returnTo = returnTo ?: s.returnTo,
             transition = Transition.Entering,
+            exitingKey = null,
         )
         return true
     }
@@ -112,6 +128,7 @@ class DetailController(initialTab: Tab = Tab.Home) {
                 promote = true,
                 returnTo = null,
                 transition = Transition.Exiting,
+                exitingKey = s.opened?.flightKey,
             )
             return true
         }
@@ -124,6 +141,7 @@ class DetailController(initialTab: Tab = Tab.Home) {
                 detailByTab = s.detailByTab + (s.tab to null),
                 returnTo = null,
                 transition = Transition.Idle,
+                exitingKey = null,
             )
             return open(back)
         }
@@ -131,6 +149,7 @@ class DetailController(initialTab: Tab = Tab.Home) {
             s = s.copy(
                 detailByTab = s.detailByTab + (s.tab to null),
                 transition = Transition.Exiting,
+                exitingKey = s.opened?.flightKey,
             )
         }
         return true
@@ -149,6 +168,7 @@ class DetailController(initialTab: Tab = Tab.Home) {
             tab = tab,
             detailByTab = if (dropped.isEmpty()) s.detailByTab else s.detailByTab - dropped,
             transition = if (busyDropped) Transition.Idle else s.transition,
+            exitingKey = null,
         )
     }
 
@@ -167,10 +187,11 @@ class DetailController(initialTab: Tab = Tab.Home) {
                     below = null,
                     promote = false,
                     transition = Transition.Idle,
+                    exitingKey = null,
                 )
             s.transition == Transition.Exiting && s.promote ->
-                s.copy(below = null, promote = false, transition = Transition.Idle)
-            else -> s.copy(below = null, transition = Transition.Idle)
+                s.copy(below = null, promote = false, transition = Transition.Idle, exitingKey = null)
+            else -> s.copy(below = null, transition = Transition.Idle, exitingKey = null)
         }
     }
 }

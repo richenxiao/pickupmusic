@@ -53,7 +53,8 @@
 class DetailController(initialTab: Tab = Tab.Home) {
     data class State(val tab: Tab, val detailByTab: Map<Tab, DetailRef?>,
                      val behind: DetailRef?, val below: DetailRef?, val promote: Boolean,
-                     val returnTo: DetailRef?, val transition: Transition) {
+                     val returnTo: DetailRef?, val transition: Transition,
+                     val exitingKey: String? = null) {
         val opened: DetailRef?; val busy: Boolean   // 派生，禁止独立写入
     }
     enum class Transition { Idle, Entering, Exiting }
@@ -64,7 +65,15 @@ class DetailController(initialTab: Tab = Tab.Home) {
     fun closeTop(): Boolean
     fun switchTab(tab: Tab)
     fun onFlightSettled()
+    fun hiddenAnchors(): Set<String>   // 派生：本帧不许绘制的锚点
 }
+
+sealed interface FlightOrigin {           // I6：无几何默认值
+    data class Card(flightKey, startWidthPx, startRadiusDp, titleFlies, artistFlies)
+    data class PlayerWindow(flightKey, trackId: Long?, manualNoSheet)
+    data object None
+}
+fun originOf(ref: DetailRef): FlightOrigin   // 旧→新单点映射（player-* / direct-* / 卡片）
 ```
 
 ## 4. 与现有行为的对照结果

@@ -262,4 +262,53 @@ class DetailControllerCharacterizationTest {
         assertNull(c.detailFor(Tab.Library))
         assertEquals(closed, c.snap())
     }
+
+    // ── 派生：hiddenAnchors（只读；空集=无飞行） ─────────────────────
+    @Test
+    fun s8_hiddenAnchorsDerived() {
+        val c = DetailController(Tab.Library)
+        assertTrue(c.hiddenAnchors().isEmpty())
+
+        assertTrue(c.open(A))
+        assertEquals(setOf(A.flightKey), c.hiddenAnchors())   // 进入飞行中：源锚点不画
+        c.onFlightSettled()
+        assertTrue(c.hiddenAnchors().isEmpty())               // 落定后全部恢复绘制
+
+        assertTrue(c.closeTop())
+        assertEquals(setOf(A.flightKey), c.hiddenAnchors())   // 退出飞行中
+        c.onFlightSettled()
+        assertTrue(c.hiddenAnchors().isEmpty())
+
+        // 提升返回：退出期间隐的是"正在退出"的那份（opened 已为 null，靠 exitingKey）
+        c.open(A); c.onFlightSettled()
+        c.open(NAME2, behind = A, returnTo = A); c.onFlightSettled()
+        c.closeTop()
+        assertEquals(setOf(NAME2.flightKey), c.hiddenAnchors())
+        c.onFlightSettled()
+        assertTrue(c.hiddenAnchors().isEmpty())
+    }
+
+    // ── FlightOrigin：sealed、无几何默认值 ─────────────────────────
+    @Test
+    fun s9_flightOriginMapping() {
+        val card = originOf(DetailRef(DetailType.Album, "a", "lib-album:a", Tab.Library,
+            startWidthPx = 56f, startRadiusDp = 8f))
+        assertTrue(card is FlightOrigin.Card)
+        card as FlightOrigin.Card
+        assertEquals(56f, card.startWidthPx, 0f)
+        assertEquals(8f, card.startRadiusDp, 0f)
+        assertTrue(card.titleFlies)
+
+        val player = originOf(DetailRef(DetailType.Album, "a", "player-cover-a", Tab.Library,
+            coverTrackId = 7L, manualCover = true))
+        assertTrue(player is FlightOrigin.PlayerWindow)
+        assertEquals(7L, (player as FlightOrigin.PlayerWindow).trackId)
+
+        val artistNameOnly = originOf(DetailRef(DetailType.Artist, "n", "player-artist-n", Tab.Library,
+            manualNoSheet = true))
+        assertEquals(null, (artistNameOnly as FlightOrigin.PlayerWindow).trackId)
+
+        val direct = originOf(DetailRef(DetailType.Album, "a", "direct-album-a", Tab.Library))
+        assertTrue(direct is FlightOrigin.None)
+    }
 }
