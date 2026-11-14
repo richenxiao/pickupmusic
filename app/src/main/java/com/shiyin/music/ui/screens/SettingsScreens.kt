@@ -100,29 +100,9 @@ fun SettingsHost(
     // 按页面名分键,各页互不共享。
     scrollStates: MutableMap<String, ScrollState> = remember { mutableMapOf() },
 ) {
-    // view 来自 AnimatedContent 的 settings:* key 快照(见 AppRoot),不是实时 vm.filesView
-    // ——转场期间旧层持有的旧 view 不随 vm.filesView 一起重组,各自渲染各自页面。
-    // 二级设置页整页从 94% 长到原尺寸；按 view 重置，返回一级页不重复播放。
-    var appear by remember(view) { mutableStateOf(view == FilesView.Root) }
-    LaunchedEffect(view) { appear = true }
-    val pageScale by animateFloatAsState(
-        targetValue = if (appear) 1f else 0.94f,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "settingsPageScale",
-    )
-    val pageCorner by animateDpAsState(
-        targetValue = if (appear) 0.dp else 18.dp,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
-        label = "settingsPageCorner",
-    )
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            scaleX = pageScale
-            scaleY = pageScale
-            shape = RoundedCornerShape(pageCorner)
-            clip = true
-        },
-    ) {
+    // 2026-11-15（FlClash 方案 B）：这里的 appear 缩放/圆角动画已删除 ——
+    // 页面切换由 SettingsStack 的常驻栈 + 单一位移进度驱动（整页滑入/视差/压暗），
+    // 不再每页自己 0.94→1 + 18dp→0（那套与滑动双起跑、返回时还会重放一次）。
     when (view) {
         FilesView.Root -> SettingsRoot(vm, scrollStates)
         FilesView.Clean -> CleanScreen(vm)
@@ -146,7 +126,6 @@ fun SettingsHost(
         FilesView.DataManage -> DataManageScreen(vm, scrollStates)
         FilesView.FilesManage -> FilesManageScreen(vm, scrollStates)
         FilesView.Artists -> ArtistsScreen(vm, scrollStates)
-    }
     }
 }
 

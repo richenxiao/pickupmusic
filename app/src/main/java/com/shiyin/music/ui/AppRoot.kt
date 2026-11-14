@@ -363,7 +363,7 @@ fun AppRoot(vm: MainViewModel) {
                     val contentKey = when {
                         vm.agentOpen -> "agent"
                         vm.splitEditFor != null -> "split"
-                        vm.settingsOpen -> "settings:${vm.filesView}"
+                        vm.settingsOpen -> "settings"
                         vm.recentOpen -> "recent"
                         vm.statsOpen -> "stats"
                         vm.updatesOpen -> "updates"
@@ -428,22 +428,14 @@ fun AppRoot(vm: MainViewModel) {
                             key == "agent" -> Box(pad) { com.shiyin.music.ui.screens.AgentScreen(vm) }
                             // v22: 专辑整轨拆分为单曲 —— 独立的两步录入界面
                             key == "split" -> Box(pad) { com.shiyin.music.ui.screens.SplitEditorScreen(vm) }
-                            key.startsWith("settings") -> {
-                                // view 由 key 快照解析,不读实时 vm.filesView:转场期间
-                                // 旧层(settings:旧view)保留旧页面渐隐,不跟着 filesView
-                                // 改写成新页面——与其他路由(一 key 一组件)结构对齐。
-                                val fv = com.shiyin.music.FilesView.valueOf(key.removePrefix("settings:"))
-                                // v1.3.x 第4项:返回后恢复一级页的滚动位置。
-                                // AnimatedContent 换 key 时整页销毁,一级页 Column 的
-                                // rememberScrollState 跟着丢。这里按路由名把这个页面的
-                                // ScrollState 提升到 AnimatedContent 之上(换 key 不销毁),
-                                // 设置页各处用同一份——回一级页时停在进入子页前的位置。
-                                Box(pad) {
-                                    SettingsHost(
-                                        vm, fv,
-                                        scrollStates = settingsScrollStates,
-                                    )
-                                }
+                            // FlClash 方案 B（2026-11-15）：设置内部不再走 key 换页 ——
+                            // contentKey 固定 "settings"，页栈由 SettingsStack 常驻渲染，
+                            // 转场 = 单一进度 p 的整页位移 + 父页 30% 视差 + 10% 压暗。
+                            key == "settings" -> Box(pad) {
+                                com.shiyin.music.ui.screens.SettingsStack(
+                                    vm,
+                                    scrollStates = settingsScrollStates,
+                                )
                             }
                             key == "recent" -> Box(pad) { com.shiyin.music.ui.screens.RecentPlaysScreen(vm) }
                             key == "stats" -> Box(pad) { com.shiyin.music.ui.screens.ListeningStatsScreen(vm) }
@@ -6242,6 +6234,6 @@ private fun routeDepth(key: String): Int = when {
     key == "tabs" -> 0
     key == "recent" || key == "stats" || key == "updates" || key == "agent" -> 1
     key == "split" -> 1
-    key.startsWith("settings:") -> if (key == "settings:Root") 1 else 2
+    key == "settings" -> 1
     else -> 0
 }
