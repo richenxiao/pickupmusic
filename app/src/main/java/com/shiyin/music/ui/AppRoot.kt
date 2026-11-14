@@ -4195,11 +4195,11 @@ private fun DetailOverlayHost(
         tgtArtist = null
         showTitleFlyer = vm.titleAnchorOf(open.flightKey) != null
         showArtistFlyer = vm.artistAnchorOf(open.flightKey) != null
-        // 源页文字的隐藏必须在**点击这一帧**就位（与飞行体组合同一帧）：这条以前只由
-        // LaunchedEffect 置位，效果跑在组合之后 ⇒ 有 1 帧"卡片文字还亮着、飞行体也画了"
-        // （用户："源页面文字退出不及时，两个页面的文字同时绘制"）。这里与飞行体同帧写入。
-        vm.detailTextHiddenKey = open.flightKey
-        vm.detailArtistTextHiddenKey = open.flightKey
+        // 源页文字的隐藏**不能**在点击这一帧无条件写：此刻终点锚点刚被清空、飞行体
+        // 还没组合出来（tgtTitle==null），源标题一藏，标题行就是一帧空白（浅色主题
+        // 下表现成"闪白"，用户 2026-11-14 复测）。改由下面的 LaunchedEffect 统一
+        // 判据：**等飞行体真的能画的那一帧**才藏（那时它与源标题逐像素重合，
+        // 不会出现"两边文字同时可见"）。
     }
     var manualBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var manualActive by remember { mutableStateOf(false) }
@@ -4556,23 +4556,14 @@ private fun DetailOverlayHost(
         }
     }
 
-    // 源卡片两行字的隐藏跟随"飞行体真的在画"：终点锚点缺失时不能让源文字凭空消失。
-    // 2026-11-14：**进入**方向的等待窗口（压栈路径 H1 要等终点锚点量到，≤150ms）
-    // 期间保持隐藏，不再"藏一帧→解隐一帧→再藏"——那一帧的来回就是用户录屏
-    // V1-3/V2-2"起飞前标题闪一下"。兜底不变：Flight 落定（t≥1）后一律解隐。
+    // 源卡片两行字的隐藏跟随"飞行体真的在画"：终点锚点缺失时不能让源文字凭空消失
+    // （否则标题行空一帧 = 浅色主题下的"闪白"）。进入/退出一视同仁。
     val flyKey = open?.flightKey ?: shown?.flightKey
-    LaunchedEffect(showTitleFlyer, showArtistFlyer, tgtTitle, tgtArtist, flyKey, flyerEntering) {
-        val enteringHold = flyerEntering && flyKey != null &&
-            com.shiyin.music.ui.Flight.key == flyKey &&
-            com.shiyin.music.ui.Flight.t < 1f
+    LaunchedEffect(showTitleFlyer, showArtistFlyer, tgtTitle, tgtArtist, flyKey) {
         vm.detailTextHiddenKey =
-            if (showTitleFlyer && tgtTitle?.let { it.width > 0f && it.height > 0f } == true) flyKey
-            else if (enteringHold && vm.titleAnchorOf(flyKey) != null) flyKey
-            else null
+            if (showTitleFlyer && tgtTitle?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
         vm.detailArtistTextHiddenKey =
-            if (showArtistFlyer && tgtArtist?.let { it.width > 0f && it.height > 0f } == true) flyKey
-            else if (enteringHold && vm.artistAnchorOf(flyKey) != null) flyKey
-            else null
+            if (showArtistFlyer && tgtArtist?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
     }
 
     LaunchedEffect(open) {
@@ -5060,13 +5051,15 @@ private fun DetailOverlayHost(
     // 背景淡入淡出同样由统一时钟求值（预览：进入前 0.5d 线性；退出延迟 0.25d、0.75d 线性）。
     // 在 graphicsLayer 块内求值，逐帧只失效绘制层，不触发整页重组。
     fun scrimNow(): Float {
-        // 详情→详情的**压栈**转场不用奶油底"淡入遮罩"的老写法：源页本身就是另一个不透明
-        // 详情页，任何一帧只允许一页可见。进入时奶油底在前 35% 内盖住源页（源页淡成背景），
-        // 目标页 45% 后才淡入（见内容层的 alpha）。
-        if (vm.detailStackBelow != null) return com.shiyin.music.ui.Flight.sub(0.05f, 0.5f)
-        // 详情栈返回（promote）：源页内容先淡出，奶油底保持到半程再让出，
-        // 露出底层详情页 —— 全程不存在"两页同时可见"。
-        if (promotingExit) return 1f - com.shiyin.music.ui.Flight.sub(0.5f, 1f)
+        // 详情→详情的**压栈**转场不用奶油底"淡入遮罩"：源页本身就是另一个不透明
+        // 详情页，改由**目标层自己带着奶油底整体淡入**盖住源页（见内容层 alpha 与
+        // background）。此前用一层独立奶油 scrim 全屏盖上去、目标内容 45% 后才淡入，
+        // 中间会出现一段"整屏纯奶油、什么都没有"的空窗 —— 用户在两段录屏里都把它
+        // 报成"闪白"（2026-11-14 逐帧实测：奶油占比单帧 +0.26 硬跳）。
+        if (vm.detailStackBelow != null) return 0f
+        // 详情栈返回（promote）：同理，源页内容整页淡出、直接露出底层详情页，
+        // 不再经过奶油遮罩。
+        if (promotingExit) return 0f
         return when (visualPhase) {
         com.shiyin.music.ui.OverlayPhase.Entering -> com.shiyin.music.ui.Flight.sub(
             0f,
@@ -5217,6 +5210,24 @@ private fun DetailOverlayHost(
                 }
                 .background(c.bg)
         )
+        // 页面自身的不透明底色：压栈进入/提升退出时，**这一层**跟着页面一起淡入淡出，
+        // 且必须压在下层详情之上、内容之下。此前底色由独立的奶油 scrim 承担，scrim
+        // 一旦不参与（压栈/提升），专辑页的透明区域就会直接透出下层歌手页的写真
+        // （实测退出 f=8 奶油占比单帧 −0.235）——这正是用户报的"闪白"。
+        val pageAlphaNow: Float = when {
+            vm.detailStackBelow != null -> com.shiyin.music.ui.Flight.sub(0f, 0.65f)
+            promotingExit -> 1f - com.shiyin.music.ui.Flight.sub(0f, 0.55f)
+            else -> 1f
+        }
+        // 载体奶油底**只服务压栈/提升**这两条"两页叠着"的路径；普通入口的奶油底
+        // 由下方 scrim 从 0 淡入承担。若这里无条件画满，点击帧整屏会被瞬间铺成奶油
+        // （实测：首页入口点击帧亮度 +17.2、播放页入口 +19.3）——那正是用户报的闪白。
+        val carrierAlpha = if (vm.detailStackBelow != null || promotingExit) pageAlphaNow else 0f
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = carrierAlpha }
+                .background(c.bg)
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -5243,10 +5254,16 @@ private fun DetailOverlayHost(
             // 飞行层（封面）不在这个 alpha 里：它从第一帧就画，页面内容后到。
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    when {
-                        vm.detailStackBelow != null ->
-                            alpha = com.shiyin.music.ui.Flight.sub(0.45f, 0.9f)
-                        promotingExit -> alpha = 1f - com.shiyin.music.ui.Flight.sub(0f, 0.55f)
+                    alpha = pageAlphaNow
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "page:alpha",
+                            mapOf(
+                                "a" to alpha,
+                                "stack" to (if (vm.detailStackBelow != null) 1f else 0f),
+                                "prom" to (if (promotingExit) 1f else 0f),
+                            ),
+                        )
                     }
                 }
             ) {
