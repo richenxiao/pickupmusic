@@ -1010,26 +1010,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     var filesView by mutableStateOf(FilesView.Root)
         private set
-    private val filesNavStack = ArrayDeque<FilesView>()
+    // 2026-11-15 FlClash 方案 B：栈暴露给组合层（SettingsStack 常驻渲染每一层），
+    // 每次 push/pop 递增 filesNavSeq 并记方向，动画由组合层驱动。
+    private val filesNavStack = androidx.compose.runtime.mutableStateListOf<FilesView>()
+
+    /** 当前设置页栈（栈底 → 栈顶），末位 = filesView。 */
+    val filesStack: List<FilesView> get() = filesNavStack + filesView
+
+    /** 每次 push/pop 递增；组合层据此起播转场。 */
+    var filesNavSeq by mutableStateOf(0)
+        private set
+
+    /** 最近一次栈操作的方向：+1 push / -1 pop。 */
+    var filesNavDir by mutableStateOf(0)
+        private set
+
+    /** pop 掉的页面（组合层在滑出动画期间继续渲染它；push 时清空）。 */
+    var filesNavPopped by mutableStateOf<FilesView?>(null)
+        private set
 
     /** 进入子页(push)。重复进入当前页不入栈。 */
     fun navFilesTo(view: FilesView) {
         if (view != filesView) {
-            filesNavStack.addLast(filesView)
+            filesNavStack.add(filesView)
             filesView = view
+            filesNavDir = 1
+            filesNavPopped = null
+            filesNavSeq++
         }
     }
 
     /** 返回上一级(pop)。栈空(已在根)返回 false,由调用方决定关设置。 */
     fun navFilesBack(): Boolean {
         val prev = filesNavStack.removeLastOrNull() ?: return false
+        filesNavPopped = filesView
         filesView = prev
+        filesNavDir = -1
+        filesNavSeq++
         return true
     }
 
     /** 打开设置(每次进入清空返回栈,从根页开始)。 */
     fun openSettingsView() {
         filesNavStack.clear()
+        filesNavPopped = null
         filesView = FilesView.Root
         settingsOpen = true
     }
@@ -9220,6 +9244,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 清理建议是从首页清理卡直达(不经过设置根),不压栈——返回走 cleanEntry 旁路
         // 直接回来源 tab。清空栈保证此时栈是空的,navFilesBack 不会误弹到别层。
         filesNavStack.clear()
+        filesNavPopped = null
         filesView = FilesView.Clean
         settingsOpen = true
         // v1.3.5: 记来源 tab,返回时直接回它(首页)
