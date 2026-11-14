@@ -668,18 +668,49 @@ fun AppRoot(vm: MainViewModel) {
             val scope2 = androidx.compose.runtime.rememberCoroutineScope()
             // C：sheet 只在飞行层放好（playerCoverHidden）后开始淡出非封面内容；
             // 封面本身由 PlayerScreen 同帧隐藏，飞行立即开始，不再等淡完。
-            val sheetFade by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (vm.playerCoverHidden) 0f else 1f,
+            //
+            // 2026-11-15（用户：播放页→专辑整段"闪白"）：
+            //  旧行为 = 飞行一开始就 70ms（FlightMs×0.14）把 sheet 内容与容器淡光并销毁窗口；
+            //  而专辑页奶油底要 250ms 才铺满 ⇒ 中间 0.2–0.4s 屏幕上是"源页 + 半透明奶油"，
+            //  相对原本的深色播放页就是一次亮闪。
+            //  现在**播放页→专辑**这条入口把 sheet 的淡出接到统一时钟：
+            //  与奶油底同一条曲线（1 - sub(0, EnterBgDurF)），窗口保留到封面飞行落定
+            //  （Flight.t >= 1）才销毁。反向入口（→已开着的专辑）没有 Flight 在跑，
+            //  仍走原来的 70ms 淡出与立即关闭。
+            val sheetOnFlightClock = vm.playerCoverHidden &&
+                !vm.playerReturnToExistingDetail && !vm.artistReturnFlight &&
+                com.shiyin.music.ui.Flight.key != null
+            val sheetFadeAnim by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (vm.playerCoverHidden && !sheetOnFlightClock) 0f else 1f,
                 animationSpec = tween(
                     (Motion.FlightMs * Motion.PlayerSheetContentFadeF).toInt(),
                     easing = Motion.Standard,
                 ),
                 label = "playerSheetFade",
             )
-            LaunchedEffect(sheetFade) {
-                com.shiyin.music.ui.Diag.d("FlyDebug", "sheetFade=$sheetFade coverHidden=${vm.playerCoverHidden}")
-                if (vm.playerCoverHidden && sheetFade <= 0.001f) {
+            val sheetFade: Float = if (sheetOnFlightClock) {
+                (1f - com.shiyin.music.ui.Flight.sub(0f, Motion.EnterBgDurF)).coerceIn(0f, 1f)
+            } else {
+                sheetFadeAnim
+            }
+            LaunchedEffect(sheetFade, sheetOnFlightClock) {
+                com.shiyin.music.ui.Diag.d("FlyDebug", "sheetFade=$sheetFade coverHidden=${vm.playerCoverHidden} flightClock=$sheetOnFlightClock")
+                // 统一时钟模式：淡到 0 也不关，等飞行落定（见下面的 effect）。
+                if (vm.playerCoverHidden && sheetFade <= 0.001f && !sheetOnFlightClock) {
                     com.shiyin.music.ui.Diag.d("FlyDebug", "sheet CLOSE")
+                    vm.playerOpen = false
+                    vm.playerFlightFading = false
+                    vm.playerCoverHidden = false
+                }
+            }
+            // 窗口生命周期 = 封面飞行：落定那一帧才销毁 sheet 窗口。
+            LaunchedEffect(sheetOnFlightClock) {
+                if (!sheetOnFlightClock) return@LaunchedEffect
+                androidx.compose.runtime.snapshotFlow {
+                    com.shiyin.music.ui.Flight.t
+                }.first { it >= 1f }
+                if (vm.playerCoverHidden) {
+                    com.shiyin.music.ui.Diag.d("FlyDebug", "sheet CLOSE landed")
                     vm.playerOpen = false
                     vm.playerFlightFading = false
                     vm.playerCoverHidden = false
@@ -4208,13 +4239,30 @@ private fun DetailOverlayHost(
     var manualReversed by remember { mutableStateOf(false) }
     var manualLandedRef by remember { mutableStateOf<com.shiyin.music.ui.DetailRef?>(null) }
     var manualStart by remember { mutableStateOf(false) }
+    /** 起飞那一刻统一时钟的进度：播放页入口的封面飞行从这里换算，保证与背景同帧落定。 */
+    var manualE0 by remember { mutableStateOf(0f) }
     // 用 composable 动画而不是 LaunchedEffect 里的 Animatable：前者会跟随系统
     // 动画缩放，10x 连拍时飞行才真的慢下来（否则验收不可信）。
-    val manualProgress by androidx.compose.animation.core.animateFloatAsState(
+    // 反向入口（播放页→已开着的专辑）没有 Flight 在跑，仍用这只 Animatable。
+    val manualAnim by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (manualStart) 1f else 0f,
         animationSpec = tween(Motion.FlightMs, easing = Motion.Standard),
         label = "manualCoverFlight",
     )
+    // 2026-11-15：**播放页 → 专辑**的封面飞行并入统一时钟 Flight（用户：manualProgress
+    // 必须与 Flight 统一）。此前它是独立 Animatable，从"就绪帧"起跑 500ms，而背景/文字
+    // 从点击帧起跑 —— 封面落点比背景完成晚 2–4 帧，正是"月光/闪白"窗口的来源之一。
+    // 换算：p = (eased - e0) / (1 - e0)，e0 = 起飞帧的进度；首帧仍为 0（不跳），
+    // 末帧恰在 Flight.t=1（与背景同帧落定）。
+    val manualOnFlightClock = manualStart &&
+        com.shiyin.music.ui.Flight.key != null &&
+        !vm.playerReturnToExistingDetail && !vm.artistReturnFlight
+    val manualProgress: Float = if (manualOnFlightClock) {
+        val e0 = manualE0.coerceIn(0f, 0.9f)
+        ((com.shiyin.music.ui.Flight.eased - e0) / (1f - e0)).coerceIn(0f, 1f)
+    } else {
+        manualAnim
+    }
 
     // 无起点退出（播放页入口）：没有可飞的源封面，按定稿整层淡出：
     // 延迟 0.2d 开始，0.5d 线性/标准淡完；不飞封面、不逐元素退场。
@@ -4319,8 +4367,10 @@ private fun DetailOverlayHost(
                 awaitMs((Motion.FlightMs * Motion.PlayerSheetHoldF).toLong())
             }
         }
+        // 起飞帧的统一时钟进度：封面从这里开始换算（见 manualProgress）。
+        manualE0 = com.shiyin.music.ui.Flight.eased
         manualStart = true
-        com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect START progress=${manualProgress}")
+        com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect START progress=${manualProgress} e0=$manualE0")
     }
 
     // 专辑页→播放页→再点封面：详情已经开着，直接把 sheet 封面飞回详情封面。
