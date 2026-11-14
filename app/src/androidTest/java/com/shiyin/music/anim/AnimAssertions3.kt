@@ -100,7 +100,13 @@ fun assertCoverFlyerReal(
         if (f !in rec.frames.indices) break
         // tol 与 area 门槛跟 A6/coverBlocks 保持同一口径，否则并集 bbox 会把边缘抗锯齿
         // 像素也算进来、比探针滞后（实测 tol=72 时 E1/E4 帧 4→5 位移差 36–55px）。
-        val all = findBlocks(rec.frames[f], argb, tol = 48)
+        //
+        // 2026-11-15：改用**色相**口径。歌手写真底部压暗改到飞行层里画（与详情页同一条
+        // 渐变）之后，写真下 25% 被乘上黑色 —— 纯色距离口径把这一段整块判成"不是写真"，
+        // 色块 bbox 只剩上面 3/4，中心系统性上移 0.288×h（实测 E5 帧 7 起 dy/高度恒为
+        // +0.288，帧 84 退场压暗归零后立刻回到 0 —— 是检测口径失效，不是像素在动）。
+        // 乘以标量不改变色相，也不改变饱和度，所以色相口径对该渐变免疫。
+        val all = findBlocksHue(rec.frames[f], argb, hueTol = 22f, minSat = 0.30f)
             .filter { it.w >= minSide && it.h >= minSide && it.area >= 900 }
         // 同一颜色可能还有**没参与转场**的静态块（E11 歌手页「热门」行里就摆着同一张
         // 专辑封面）。旧实现把所有块做并集 bbox，静态块会把中心拉偏（实测差 217px）。

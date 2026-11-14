@@ -5144,6 +5144,23 @@ private fun DetailOverlayHost(
         else -> 1f
         }
     }
+    /**
+     * 歌手写真底部压暗的强度（0..1）。**唯一真源**：
+     *  · 详情页写真 —— 作为 `ArtistOverlaySpec.scrimAlpha`；
+     *  · 统一飞行 Canvas —— 有封面飞行时写真由飞行体绘制，它必须画同一支渐变，
+     *    否则飞行期间底部没有压暗、落地帧才第一次出现（2026-11-15 用户复测）。
+     *
+     * 两处读同一个 `Flight` 状态，所以同帧同值；终态（落地/静止）恒为 1。
+     */
+    fun heroScrimNow(): Float = when (visualPhase) {
+        com.shiyin.music.ui.OverlayPhase.Entering -> com.shiyin.music.ui.Flight.sub(
+            0f,
+            if (vm.detailFastScrim) Motion.ArtistEnterBgDurF else Motion.EnterBgDurF,
+        )
+        com.shiyin.music.ui.OverlayPhase.Exiting ->
+            1f - com.shiyin.music.ui.Flight.sub(Motion.ExitBgDelayF, Motion.ExitBgDurF)
+        else -> 1f
+    }
 
     Box(
         Modifier.fillMaxSize().onGloballyPositioned {
@@ -5450,15 +5467,11 @@ private fun DetailOverlayHost(
                         // 写真底部压暗：与奶油底 scrim **同一个表达式、同一个时钟**
                         // （AppRoot.kt 的 scrimNow()）。页面自己用 Animatable 算会晚起跑，
                         // 且退出相位在这里被当作 Idle ⇒ 压暗瞬间跳到满值。
-                        scrimAlpha = when (visualPhase) {
-                            com.shiyin.music.ui.OverlayPhase.Entering -> com.shiyin.music.ui.Flight.sub(
-                                0f,
-                                if (vm.detailFastScrim) Motion.ArtistEnterBgDurF else Motion.EnterBgDurF,
-                            )
-                            com.shiyin.music.ui.OverlayPhase.Exiting ->
-                                1f - com.shiyin.music.ui.Flight.sub(Motion.ExitBgDelayF, Motion.ExitBgDurF)
-                            else -> 1f
-                        },
+                        //
+                        // 2026-11-15：抽成 heroScrimNow() —— 手写飞行 Canvas 也必须画同一支
+                        // 渐变（否则有封面飞行时，飞行期间写真底部是纯亮色、落地帧渐变才第一
+                        // 次出现，用户报"落地后一帧才完成"）。两处必须同源、同帧。
+                        scrimAlpha = heroScrimNow(),
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
@@ -5544,6 +5557,10 @@ private fun DetailOverlayHost(
             // 进度在**组合期**取一次快照：时钟在帧回调里推进，若在绘制闭包里读，
             // 会比文字飞行体（组合期读）先进一帧，两者就会差 1 帧（D3）。
             val flyQ = com.shiyin.music.ui.Flight.eased
+            // 写真底部压暗的同一帧值：飞行 Canvas 与详情页写真必须同源同帧
+            // （见 heroScrimNow 的说明）。非歌手页不画这一笔。
+            val heroScrimForFlyer =
+                if (current.type == com.shiyin.music.ui.DetailType.Artist) heroScrimNow() else 0f
             val a = if (com.shiyin.music.ui.Flight.reverse) {
                 vm.flightExitFrom ?: flyDst!!
             } else flySrc!!
@@ -5697,6 +5714,33 @@ private fun DetailOverlayHost(
                                         ),
                                     )
                                 }
+                            }
+                        }
+                        // 写真底部压暗：与详情页写真**同一支渐变、同一份进度**
+                        // （heroScrimNow 是唯一真源）。有封面飞行时写真由本 Canvas 绘制，
+                        // 这里不补这一笔，飞行期间底部就是纯亮色，落地帧渐变才第一次
+                        // 出现 —— 用户 2026-11-15 复测："落地后一帧才完成渲染"。
+                        // 渐变的相对位置按飞行矩形算，落定帧矩形 == 详情写真矩形 ⇒ 逐像素一致。
+                        if (current.type == com.shiyin.music.ui.DetailType.Artist &&
+                            flyTiles.size == 1
+                        ) {
+                            val sa = heroScrimForFlyer
+                            if (sa > 0f) {
+                                drawRect(
+                                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        0f to androidx.compose.ui.graphics.Color.Transparent,
+                                        0.5f to androidx.compose.ui.graphics.Color.Transparent,
+                                        0.75f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.35f * sa),
+                                        1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f * sa),
+                                        startY = ft,
+                                        endY = fb,
+                                    ),
+                                    topLeft = androidx.compose.ui.geometry.Offset(fl, ft),
+                                    size = androidx.compose.ui.geometry.Size(
+                                        (fr - fl).coerceAtLeast(0f),
+                                        (fb - ft).coerceAtLeast(0f),
+                                    ),
+                                )
                             }
                         }
                     }
