@@ -12,7 +12,8 @@ import com.shiyin.music.ui.DetailRef
  * 它们不再可写。
  *
  * 与 1.1 特征测试的**有意偏差**（用户 2026-11-14 拍板）：
- *  1. 每次 `open` 都压栈，不去重 —— 同一目标再次打开也是新一层（旧实现拒绝）。
+ *  1. 每次 `open` 都压栈，**但栈顶已是同一目标时拒绝**（重复点击同一张是幂等；
+ *     A→X→A 仍允许，不去重历史层）。旧实现拒绝的是"已有任意详情时的非压栈打开"。
  *  2. `closeTop` 只弹一层，**不重开任何页面**（修可疑①：旧 returnTo 分支会把
  *     "无源直开时残留的那层"重新打开一遍，表现为"按一次返回却回到别的页"）。
  *  3. `switchTab` **清空所有页的栈**（修可疑④：旧实现只清 detailByTab，behind/
@@ -120,7 +121,7 @@ class DetailController(
     }
 
     /**
-     * 打开详情：**每次调用都压栈**（不去重），栈深超过 [MAX_DEPTH] 时丢弃最底层。
+     * 打开详情：压栈；**栈顶已是同一目标时拒绝**（幂等），栈深超过 [MAX_DEPTH] 时丢弃最底层。
      *
      * [behind] / [returnTo] 是旧调用方的形状，已不参与决策（栈本身就是事实）；保留参数
      * 只为减少 Phase 2 接线时的调用点改动。
@@ -136,6 +137,8 @@ class DetailController(
         direct: Boolean = false,
     ): Boolean {
         if (s.busy) return false
+        // 栈顶已是同一目标：重复打开是幂等的，拒绝；A→X→A 仍允许（X 不在栈顶）。
+        if (!direct && s.stack.lastOrNull()?.flightKey == target.flightKey) return false
         val old = if (direct) emptyList() else s.stack
         val pushed = (old + target).let { if (it.size > MAX_DEPTH) it.drop(it.size - MAX_DEPTH) else it }
         s = s.copy(

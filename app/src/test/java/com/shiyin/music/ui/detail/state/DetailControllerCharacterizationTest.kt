@@ -94,22 +94,18 @@ class DetailControllerCharacterizationTest {
         assertEquals(closed, c.settled())
     }
 
-    // ── 偏差①：每次 open 都压栈，同一目标不去重 ───────────────────────
+    // ── 栈顶=目标：重复打开被拒绝；A→X→A 仍允许 ─────────────────────
     @Test
-    fun s3_reopenPushes() {
+    fun duplicateTopRejectedButABCAAllowed() {
         val c = DetailController(Tab.Library)
         c.open(A); c.settled()
-        assertTrue(c.open(A))
-        assertEquals(
-            "opened=Album[lib-album:A] behind=Album[lib-album:A] below=Album[lib-album:A] promote=false returnTo=Album[lib-album:A] transition=Entering busy=false",
-            c.snap(),
-        )
-        c.settled()
-        assertTrue(c.closeTop()); c.settled()
-        assertEquals(
-            "opened=Album[lib-album:A] behind=- below=- promote=false returnTo=- transition=Idle busy=false",
-            c.snap(),
-        )
+
+        assertFalse("栈顶已是 A：重复打开应拒绝", c.open(A))
+        assertEquals(1, c.state.stack.size)
+
+        assertTrue(c.open(NAME)); c.settled()          // A→X
+        assertTrue("A→X→A 是新的层，应允许", c.open(A)); c.settled()
+        assertEquals(listOf(A.flightKey, NAME.flightKey, A.flightKey), c.state.stack.map { it.flightKey })
     }
 
     // ── 任务 1(c)：A歌手页→XXX→A'→返回→返回→返回 = XXX、A、列表 ────────
@@ -174,6 +170,18 @@ class DetailControllerCharacterizationTest {
         assertTrue("无起点必须标记整层淡出", c.state.exitFadeOnly)
         c.onFlightSettled()
         assertFalse(c.state.exitFadeOnly)
+        assertEquals(closed, c.snap())
+    }
+
+    // ── 起点锚点存在（即使已滚出视野）→ 仍飞行 ───────────────────────
+    @Test
+    fun originExistsOffscreenStillFlies() {
+        val c = DetailController(Tab.Library)
+        c.open(A); c.settled()
+        // 元素已被回收/滚出屏幕不是"无起点"：锚点登记还在 ⇒ hasOrigin=true ⇒ 允许飞行。
+        assertTrue(c.closeTop(hasOrigin = true))
+        assertFalse("锚点存在时不得退化成整层淡出", c.state.exitFadeOnly)
+        c.onFlightSettled()
         assertEquals(closed, c.snap())
     }
 
