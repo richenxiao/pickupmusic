@@ -5063,7 +5063,7 @@ private fun DetailOverlayHost(
         // 详情→详情的**压栈**转场不用奶油底"淡入遮罩"的老写法：源页本身就是另一个不透明
         // 详情页，任何一帧只允许一页可见。进入时奶油底在前 35% 内盖住源页（源页淡成背景），
         // 目标页 45% 后才淡入（见内容层的 alpha）。
-        if (vm.detailStackBelow != null) return com.shiyin.music.ui.Flight.sub(0f, 0.35f)
+        if (vm.detailStackBelow != null) return com.shiyin.music.ui.Flight.sub(0.05f, 0.5f)
         // 详情栈返回（promote）：源页内容先淡出，奶油底保持到半程再让出，
         // 露出底层详情页 —— 全程不存在"两页同时可见"。
         if (promotingExit) return 1f - com.shiyin.music.ui.Flight.sub(0.5f, 1f)
@@ -5246,7 +5246,7 @@ private fun DetailOverlayHost(
                     when {
                         vm.detailStackBelow != null ->
                             alpha = com.shiyin.music.ui.Flight.sub(0.45f, 0.9f)
-                        promotingExit -> alpha = 1f - com.shiyin.music.ui.Flight.sub(0f, 0.35f)
+                        promotingExit -> alpha = 1f - com.shiyin.music.ui.Flight.sub(0f, 0.55f)
                     }
                 }
             ) {
