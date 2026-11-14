@@ -76,7 +76,18 @@ class PlayerFlashProbeTest {
         val trackId = withArt.firstOrNull()?.id ?: m.trackIds.first()
         rule.runOnUiThread { v.play(trackId) }
         rule.waitForIdle()
-        rule.runOnUiThread { v.playerOpen = true }
+        // 用注入点击打开 sheet（真实入口），不要直接置 playerOpen —— 后者在组合首帧就为 true，
+        // sheet 的 show() 可能拿不到可见帧，Rect 会停在屏幕外 (y=1852)。
+        fun rawClick(x: Float, y: Float) {
+            val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = android.view.MotionEvent.obtain(0L, 1L, android.view.MotionEvent.ACTION_UP, x, y, 0)
+            rule.runOnUiThread {
+                rule.activity.window.decorView.dispatchTouchEvent(down)
+                rule.activity.window.decorView.dispatchTouchEvent(up)
+            }
+            down.recycle(); up.recycle()
+        }
+        rawClick(250f, 1298f)
         // sheet 打开后组合里有无穷动画（波形等），waitForIdle/waitUntil 都会卡在 idle 上 ——
         // 之前几条用例报 "playerCoverRectScreen == null" 就是这个原因。改成手动逐帧推进。
         var rect = false
