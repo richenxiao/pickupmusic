@@ -1288,8 +1288,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 歌手名颜色插值：0=列表灰、1=详情棕；两端文字共用同一个进度。 */
     var detailArtistColorKey by mutableStateOf<String?>(null)
     var detailArtistColorProgress by mutableStateOf(0f)
-    /** 本次飞行的卡片实例 key，保留到退出动画结束。 */
-    var detailFlightKey by mutableStateOf<String?>(null)
+    /** 本次飞行的卡片实例 key，保留到退出动画结束。
+     *  P1.3（第 3 步）：唯一写入点是 [setFlightKey] → controller；此处只读派生。 */
+    val detailFlightKey: String?
+        get() = detailNavState.value?.flightKey
+
+    /** 唯一写入点：开详情时置 key，退出/瞬关/提升完成时清 null（时序与原有赋值逐点一致）。 */
+    fun setFlightKey(key: String?) {
+        detailNav.setFlightKey(key)
+    }
     /** 手写飞行层已经就位（可见）的 flightKey；置位前源卡片保持显示，避免空白断档。 */
     var detailManualFlyerKey by mutableStateOf<String?>(null)
     /** 歌手页→专辑：底色要几乎立刻盖住歌手页（照原型的「底色 0→1」），
@@ -1386,7 +1393,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 占位延迟到进入转场落定（见 DetailOverlayHost）：太早会把源端在同一帧卸载
         detailArtistColorKey = id
         detailArtistColorProgress = 0f
-        detailFlightKey = flightKey
+        setFlightKey(flightKey)
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
             coverTrackId, manualCover, artistFlies, manualNoSheet,

@@ -4569,7 +4569,7 @@ private fun DetailOverlayHost(
                 vm.setDetailSurface(tab, false)
                 vm.setFlightBusy(false)
                 vm.detailArtistColorKey = null
-                vm.detailFlightKey = null
+                vm.setFlightKey(null)
                 vm.detailArtistTextHiddenKey = null
                 detailSideTextHidden = false
                 colorProgress.snapTo(0f)
@@ -4609,7 +4609,7 @@ private fun DetailOverlayHost(
                 vm.setDetailSurface(tab, false)
                 vm.setFlightBusy(false)
                 vm.detailArtistColorKey = null
-                vm.detailFlightKey = null
+                vm.setFlightKey(null)
                 vm.detailArtistTextHiddenKey = null
                 detailSideTextHidden = false
                 colorProgress.snapTo(0f)
@@ -4695,7 +4695,7 @@ private fun DetailOverlayHost(
             vm.setDetailSurface(tab, false)
             vm.setFlightBusy(false)
             vm.detailArtistColorKey = null
-            vm.detailFlightKey = null
+            vm.setFlightKey(null)
             vm.detailArtistTextHiddenKey = null
             detailSideTextHidden = false
             // 详情栈底层：专辑退场完成后把歌手页提升为前台（同一份页面，不再播进入动画）。
@@ -4709,7 +4709,7 @@ private fun DetailOverlayHost(
                 vm.setDetail(tab, behind)
                 vm.setDetailSurface(tab, true)
                 vm.setFlightBusy(false)
-                vm.detailFlightKey = null
+                vm.setFlightKey(null)
                 vm.detailArtistColorKey = behind.id
             }
         }
