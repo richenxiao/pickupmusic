@@ -1408,7 +1408,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailSourceTab = sourceTab
         // 占位延迟到进入转场落定（见 DetailOverlayHost）：太早会把源端在同一帧卸载
         detailArtistColorKey = id
-        detailArtistColorProgress = 0f
+        // 只在"从列表/首页新起一层"时归零：叠在已有详情之上（专辑页→歌手页，behind != null）
+        // 时归零会卡死在 0 —— 宿主的 colorProgress 已是 1，snapshotFlow 只在值变化时回写，
+        // 于是返回专辑页时目标名字一直是灰、提升时再播一遍灰→橙（用户真机录屏 A4①）。
+        if (behind == null) detailArtistColorProgress = 0f
         setFlightKey(flightKey)
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,

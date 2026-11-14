@@ -4753,12 +4753,18 @@ private fun DetailOverlayHost(
             com.shiyin.music.ui.Diag.d("FlyDebug", "exit open=null shown=${exitingRef.flightKey} manual=${exitingRef.manualCover} noSource=$noSourceCover")
             vm.setFlightBusy(true)
             // 同进入侧：退出时钟也要先等源页列表组合出来（两帧）才起播，颜色同帧跟上。
-            launch {
-                androidx.compose.runtime.snapshotFlow {
-                    com.shiyin.music.ui.Flight.key == exitingRef.flightKey &&
-                        com.shiyin.music.ui.Flight.t > 0f
-                }.first { it }
-                colorProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+            // 提升返回（歌手页→专辑页）**不要**把名字灰回去：专辑页的歌手名稳态就是
+            // 强调色 a700，灰到 0 再补回 1 就是用户看到的"落地变灰、0.2s 后再渐变回橙"。
+            // 名字在飞行期间已被隐藏（belowDetail 的 artistHidden），保持 1 端即可，
+            // 提升时 animateTo(1) 自然变成空操作。
+            if (!vm.detailPromoteBehind) {
+                launch {
+                    androidx.compose.runtime.snapshotFlow {
+                        com.shiyin.music.ui.Flight.key == exitingRef.flightKey &&
+                            com.shiyin.music.ui.Flight.t > 0f
+                    }.first { it }
+                    colorProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+                }
             }
             if (noSourceCover) {
                 // 等整层 fader 真正到 0 再移除（fader 时长随系统动画缩放）。
@@ -5206,7 +5212,18 @@ private fun DetailOverlayHost(
                             visible = true,
                             phase = com.shiyin.music.ui.OverlayPhase.Idle,
                             titleHidden = false,
-                            artistHidden = false,
+                            // 提升返回（歌手页→专辑页）的飞行期间，专辑页自己的歌手名必须隐藏：
+                            // 这串字正由 title 飞行体从写真大字飞回来（album-artist-* 通道），
+                            // 不藏就是"静态名 + 飞行字"上下错开几像素的重影（用户真机录屏
+                            // 2026-11-15）。提升当帧本层被真实详情层换掉（artistHidden=false），
+                            // 交接逐帧连续；进入方向不用这条（源行被进场页盖住）。
+                            artistHidden = promoteTarget != null &&
+                                current.type == com.shiyin.music.ui.DetailType.Artist &&
+                                current.flightKey.startsWith("album-artist-") &&
+                                // t=1 当帧飞行体落在终点（位置/颜色都与目标一致），
+                                // 同帧放行目标名 = 标准交接；藏到提升（约 +7 帧）会出现
+                                // "飞行体已撤、目标名还没回来"的整段空洞（A4 实测 f160–165）。
+                                com.shiyin.music.ui.Flight.t < 1f,
                             coverTrackId = belowDetail.coverTrackId,
                             pageActive = false,
                             // 这一层"本来就在下面"，要么被目标页盖着、要么正被露出来：

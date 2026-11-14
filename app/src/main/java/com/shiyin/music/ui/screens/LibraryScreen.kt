@@ -2044,6 +2044,11 @@ internal fun AlbumDetail(
                                     "x" to artistBounds[0], "y" to artistBounds[1],
                                     "w" to artistBounds[2], "h" to artistBounds[3],
                                     "prefixLen" to artistPrefixLenNow.toFloat(),
+                                    // A4：盯"返回交接时的颜色与可见性"（飞行字终态色必须 == 这里的稳态色）
+                                    "cr" to (artistColor.red * 255f),
+                                    "cg" to (artistColor.green * 255f),
+                                    "cb" to (artistColor.blue * 255f),
+                                    "cp" to vm.detailArtistColorProgress,
                                 ),
                             )
                         }
