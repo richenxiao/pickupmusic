@@ -1357,6 +1357,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         manualNoSheet: Boolean = false,
         fastScrim: Boolean = false,
         behind: com.shiyin.music.ui.DetailRef? = null,
+        startCornerTRDp: Float = -1f,
+        startCornerBRDp: Float = -1f,
         restoreScroll: Boolean = false,
     ) {
         // 详情层栈：目标页叠在**已打开的详情**之上时放行 —— 源页要保持组合并保持可见，
@@ -1397,6 +1399,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openedDetail = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
             coverTrackId, manualCover, artistFlies, manualNoSheet,
+            startCornerTRDp = startCornerTRDp,
+            startCornerBRDp = startCornerBRDp,
             restoreScroll = restoreScroll,
         )
     }
@@ -1533,8 +1537,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Playlist, pid,
             com.shiyin.music.ui.homeShortcutFlightKey(pid), tab,
-            // 首页快捷入口封面同样是 RoundedCornerShape(8.dp)。
+            // 首页快捷入口封面同样是 RoundedCornerShape(8.dp)——但那 52dp 方块贴着
+            // 胶囊卡的**左缘**：左侧两角被卡片圆角裁圆，右侧两角在卡内部是直角。
+            // 飞行层按四角各自插值（TR/BR=0 → 终点 16dp），起飞帧不再突变。
             startRadiusDp = 8f,
+            startCornerTRDp = 0f,
+            startCornerBRDp = 0f,
         )
     }
 

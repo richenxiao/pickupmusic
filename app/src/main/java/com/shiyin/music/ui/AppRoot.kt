@@ -5470,9 +5470,19 @@ private fun DetailOverlayHost(
                     val fr = r
                     val fb = bt
                     val rsDp = current.startRadiusDp
+                    val rsTR = if (current.startCornerTRDp >= 0f) current.startCornerTRDp else rsDp
+                    val rsBR = if (current.startCornerBRDp >= 0f) current.startCornerBRDp else rsDp
                     val reDp = if (current.type == com.shiyin.music.ui.DetailType.Artist) 0f else 16f
                     val qq = if (com.shiyin.music.ui.Flight.reverse) 1f - q else q
-                    val radiusDp = rsDp + (reDp - rsDp) * qq
+                    // 四角**各自插值**：起点可以是非对称形状（首页快捷块的图标贴胶囊卡左缘，
+                    // 左圆右直），终点统一圆角——每个角从自己的起点半径连续过渡到终点半径，
+                    // 起飞/落地帧不会有角形突变（用户 2026-11-14：不能简单用统一圆角半径）。
+                    fun cornerDp(from: Float) = from + (reDp - from) * qq
+                    val rTLDp = cornerDp(rsDp)
+                    val rTRDp = cornerDp(rsTR)
+                    val rBRDp = cornerDp(rsBR)
+                    val rBLDp = cornerDp(rsDp)
+                    val radiusDp = rTLDp
                     // 「我的喜欢」走 Painter 直绘（专辑走 drawImage，落点本就取整）。飞行末帧若停在
                     // 599.99/759.99 这种亚像素矩形上，重采样结果与落地后的静态封面差 1px 以上，
                     // 落定瞬间会抖一下。这里与专辑路径统一口径：绘制矩形取整。
@@ -5481,12 +5491,14 @@ private fun DetailOverlayHost(
                     val gt = if (favVectorArt) ft.roundToInt().toFloat() else ft
                     val gr = if (favVectorArt) fr.roundToInt().toFloat() else fr
                     val gb = if (favVectorArt) fb.roundToInt().toFloat() else fb
-                    val radius = radiusDp.dp.toPx()
                     val path = androidx.compose.ui.graphics.Path().apply {
                         addRoundRect(
                             androidx.compose.ui.geometry.RoundRect(
                                 androidx.compose.ui.geometry.Rect(gl, gt, gr, gb),
-                                androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                                topLeft = androidx.compose.ui.geometry.CornerRadius(rTLDp.dp.toPx(), rTLDp.dp.toPx()),
+                                topRight = androidx.compose.ui.geometry.CornerRadius(rTRDp.dp.toPx(), rTRDp.dp.toPx()),
+                                bottomRight = androidx.compose.ui.geometry.CornerRadius(rBRDp.dp.toPx(), rBRDp.dp.toPx()),
+                                bottomLeft = androidx.compose.ui.geometry.CornerRadius(rBLDp.dp.toPx(), rBLDp.dp.toPx()),
                             )
                         )
                     }
@@ -5498,6 +5510,7 @@ private fun DetailOverlayHost(
                                 "l" to fl, "t" to ft, "r" to fr, "b" to fb,
                                 "w" to (fr - fl), "h" to (fb - ft),
                                 "rad" to radiusDp,
+                                "rtr" to rTRDp, "rbr" to rBRDp,
                                 "alb" to (if (current.type == com.shiyin.music.ui.DetailType.Album) 1f else 0f),
                             ),
                         )

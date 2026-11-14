@@ -73,6 +73,16 @@ data class DetailRef(
     /** 手写封面来自歌手页专辑卡（不是播放页 sheet）：不隐藏/关闭播放页。 */
     val manualNoSheet: Boolean = false,
     /**
+     * 起点右上/右下圆角（dp）。-1 = 四角统一 [startRadiusDp]。
+     *
+     * 只有**非对称源**才需要：首页「我的喜欢」快捷块的图标贴着胶囊卡左缘——
+     * 左侧两角被卡片 8dp 圆角裁圆、右侧两角在卡内部是**直角**（用户 2026-11-14：
+     * "转场需要处理起点与终点不同的圆角几何，不能简单使用统一圆角半径"）。
+     * 飞行层按四角各自插值到终点统一圆角，起飞帧不再突变。
+     */
+    val startCornerTRDp: Float = -1f,
+    val startCornerBRDp: Float = -1f,
+    /**
      * 2026-11-12：这份引用重新成为当前页时，要按 MainViewModel.artistUiState 快照恢复滚动。
      * 只给"被别的详情压下去、之后又回来的歌手页"打标（返回恢复）；新开一张不带标。
      * ⚠️ 必须留在**最后一个参数**：openDetailInternal 是按位置构造它的。
