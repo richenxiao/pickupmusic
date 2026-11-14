@@ -4612,7 +4612,16 @@ private fun DetailOverlayHost(
             // 封面只能瞬移到目标位（"音乐库没飞"）。落定后再占位（见下）。
             vm.detailSourceTab = target.sourceTab
             vm.setFlightBusy(true)
-            launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
+            // 颜色与几何**同一帧起跑**：压栈路径 Flight.play 要等终点锚点（H1，≤150ms）
+            // 才播；颜色若从点击帧先跑，两端真实文字会先于飞行体变色（用户录屏
+            // V1-4"变色速率错乱"）。等 Flight 开始推进的当帧再动。
+            launch {
+                androidx.compose.runtime.snapshotFlow {
+                    com.shiyin.music.ui.Flight.key == target.flightKey &&
+                        com.shiyin.music.ui.Flight.t > 0f
+                }.first { it }
+                colorProgress.animateTo(1f, tween(d, easing = Motion.Standard))
+            }
             // 其余元素最后一个（可见项约到 index 8）开始 + 0.55d 后再解除锁。
             // try/finally：中途被取消（切页/关详情）也必须释放 busy，否则之后所有点击都会被静默拒绝。
             try {
@@ -4699,7 +4708,14 @@ private fun DetailOverlayHost(
             val noSourceCover = exitingRef.manualCover && !vm.detailPromoteBehind
             com.shiyin.music.ui.Diag.d("FlyDebug", "exit open=null shown=${exitingRef.flightKey} manual=${exitingRef.manualCover} noSource=$noSourceCover")
             vm.setFlightBusy(true)
-            launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
+            // 同进入侧：退出时钟也要先等源页列表组合出来（两帧）才起播，颜色同帧跟上。
+            launch {
+                androidx.compose.runtime.snapshotFlow {
+                    com.shiyin.music.ui.Flight.key == exitingRef.flightKey &&
+                        com.shiyin.music.ui.Flight.t > 0f
+                }.first { it }
+                colorProgress.animateTo(0f, tween(d, easing = Motion.Standard))
+            }
             if (noSourceCover) {
                 // 等整层 fader 真正到 0 再移除（fader 时长随系统动画缩放）。
                 // 固定毫秒在 10x / 无障碍缩放下会在淡出中途把详情抽走。
@@ -4821,8 +4837,10 @@ private fun DetailOverlayHost(
         if (flyerEntering && titleTruncated && tgtTitle != null && detailSideTextHidden &&
             com.shiyin.music.ui.Flight.key == current.flightKey && flyerReadyForHandoff
         ) {
-            val tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.93f) / 0.06f)
-                .coerceIn(0f, 1f)
+            // 2026-11-14：按注释写的时序（delay 0.4d、dur 0.5d）执行，替换掉实测调出的
+            // 0.93–0.99 —— 那版尾部只在最后 6% 的飞行里现身，其余全程只见前缀，用户
+            // 看到"Dirty Moss 飞行中只剩 Dirty Mo"（V1-4：飞行子内容不可缩减或丢失）。
+            val tailAlpha = com.shiyin.music.ui.Flight.sub(0.4f, 0.5f)
             if (com.shiyin.music.ui.AnimProbe.enabled) {
                 com.shiyin.music.ui.AnimProbe.record(
                     "title:tail",
@@ -4890,9 +4908,10 @@ private fun DetailOverlayHost(
                 (showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null))
         ) {
             com.shiyin.music.ui.TextFlyState(
+                // 与标题尾部同一条时间线（delay 0.4d、dur 0.5d）：见 titleFlyState 处的
+                // 2026-11-14 说明——旧值 0.93–0.99 让尾部几乎全程不可见。
                 prefixLen = artistPrefixLen,
-                tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.93f) / 0.06f)
-                    .coerceIn(0f, 1f),
+                tailAlpha = com.shiyin.music.ui.Flight.sub(0.4f, 0.5f),
             )
         } else null
 
@@ -5327,6 +5346,9 @@ private fun DetailOverlayHost(
                         coverHidden = (current.manualCover &&
                             manualLandedRef?.flightKey != current.flightKey) ||
                             detailCoverHiddenNow,
+                        // 歌手名飞行的尾部通道：与专辑/歌单标题同一套（V1-4）。
+                        titleFly = if (current.type == com.shiyin.music.ui.DetailType.Artist)
+                            titleFlyState else null,
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，

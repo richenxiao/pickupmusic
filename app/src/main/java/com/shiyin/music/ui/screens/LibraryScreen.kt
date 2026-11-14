@@ -3252,9 +3252,31 @@ internal fun ArtistDetail(
             val artistTitleAvailW = with(density) { (screenW - 28.dp.toPx()) }
             val artistTitleLineHeightSp = expandedFontSize * 1.1f
             val artistTitleBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
+            // 标题飞行的共享切分（与专辑/歌单标题同一套）：飞行体只画起点放得下的前缀，
+            // 尾部由这里按 tailAlpha 画 —— 歌手页此前没接这条通道，长名（如 Dirty Moss
+            // 从窄源飞来）全程只见前缀，落地才整名复现（用户 2026-11-14 录屏 V1-4）。
+            val artistTitleFly = overlay?.titleFly
+            val artistTitlePrefixLen = artistTitleFly?.prefixLen?.coerceIn(0, name.length) ?: 0
+            val artistTitleBaseColor = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress)
             Text(
-                name,
-                color = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress),
+                if (artistTitleFly == null) androidx.compose.ui.text.AnnotatedString(name)
+                else androidx.compose.ui.text.AnnotatedString.Builder(name).apply {
+                    if (artistTitlePrefixLen > 0) {
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                            0, artistTitlePrefixLen,
+                        )
+                    }
+                    addStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            color = artistTitleBaseColor.copy(alpha = artistTitleFly.tailAlpha),
+                        ),
+                        artistTitlePrefixLen, name.length,
+                    )
+                }.toAnnotatedString(),
+                color = artistTitleBaseColor,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = expandedFontSize.sp,
                 lineHeight = artistTitleLineHeightSp.sp,
@@ -3289,7 +3311,9 @@ internal fun ArtistDetail(
                         }
                     }
                     .graphicsLayer {
-                        alpha = (if (overlay?.titleHidden == true) 0f else 1f) *
+                        // 有尾部层（titleFly）时标题本体不能整块隐藏：前缀由飞行体画，
+                        // 尾部就靠这里画（与 AlbumDetail 的 titleAlphaNow 同一判据）。
+                        alpha = (if (overlay?.titleHidden == true && artistTitleFly == null) 0f else 1f) *
                             (overlay?.contentAlpha ?: 1f)
                         val p = collapseProgress
                         val tx = if (titleExpandedCenterX > 0f) (screenW / 2f - titleExpandedCenterX) * p else 0f

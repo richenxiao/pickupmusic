@@ -97,6 +97,13 @@ internal data class ArtistOverlaySpec(
     val hoist: Boolean = true,
     /** 播放页入口的手写飞行：飞行层落定前先隐藏详情写真，避免起点/终点同时出现。 */
     val coverHidden: Boolean = false,
+    /**
+     * 标题（歌手名）飞行的共享切分，与 [AlbumOverlaySpec.titleFly] 同一套语义：
+     * 非空时真实大字只"透明掉前缀"，尾部（起点放不下的那截）由它自己按 tailAlpha
+     * 画 —— 否则长名飞行全程只见前缀（用户 2026-11-14 录屏 V1-4"Dirty Moss 只显
+     * Dirty Mo"）。此前歌手页没接这条通道，是三张详情页里唯一没接的。
+     */
+    val titleFly: TextFlyState? = null,
     /** 详情写真的屏幕矩形（主窗口手写飞行层的落点）。 */
     val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     val onTitleAnchor: (TextAnchor) -> Unit,
