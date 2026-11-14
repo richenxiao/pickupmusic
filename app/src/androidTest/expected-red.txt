@@ -24,3 +24,9 @@ com.shiyin.music.anim.MatrixTest#d2b_artistRailNoFlashNoStall | BUG-6 | Phase 2
 # 同一现象（进入首帧区域差 4.4–4.5%，中位 0.4–1.0%）在两次全量里 D2/D2b 交替出现，
 # 单独复跑均为绿 ⇒ 间歇性闪烁，归 Phase 2 复核（见 baseline §7 BUG-6）。
 com.shiyin.music.anim.MatrixTest#d2_enterNoFlashNoStall | BUG-6 | Phase 2
+# 2026-11-14 用户模拟器上报（歌手相关入口）：
+com.shiyin.music.anim.ArtistBugRegressionTest#c_returnStackOrder | BUG-7 | Phase 2
+com.shiyin.music.anim.ArtistBugRegressionTest#d_noOriginExitDoesNotFly | BUG-8 | Phase 2
+# BUG-7：A歌手页→专辑XXX→点歌手名A→歌手页→返回×3 应回 XXX、A、列表；现状单槽，
+#   第一次返回把专辑重开成新层，第二次直接回列表（A 已不可达）。
+# BUG-8：无源直开（direct）退出时起点锚不存在，仍播了飞行（10 帧 flight:state）；应整层淡出。

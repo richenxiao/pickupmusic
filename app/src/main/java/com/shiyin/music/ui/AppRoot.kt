@@ -5836,6 +5836,11 @@ private fun TextFlyer(
                 "p" to p,
                 "x" to x0,
                 "y" to y0,
+                // 探针：飞行体这一帧实际使用的文字颜色（0..1 分量）。
+                // 只用于"颜色连续性"检测（橙→白→橙的落地闪色），不参与绘制决策。
+                "cr" to color.red,
+                "cg" to color.green,
+                "cb" to color.blue,
                 "sx" to (fontSizeNow / tgt.fontSizeSp).coerceAtLeast(0.01f),
                 "sy" to (
                     if (lhNow != null && termLineHeightSp != null && termLineHeightSp > 0f)
