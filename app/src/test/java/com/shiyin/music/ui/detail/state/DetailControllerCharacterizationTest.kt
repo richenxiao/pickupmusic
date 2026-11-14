@@ -105,7 +105,7 @@ class DetailControllerCharacterizationTest {
 
         assertTrue(c.open(NAME)); c.settled()          // A→X
         assertTrue("A→X→A 是新的层，应允许", c.open(A)); c.settled()
-        assertEquals(listOf(A.flightKey, NAME.flightKey, A.flightKey), c.state.stack.map { it.flightKey })
+        assertEquals(listOf(A.flightKey, NAME.flightKey, A.flightKey), c.state.stack.map { it.ref.flightKey })
     }
 
     // ── 任务 1(c)：A歌手页→XXX→A'→返回→返回→返回 = XXX、A、列表 ────────
@@ -129,22 +129,45 @@ class DetailControllerCharacterizationTest {
         )
     }
 
-    // ── 深度上限 3：超过时丢弃最底层 ─────────────────────────────────
+    // ── 深度上限 20：超过时丢弃最底层 ─────────────────────────────────
     @Test
     fun stackDepthCap() {
         val c = DetailController(Tab.Library)
-        c.open(A); c.settled()
-        c.open(NAME); c.settled()
-        c.open(B); c.settled()
-        assertEquals(listOf(A.flightKey, NAME.flightKey, B.flightKey), c.state.stack.map { it.flightKey })
-
-        c.open(D); c.settled()
-        assertEquals(
-            "超过上限应丢弃最底层 A",
-            listOf(NAME.flightKey, B.flightKey, D.flightKey),
-            c.state.stack.map { it.flightKey },
-        )
+        repeat(DetailController.MAX_DEPTH) { i ->
+            assertTrue(c.open(ref(DetailType.Album, "album:$i")))
+            c.settled()
+        }
         assertEquals(DetailController.MAX_DEPTH, c.state.stack.size)
+        assertEquals("album:0", c.state.stack.first().ref.flightKey)
+
+        assertTrue(c.open(ref(DetailType.Album, "album:overflow")))
+        c.settled()
+        assertEquals(DetailController.MAX_DEPTH, c.state.stack.size)
+        assertEquals("超过上限应丢弃最底层 album:0", "album:1", c.state.stack.first().ref.flightKey)
+    }
+
+    // ── A1(b)：6 层连续返回 = 进入顺序逆序，且每层滚动位置恢复 ─────────
+    @Test
+    fun deepStackLifoAndScrollRestore() {
+        val c = DetailController(Tab.Library)
+        val entries = (0 until 6).map { ref(DetailType.Album, "album:$it") }
+        entries.forEachIndexed { i, e ->
+            assertTrue(c.open(e))
+            c.settled()
+            c.updateTopScroll(i * 100)
+        }
+        assertEquals(5 * 100, c.state.openedScroll)
+
+        // 连续返回：栈顶依次退回 4、3、2、1、0，每次恢复该层滚动位置。
+        for (i in 4 downTo 0) {
+            assertTrue(c.closeTop())
+            c.onFlightSettled()
+            assertEquals("album:$i", c.openedDetail?.flightKey)
+            assertEquals("第 $i 层滚动位置应恢复", i * 100, c.state.openedScroll)
+        }
+        assertTrue(c.closeTop())
+        c.onFlightSettled()
+        assertNull(c.openedDetail)
     }
 
     // ── 偏差④：切 tab 清空所有栈，旧字段无残留 ───────────────────────
