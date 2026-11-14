@@ -4884,6 +4884,11 @@ private fun DetailOverlayHost(
             // 2026-11-14：按注释写的时序（delay 0.4d、dur 0.5d）执行，替换掉实测调出的
             // 0.93–0.99 —— 那版尾部只在最后 6% 的飞行里现身，其余全程只见前缀，用户
             // 看到"Dirty Moss 飞行中只剩 Dirty Mo"（V1-4：飞行子内容不可缩减或丢失）。
+            // 2026-11-15：歌手页曾把尾部起点推到 0.78d —— 那是标题层（z=5）被封面飞行体
+            // （z=7）盖住时的权宜；标题层提到 8.5 之后尾部本就在飞行中可见，0.78d 反而
+            // 让整行字在最后一帧才补全（f36→f37 包围盒 +215px 跳变）。实测 f19 起飞行体
+            // 已覆盖尾部落点（尾部区域像素 = 写真色），提前淡入不会"白字浮在奶油底上"，
+            // 因此回到与退出方向一致的 0.4d/0.5d。
             val tailAlpha = com.shiyin.music.ui.Flight.sub(0.4f, 0.5f)
             if (com.shiyin.music.ui.AnimProbe.enabled) {
                 com.shiyin.music.ui.AnimProbe.record(

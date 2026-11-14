@@ -3238,8 +3238,15 @@ internal fun ArtistDetail(
                 .then(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
                         // 写真在共享 overlay 里；标题必须同层且 z 更高。
+                        //
+                        // 2026-11-15：**有尾部层时**（长名、且正在飞行）标题必须压到
+                        // 封面飞行体（z=7）之上 —— 否则写真飞行体把真实标题整块盖住，
+                        // 尾部按 tailAlpha 淡入也看不见，落地撤掉飞行体后第二行才一次性
+                        // 出现（用户报"飞行文字抽动/变化"；实测落地帧墨迹包围盒
+                        // +214px 宽 / +36px 高）。返回键/操作栏仍是 z=10，标题不会盖过它们。
+                        // 短名（titleFly==null）保持原层级，行为不变。
                         Modifier.renderInSharedTransitionScopeOverlay(
-                            zIndexInOverlay = 5f,
+                            zIndexInOverlay = if (overlay?.titleFly != null) 8.5f else 5f,
                             renderInOverlay = { overlay?.hoist ?: true },
                         )
                     } else Modifier
