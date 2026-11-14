@@ -53,8 +53,19 @@ class E3LibraryAlbumTest {
             .map { rule.onAllNodesWithText(text = title)[it] }
             .firstOrNull {
                 val r = it.getUnclippedBoundsInRoot()
-                r.left.value >= 0f && r.right.value <= 360f && r.top.value >= 0f && r.bottom.value <= 800f
+                (r.right.value - r.left.value) >= 1f && (r.bottom.value - r.top.value) >= 1f && r.left.value >= 0f && r.right.value <= 360f && r.top.value >= 0f && r.bottom.value <= 800f
             }
+
+    /** 真实触摸注入（px 坐标），与手工 adb tap 同一条链路。 */
+    private fun rawClick(x: Float, y: Float) {
+        val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = android.view.MotionEvent.obtain(0L, 1L, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        rule.runOnUiThread {
+            rule.activity.window.decorView.dispatchTouchEvent(down)
+            rule.activity.window.decorView.dispatchTouchEvent(up)
+        }
+        down.recycle(); up.recycle()
+    }
 
     /** 冻结时钟下必须**推进帧**条件才会变；最多 cap 帧，超了就报出来。 */
     private fun stepUntil(
@@ -301,27 +312,52 @@ class E3LibraryAlbumTest {
     fun exitLandingStress() {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
-        rule.runOnUiThread { v.tab = Tab.Library }
-        rule.waitForIdle()
-        val row = visibleText(m.albumTitle) ?: run {
+        // 扫描完成页是**覆盖层**：不点「进入音乐库」时它挡住列表，坐标点击全部落在它上面
+        // （2026-11-14 手工 dump 实证：真实点击能开详情，测试点击打不开）。
+        runCatching { rule.waitUntil(8_000) { visibleText("进入音乐库") != null } }
+        runCatching { visibleText("进入音乐库")?.performClick() }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "albums" }
+        runCatching { rule.waitForIdle() }
+        runCatching { rule.waitUntil(10_000) { visibleText(m.albumTitle) != null } }
+        if (visibleText(m.albumTitle) == null) {
             println("STRESS SKIP: 找不到专辑行")
             return
         }
-        val rowBounds = row.getUnclippedBoundsInRoot()
         var red = 0
         var clicksRetried = 0
+        var unreachable = 0
         repeat(12) { round ->
-            row.performClick()
-            // 冷启动/上轮刚收场时偶发第一下点击被吞（实测基线一次 15s 都没打开）。
-            // 重试一次并计数；主线判据仍是"退出后 detailCoverHiddenKey 归还"。
-            val opened = runCatching {
-                rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
-                true
-            }.getOrDefault(false)
+            var opened = false
+            var attempts = 0
+            // 每次点击前**重新查询节点**：SemanticsNodeInteraction 绑在旧节点上，
+            // 上一轮重组后原引用会失效 —— 首点被吞后拿它重试，等于打在死节点上，
+            // 20s 等待必然超时（2026-11-14 对照包与当前包同时复现，BUG-9）。
+            while (!opened && attempts < 3) {
+                val rowNow = visibleText(m.albumTitle)
+                if (rowNow == null) {
+                    runCatching { rule.waitForIdle() }
+                    attempts++
+                    continue
+                }
+                // 用真实触摸注入（与手工点击同一条链路）。Espresso 的 performClick 在这台
+                // 环境下对列表行不触发导航（手工 tap 能开，performClick 不能），属测试框架差异。
+                val pt = runCatching { rowNow.fetchSemanticsNode().boundsInWindow.center }.getOrNull()
+                if (pt != null) rawClick(pt.x, pt.y) else rowNow.performClick()
+                opened = runCatching {
+                    rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+                    true
+                }.getOrDefault(false)
+                if (!opened) {
+                    clicksRetried++
+                    runCatching { rule.waitForIdle() }
+                }
+                attempts++
+            }
             if (!opened) {
-                clicksRetried++
-                row.performClick()
-                rule.waitUntil(20_000) { v.openedDetail != null && !v.detailBusy }
+                unreachable++
+                println("STRESS 第${round}轮 红: 连续 $attempts 次点击都没打开")
+                return@repeat
             }
             rule.runOnUiThread { v.requestCloseDetail() }
             rule.waitUntil(15_000) { v.openedDetail == null && !v.detailBusy }
@@ -334,7 +370,10 @@ class E3LibraryAlbumTest {
                 println("STRESS 第${round}轮 ok")
             }
         }
-        println("STRESS ${if (red == 0) "绿: 12轮退出后 hiddenKey 均已归还（首点重试=$clicksRetried）" else "红: $red/12 轮残留（首点重试=$clicksRetried）"}")
+        println(
+            "STRESS ${if (red == 0 && unreachable == 0) "绿: 12轮退出后 hiddenKey 均已归还（首点重试=$clicksRetried）"
+            else "红: hiddenKey 残留=$red 轮、打不开=$unreachable 轮（首点重试=$clicksRetried）"}"
+        )
     }
 
     /** X2：大封面滚出视野后再返回 —— 必须仍正常关闭（A10 的正向对照）。 */

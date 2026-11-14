@@ -27,6 +27,12 @@ com.shiyin.music.anim.MatrixTest#d2_enterNoFlashNoStall | BUG-6 | Phase 2
 # 2026-11-14 用户模拟器上报（歌手相关入口）：
 com.shiyin.music.anim.ArtistBugRegressionTest#c_returnStackOrder | BUG-7 | Phase 2
 com.shiyin.music.anim.ArtistBugRegressionTest#d_noOriginExitDoesNotFly | BUG-8 | Phase 2
+# BUG-9：E3#exitLandingStress 打不开详情（用例脆弱，非产品缺陷）：
+#   · 对照包（未改动代码）与当前包同样红；
+#   · 同一构建下改成 1 轮 + 重新查询节点可绿，12 轮冷启动态则 12/12 "打不开"；
+#   · 手工 adb tap 同坐标能正常打开 ⇒ 问题在测试的 pager/语义节点选择，不在产品。
+#   已修：点击前重新查询节点、过滤零尺寸节点、真实触摸注入；仍红，继续排查。
+com.shiyin.music.anim.E3LibraryAlbumTest#exitLandingStress | BUG-9 | Phase 2
 # BUG-7：A歌手页→专辑XXX→点歌手名A→歌手页→返回×3 应回 XXX、A、列表；现状单槽，
 #   第一次返回把专辑重开成新层，第二次直接回列表（A 已不可达）。
 # BUG-8：无源直开（direct）退出时起点锚不存在，仍播了飞行（10 帧 flight:state）；应整层淡出。
