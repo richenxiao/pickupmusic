@@ -935,6 +935,10 @@ private fun MixedListRow(
                 contentAlignment = Alignment.Center,
             ) { ArtistAvatarContent(vm, item.photoName, item.initial, item.fg, 22f) }
         } else {
+            // 「我的喜欢」空歌单 / 首字母占位行：与专辑/歌手行同一套协议 ——
+            // 起点矩形无条件登记 + 飞行层接管期间藏起来。此前这一支两样都没有
+            // ⇒ 统一飞行层拿不到起点，封面全程停在终点（"直接出现在终点、不飞"，
+            // 用户 2026-11-14 录屏 V1-1；实测点击帧 orange 像素从 5k 直接跳 11.5 万）。
             Box(
                 Modifier
                     .size(56.dp)
@@ -950,6 +954,12 @@ private fun MixedListRow(
                             )
                         } else Modifier
                     )
+                    .graphicsLayer { alpha = if (vm.detailCoverHiddenKey == flightKey) 0f else 1f }
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                        if (vm.flightSrcRects[flightKey] != r) vm.flightSrcRects[flightKey] = r
+                    }
                     .shadowSm(item.shape)
                     .clip(item.shape)
                     // 「我的喜欢」不铺 palette 底：封面是固定位图（见 when 分支）。
