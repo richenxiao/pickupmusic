@@ -213,6 +213,74 @@ class LightFlashProbeTest {
         rec.end()
     }
 
+    // ── 歌手页专辑卡 → 专辑：源位不得残留空心框（2026-11-14 修复的回归取证）──
+    @Test
+    fun artistCardFlight() {
+        val v = boot()
+        val m = seed(v)
+        rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "artists" }
+        runCatching { rule.waitForIdle() }
+        val artistName = m.artists.firstOrNull() ?: "Dirty Moss"
+        rule.runOnUiThread {
+            v.openLibraryArtistDetail(artistName, com.shiyin.music.ui.libFlightKey(artistName), 56f, 28f)
+        }
+        runCatching { rule.waitUntil(4_000) { v.detailBusy } }
+        rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+        runCatching {
+            rule.onNodeWithTag("artist_detail_list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("artist_album_rail"))
+        }
+        runCatching { rule.waitForIdle() }
+        rule.waitUntil(8_000) { v.flightSrcRects.keys.any { it.startsWith("artist-album-") } }
+        println("PROBE[artcard] KEYS=" + v.flightSrcRects.keys.filter { it.startsWith("artist-album-") })
+        val rec = MotionRecorder(rule, out, "artcard", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        val src = v.flightSrcRects.entries.firstOrNull { it.key.startsWith("artist-album-") }
+        println("PROBE[artcard] SRC=${src?.key} ${src?.value}")
+        rule.runOnUiThread {
+            v.openAlbumFromArtistFlight(m.albumKey, 106f, 8f)
+        }
+        rec.step(30)
+        println("PROBE[artcard] end busy=${v.detailBusy} open=${v.openedDetail?.flightKey}")
+        rec.end()
+        // 再退两步：专辑 → 歌手（提升），然后歌手 → tab（退出），录后者的压暗渐变。
+        rule.runOnUiThread { v.requestCloseDetail() }
+        runCatching {
+            rule.waitUntil(8_000) {
+                !v.detailBusy && v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist
+            }
+        }
+        val rec2 = MotionRecorder(rule, out, "artistExit", mainView = { rule.activity.window.decorView })
+        rec2.begin()
+        rec2.step(6)
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec2.step(40)
+        println("PROBE[artcard] exit end busy=${v.detailBusy} open=${v.openedDetail?.flightKey}")
+        rec2.end()
+    }
+
+    // ── 歌手页退出：写真底部压暗必须随统一时钟退回 0（不得瞬间消失）────
+    @Test
+    fun artistExitRamp() {
+        val v = boot()
+        val m = seed(v)
+        rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "artists" }
+        runCatching { rule.waitForIdle() }
+        val name = m.artists.firstOrNull() ?: "Dirty Moss"
+        rule.runOnUiThread {
+            v.openLibraryArtistDetail(name, com.shiyin.music.ui.libFlightKey(name), 56f, 28f)
+        }
+        runCatching { rule.waitUntil(4_000) { v.detailBusy } }
+        rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+        val rec = MotionRecorder(rule, out, "artexit2", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec.step(40)
+        rec.end()
+    }
+
     // ── 4. 专辑页 → 歌手名（进入）──────────────────────────────────────
     @Test
     fun albumArtistEnter() {
