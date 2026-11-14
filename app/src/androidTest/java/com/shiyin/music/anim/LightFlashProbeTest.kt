@@ -159,7 +159,7 @@ class LightFlashProbeTest {
         runCatching { rule.waitForIdle() }
         runEntry("lib", v) {
             rule.runOnUiThread {
-                v.openLibraryAlbumDetail(m.albumKey, com.shiyin.music.ui.libFlightKey(m.albumKey))
+                v.openLibraryAlbumDetail(m.albumKey, com.shiyin.music.ui.libFlightKey("album:${m.albumKey}"))
             }
         }
     }
@@ -221,7 +221,7 @@ class LightFlashProbeTest {
         rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "albums" }
         runCatching { rule.waitForIdle() }
         rule.runOnUiThread {
-            v.openLibraryAlbumDetail(m.albumKey, com.shiyin.music.ui.libFlightKey(m.albumKey))
+            v.openLibraryAlbumDetail(m.albumKey, com.shiyin.music.ui.libFlightKey("album:${m.albumKey}"))
         }
         runCatching { rule.waitUntil(4_000) { v.detailBusy } }
         rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
@@ -251,6 +251,71 @@ class LightFlashProbeTest {
         rec.step(10)
         dump("player", rec.frames, maxOf(0, base - 2), rec.frames.size)
         println("PROBE[player] base=$base end=${rec.frames.size}")
+        rec.end()
+    }
+
+    // ── 6. 播放页入口的**退出**（无源整层淡出）────────────────────────
+    @Test
+    fun playerCoverExit() {
+        val v = boot()
+        val m = seed(v)
+        val tid = m.trackIds.first()
+        rule.runOnUiThread { v.play(tid) }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.playerOpen = true }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread { v.startPlayerCoverFlight(tid, m.albumKey, focusTrack = false) }
+        runCatching { rule.waitUntil(4_000) { v.detailBusy } }
+        rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+        val rec = MotionRecorder(rule, out, "playerExit", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        val base = rec.frames.size
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec.step(45)
+        var n = 0
+        while (v.detailBusy && n < 200) { rec.step(1); n++ }
+        rec.step(10)
+        dump("playerExit", rec.frames, maxOf(0, base - 2), rec.frames.size)
+        println("PROBE[playerExit] base=$base end=${rec.frames.size}")
+        rec.end()
+    }
+
+    // ── 7. 音乐库专辑行的**退出**（普通入口）──────────────────────────
+    @Test
+    fun libraryAlbumExit() {
+        val v = boot()
+        val m = seed(v)
+        rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "albums" }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread {
+            v.openLibraryAlbumDetail(m.albumKey, com.shiyin.music.ui.libFlightKey("album:${m.albumKey}"))
+        }
+        runCatching { rule.waitUntil(4_000) { v.detailBusy } }
+        rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
+        val rec = MotionRecorder(rule, out, "libExit", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        val base = rec.frames.size
+        rule.runOnUiThread { v.requestCloseDetail() }
+        rec.step(45)
+        var n = 0
+        while (v.detailBusy && n < 200) { rec.step(1); n++ }
+        rec.step(10)
+        dump("libExit", rec.frames, maxOf(0, base - 2), rec.frames.size)
+        val hs = rec.series("host:state").associate { it.frame to it.values }
+        val coverA = rec.series("detail:coverAlpha").associate { it.frame to (it.values["alpha"] ?: -1f) }
+        val item0 = rec.series("detail:#0").associate { it.frame to (it.values["alpha"] ?: -1f) }
+        val item2 = rec.series("detail:#2").associate { it.frame to (it.values["alpha"] ?: -1f) }
+        for (f in maxOf(0, base - 4) until rec.frames.size) {
+            val h = hs[f]
+            println("PROBE[libExit] HS f=$f phase=%.0f shown=%.0f surface=%.0f pageA=%.2f scrim=%.2f t=%.2f coverA=%.2f it0=%.2f it2=%.2f".format(
+                h?.get("phase") ?: -9f, h?.get("shown") ?: -9f, h?.get("surface") ?: -9f,
+                h?.get("pageA") ?: -9f, h?.get("scrim") ?: -9f, h?.get("t") ?: -9f,
+                coverA[f] ?: -9f, item0[f] ?: -9f, item2[f] ?: -9f,
+            ))
+        }
+        println("PROBE[libExit] base=$base end=${rec.frames.size}")
         rec.end()
     }
 }
