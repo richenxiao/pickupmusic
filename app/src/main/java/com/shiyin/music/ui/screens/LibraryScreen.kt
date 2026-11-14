@@ -1816,8 +1816,18 @@ internal fun AlbumDetail(
                             // Image 已经不组合了，但 background(barColor) 仍是一个白/黑圆角
                             // 矩形（浅色主题=白）；任何绕过 graphicsLayer(alpha=0) 的绘制都会
                             // 把它画出来 —— 用户截图里的"提前出现的白色背景卡片"就是它。
+                            //
+                            // 2026-11-14：位图未就绪/确认无封面时改用**列表同款调色板底色**
+                            // （列表 CoverArt 用 coverPalette(paletteIndex)，见 Components.kt:1092）。
+                            // 之前固定 barColor（浅色=纯白）⇒ 音乐库"橙粉底+M"进详情变"白底+M"
+                            // （用户录屏 V1-2），冷加载期间还会先露一块白。真实位图的 Fit 留边
+                            // 仍按 v1.5.0 拍板用固定黑/白。
                             .background(
-                                if (overlay?.coverHidden == true) Color.Transparent else barColor
+                                when {
+                                    overlay?.coverHidden == true -> Color.Transparent
+                                    art == null -> bg
+                                    else -> barColor
+                                }
                             )
                             // 播放页跨窗口入口：回报屏幕矩形作为手写飞行层落点。
                             .onGloballyPositioned { coords ->
