@@ -4557,12 +4557,22 @@ private fun DetailOverlayHost(
     }
 
     // 源卡片两行字的隐藏跟随"飞行体真的在画"：终点锚点缺失时不能让源文字凭空消失。
+    // 2026-11-14：**进入**方向的等待窗口（压栈路径 H1 要等终点锚点量到，≤150ms）
+    // 期间保持隐藏，不再"藏一帧→解隐一帧→再藏"——那一帧的来回就是用户录屏
+    // V1-3/V2-2"起飞前标题闪一下"。兜底不变：Flight 落定（t≥1）后一律解隐。
     val flyKey = open?.flightKey ?: shown?.flightKey
-    LaunchedEffect(showTitleFlyer, showArtistFlyer, tgtTitle, tgtArtist, flyKey) {
+    LaunchedEffect(showTitleFlyer, showArtistFlyer, tgtTitle, tgtArtist, flyKey, flyerEntering) {
+        val enteringHold = flyerEntering && flyKey != null &&
+            com.shiyin.music.ui.Flight.key == flyKey &&
+            com.shiyin.music.ui.Flight.t < 1f
         vm.detailTextHiddenKey =
-            if (showTitleFlyer && tgtTitle?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
+            if (showTitleFlyer && tgtTitle?.let { it.width > 0f && it.height > 0f } == true) flyKey
+            else if (enteringHold && vm.titleAnchorOf(flyKey) != null) flyKey
+            else null
         vm.detailArtistTextHiddenKey =
-            if (showArtistFlyer && tgtArtist?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
+            if (showArtistFlyer && tgtArtist?.let { it.width > 0f && it.height > 0f } == true) flyKey
+            else if (enteringHold && vm.artistAnchorOf(flyKey) != null) flyKey
+            else null
     }
 
     LaunchedEffect(open) {
