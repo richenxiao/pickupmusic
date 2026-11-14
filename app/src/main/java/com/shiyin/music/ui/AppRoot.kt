@@ -4451,13 +4451,22 @@ private fun DetailOverlayHost(
         // 退出起点 = 详情封面当前位置；终点 = 进入时记下的源卡片矩形。
         // 源页此刻已被占位，重新组合要两帧，因此终点用进入时那份快照；
         // 结束前若源行已经登记了新矩形（滚动过）就用新的。
-        vm.flightExitFrom = flyDst
-        vm.flightExitTo = vm.flightSrcRects[closing.flightKey]?.let { r ->
+        //
+        // 2026-11-14：退出时**现查锚点登记表**并写回 flySrc，不再沿用宿主里残留的
+        // 上一层快照。残留值会打向错误矩形：专辑→歌手（只飞名字、无封面源）把
+        // flySrc 置 null，再点专辑卡又把它换成专辑栏卡矩形；之后歌手层退出若沿用
+        // 残留，写真会飞向专辑栏卡甚至更早一层的卡片（用户录屏 V2-3"封面错乱
+        // 飞回首页位置"）；提升回来的专辑退出时残留为 null ⇒ 封面整段不飞、只有
+        // 字飞（V2-4）。现查：本层登记过起点矩形才武装封面飞行，没有就不飞封面
+        // （页面淡出已足够交代）。
+        flySrc = vm.flightSrcRects[closing.flightKey]?.let { r ->
             val o = hostOriginRoot
             androidx.compose.ui.geometry.Rect(
                 r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
             )
-        } ?: flySrc
+        }
+        vm.flightExitFrom = flyDst
+        vm.flightExitTo = flySrc
         detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
         exitFlightDone = false
         flyerEntering = false
