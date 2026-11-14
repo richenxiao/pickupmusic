@@ -4168,11 +4168,13 @@ private fun DetailOverlayHost(
         phase = com.shiyin.music.ui.OverlayPhase.Entering
         com.shiyin.music.ui.Flight.arm(open.flightKey, exiting = false)
         // 源封面 = 点击那一帧卡片的布局矩形（root 坐标 → 宿主坐标）。
+        // 现查登记表；音乐库那类"详情打开即整页替换"的入口，卡片已在同一遍重组里
+        // 被销毁、登记表那条被 onDispose 删掉，回退到点击那一刻存的快照。
         // M20：直接掐掉飞行层（flySrc 恒 null）——两端静态元素不再隐藏、飞行体从不组合。
         flySrc = if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_FLYER_OFF)) {
             null
         } else {
-            vm.flightSrcRects[open.flightKey]?.let { r ->
+            (vm.flightSrcRects[open.flightKey] ?: vm.flightEntryRects[open.flightKey])?.let { r ->
                 val o = hostOriginRoot
                 androidx.compose.ui.geometry.Rect(
                     r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
@@ -4459,12 +4461,13 @@ private fun DetailOverlayHost(
         // 飞回首页位置"）；提升回来的专辑退出时残留为 null ⇒ 封面整段不飞、只有
         // 字飞（V2-4）。现查：本层登记过起点矩形才武装封面飞行，没有就不飞封面
         // （页面淡出已足够交代）。
-        flySrc = vm.flightSrcRects[closing.flightKey]?.let { r ->
-            val o = hostOriginRoot
-            androidx.compose.ui.geometry.Rect(
-                r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
-            )
-        }
+        flySrc = (vm.flightSrcRects[closing.flightKey] ?: vm.flightEntryRects[closing.flightKey])
+            ?.let { r ->
+                val o = hostOriginRoot
+                androidx.compose.ui.geometry.Rect(
+                    r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
+                )
+            }
         vm.flightExitFrom = flyDst
         vm.flightExitTo = flySrc
         detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
@@ -5013,15 +5016,25 @@ private fun DetailOverlayHost(
             if (vm.detailCoverHiddenKey == current.flightKey) vm.setCoverHiddenByFlyer(null)
         }
     }
-    // 退出期间（含飞行结束后到覆盖层被移除之间的那几帧）详情静态封面必须**一直**藏着。
-    // 只按 flyHiding 藏的话，t 到 1 那一帧大封面会在终点重新出现、随后覆盖层才移除 ——
-    // 实测退出末段 111–116 帧大封面在终点复现，观感就是"飞回去之后又弹回来一下"。
-    val exitingCoverHold = visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !noSourceExiting
     // 详情封面的最终隐藏条件：飞行**一武装**就藏（不等 flyTiles 就绪）。
     // 等 flyTiles 会晚一帧，那一帧里终点已经有整张详情封面 ⇒ 点击帧同色块两块（实测 E1 帧 0：
     // 480×480 终点封面 + 212×212 卡片封面）。源卡片那一侧仍按 flyHiding（要等飞行体能画了
     // 再藏，否则卡片位置会先空一帧）。
-    val detailCoverHiddenNow = flyArmed || exitingCoverHold
+    //
+    // 2026-11-14（用户复测"闪白"）：**退出方向**不能沿用这条 —— 退出第一帧源页列表
+    // 还没重组出来、飞行体画不出来，此时把详情大封面藏掉，整屏就只剩奶油底（实测
+    // 退出触发帧 coverAlpha=0、全屏奶油占比 +0.20、亮度 +25.9）＝用户看到的闪白。
+    // 退出改为：飞行体真在画（flyHiding）才藏；落地后（t≥1）继续藏到覆盖层移除 ——
+    // 不藏的话 t=1 那一帧大封面会在终点复现，观感是"飞回去之后又弹回来一下"
+    // （实测退出末段 111–116 帧）。无源退出（播放页入口）仍整层淡出，不适用本条。
+    val detailCoverHiddenNow =
+        if (visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !noSourceExiting) {
+            // 没武装封面飞行（本层没有起点矩形）时不要落地藏 —— 那会在大封面原位突然
+            // 消失一下；整页淡出已足够交代。
+            flyHiding || (flySrc != null && com.shiyin.music.ui.Flight.t >= 1f)
+        } else {
+            flyArmed
+        }
     if (com.shiyin.music.ui.AnimProbe.enabled) {
         com.shiyin.music.ui.AnimProbe.record(
             "flight:state",
@@ -5218,6 +5231,19 @@ private fun DetailOverlayHost(
             vm.detailStackBelow != null -> com.shiyin.music.ui.Flight.sub(0f, 0.65f)
             promotingExit -> 1f - com.shiyin.music.ui.Flight.sub(0f, 0.55f)
             else -> 1f
+        }
+        if (com.shiyin.music.ui.AnimProbe.enabled) {
+            com.shiyin.music.ui.AnimProbe.record(
+                "host:state",
+                mapOf(
+                    "phase" to phase.ordinal.toFloat(),
+                    "shown" to (if (shown != null) 1f else 0f),
+                    "surface" to (if (vm.detailSurfaceByTab[tab] == true) 1f else 0f),
+                    "pageA" to pageAlphaNow,
+                    "scrim" to scrimNow(),
+                    "t" to com.shiyin.music.ui.Flight.t,
+                ),
+            )
         }
         // 载体奶油底**只服务压栈/提升**这两条"两页叠着"的路径；普通入口的奶油底
         // 由下方 scrim 从 0 淡入承担。若这里无条件画满，点击帧整屏会被瞬间铺成奶油

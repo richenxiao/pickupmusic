@@ -1233,6 +1233,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
 
     /**
+     * 每层**进入时**记下的源卡片矩形（root 坐标），按 flightKey 隔离。
+     *
+     * 详情打开期间源页被占位替换，卡片的 onDispose 会把 [flightSrcRects] 那条删掉
+     * ⇒ 退出时现查必然 null、飞行层不武装，封面整段停在详情位不动（用户 2026-11-14
+     * V2-4"只有字在飞"）。这份快照不随源页销毁消失，退出时作为回退值；
+     * key 按层隔离，不会像宿主里那份残留快照那样串到别的层。
+     */
+    val flightEntryRects = HashMap<String, androidx.compose.ui.geometry.Rect>()
+
+    /**
      * 飞行层接管期间，源卡片/详情页要把静态封面藏起来（避免两处同时可见）。
      *
      * P1.3（第 1 步）：改为由 [detailNav] **派生**的只读属性。唯一写入点是
@@ -1372,6 +1382,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // JankStats 取证：这里是"点击被受理"的一刻 —— 日志里 `click` 与随后的
         // `flight-enter` 两条 TRANS 之间隔了多少帧，就是真机上的"点击→起飞"延迟。
         com.shiyin.music.perf.AnimPerf.tag(flightKey, "click")
+        // 起点矩形在**点击这一刻**存快照：音乐库详情打开会把列表整页换成占位，源行的
+        // onDispose 在同一遍重组里就删掉了 flightSrcRects 那条 —— 宿主随后读到 null，
+        // 飞行层不武装，封面整段停在详情位（用户 2026-11-14 V2-4"只有字在飞"）。
+        flightSrcRects[flightKey]?.let { flightEntryRects[flightKey] = it }
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         detailBehind = behind
         // 只有"叠在已打开详情之上"才留源层；其余入口一律置 null，避免上一轮的源层残留。
