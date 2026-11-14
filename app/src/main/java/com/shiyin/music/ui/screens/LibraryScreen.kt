@@ -1248,8 +1248,10 @@ internal fun PlaylistDetail(
                                 else Modifier
                             )
                             // 飞行接管期间阴影也不画（落地后恢复；静态观感不变）。
+                            // 「我的喜欢」例外：落地后也**不要**阴影（用户 2026-11-14）——
+                            // 它是一张平铺的固定插画，投影与另外三处入口的观感不一致。
                             .then(
-                                if (overlay?.coverHidden == true) Modifier
+                                if (overlay?.coverHidden == true || isHeartPl) Modifier
                                 else Modifier.shadowLg(RoundedCornerShape(16.dp))
                             )
                             .clip(RoundedCornerShape(16.dp))
