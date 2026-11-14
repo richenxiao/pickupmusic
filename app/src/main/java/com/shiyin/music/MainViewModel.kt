@@ -1211,8 +1211,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detailPromoteBehind by mutableStateOf(false)
     /** 专辑→歌手页返回：封面从专辑大图飞回歌手页那张专辑卡。 */
     var artistReturnFlight by mutableStateOf(false)
-    /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。 */
-    var detailBusy by mutableStateOf(false)
+    /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。
+     *  P1.3（第 2 步）：唯一写入点是 [setFlightBusy] → controller；此处只读派生。 */
+    val detailBusy: Boolean
+        get() = detailNavState.value?.let { it.flightBusy || it.busy } ?: false
+
+    /** 唯一写入点：AppRoot 在起跑/落定帧调用（时序与原有赋值逐点一致）。 */
+    fun setFlightBusy(value: Boolean) {
+        detailNav.setFlightBusy(value)
+    }
     /** 覆盖层"占据详情面"（含退出动画）按页记录，音乐库据此不再组合第二份详情。 */
     /** 详情列表是否正在滚动（滚动中共享元素不参与转场，避免反复形变）。 */
     var detailScrolling by mutableStateOf(false)

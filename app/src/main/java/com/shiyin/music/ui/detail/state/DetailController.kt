@@ -45,6 +45,14 @@ class DetailController(
         val exitingKey: String? = null,
         /** 飞行层正在接管的卡片 key（源卡片必须藏起来，由 [hiddenAnchors] 派生）。 */
         val flyerCoverKey: String? = null,
+        /**
+         * P1.3 过渡字段：AppRoot 的 busy 布尔由这里持有（唯一写入点 [setFlightBusy]）。
+         * 现有实现由 AppRoot 在点击帧的下一帧才置位；行为不变，故**不**由 transition 派生。
+         * 待 Phase 2 收敛为 `transition !is Idle`。
+         */
+        val flightBusy: Boolean = false,
+        /** P1.3 过渡字段：本次飞行的卡片实例 key（唯一写入点 [setFlightKey]）。 */
+        val flightKey: String? = null,
     ) {
         val opened: DetailRef? get() = detailByTab[tab]
         val busy: Boolean get() = transition !== Transition.Idle
@@ -92,6 +100,22 @@ class DetailController(
     fun setCoverHiddenByFlyer(key: String?) {
         if (s.flyerCoverKey == key) return
         s = s.copy(flyerCoverKey = key)
+    }
+
+    /**
+     * 飞行忙碌标志（P1.3 第 2 步）：AppRoot 原先把 `vm.detailBusy` 直接写 VM（8 处），
+     * 现在只经这一个命令进入 controller。**保持原时序**——进入 `true` 仍在 LaunchedEffect
+     * 真正起跑那一帧，落定 `false` 仍在 finally/撤层那一帧；不提前到命令受理帧。
+     */
+    fun setFlightBusy(value: Boolean) {
+        if (s.flightBusy == value) return
+        s = s.copy(flightBusy = value)
+    }
+
+    /** 本次飞行的卡片实例 key（P1.3 第 3 步）：唯一写入点。 */
+    fun setFlightKey(key: String?) {
+        if (s.flightKey == key) return
+        s = s.copy(flightKey = key)
     }
 
     /**

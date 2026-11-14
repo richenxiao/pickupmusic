@@ -4556,7 +4556,7 @@ private fun DetailOverlayHost(
                 shown = target
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetailSurface(tab, true)
-                vm.detailBusy = false
+                vm.setFlightBusy(false)
                 // 提升为前台**不重播进入动画**（否则整页再淡入一次），但配色是另一回事：
                 // 退出方向已经把 colorProgress 动画到 0（歌手名变灰），这里不补回去就永远停在灰。
                 // 用与进入同一条曲线补 0→1，就是"返回时名字颜色渐变回橙色"。
@@ -4567,7 +4567,7 @@ private fun DetailOverlayHost(
                 shown = null
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetailSurface(tab, false)
-                vm.detailBusy = false
+                vm.setFlightBusy(false)
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
                 vm.detailArtistTextHiddenKey = null
@@ -4583,7 +4583,7 @@ private fun DetailOverlayHost(
             // 提前把 detailSurface 置 true 会把整页换成空白 Box，起点同帧消失，
             // 封面只能瞬移到目标位（"音乐库没飞"）。落定后再占位（见下）。
             vm.detailSourceTab = target.sourceTab
-            vm.detailBusy = true
+            vm.setFlightBusy(true)
             launch { colorProgress.animateTo(1f, tween(d, easing = Motion.Standard)) }
             // 其余元素最后一个（可见项约到 index 8）开始 + 0.55d 后再解除锁。
             // try/finally：中途被取消（切页/关详情）也必须释放 busy，否则之后所有点击都会被静默拒绝。
@@ -4600,14 +4600,14 @@ private fun DetailOverlayHost(
                 // 进入落定后才占位（避免源端在转场注册前被卸载）
                 vm.setDetailSurface(tab, true)
             } finally {
-                vm.detailBusy = false
+                vm.setFlightBusy(false)
             }
         } else if (shown != null) {
             if (vm.consumeDetailInstantClose(tab)) {
                 shown = null
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetailSurface(tab, false)
-                vm.detailBusy = false
+                vm.setFlightBusy(false)
                 vm.detailArtistColorKey = null
                 vm.detailFlightKey = null
                 vm.detailArtistTextHiddenKey = null
@@ -4670,7 +4670,7 @@ private fun DetailOverlayHost(
             // 但专辑要等封面飞回卡片后再移除，走正常退场时长。
             val noSourceCover = exitingRef.manualCover && !vm.detailPromoteBehind
             com.shiyin.music.ui.Diag.d("FlyDebug", "exit open=null shown=${exitingRef.flightKey} manual=${exitingRef.manualCover} noSource=$noSourceCover")
-            vm.detailBusy = true
+            vm.setFlightBusy(true)
             launch { colorProgress.animateTo(0f, tween(d, easing = Motion.Standard)) }
             if (noSourceCover) {
                 // 等整层 fader 真正到 0 再移除（fader 时长随系统动画缩放）。
@@ -4693,7 +4693,7 @@ private fun DetailOverlayHost(
             vm.detailCoverHiddenByPlayer = false
             phase = com.shiyin.music.ui.OverlayPhase.Idle
             vm.setDetailSurface(tab, false)
-            vm.detailBusy = false
+            vm.setFlightBusy(false)
             vm.detailArtistColorKey = null
             vm.detailFlightKey = null
             vm.detailArtistTextHiddenKey = null
@@ -4708,7 +4708,7 @@ private fun DetailOverlayHost(
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
                 vm.setDetail(tab, behind)
                 vm.setDetailSurface(tab, true)
-                vm.detailBusy = false
+                vm.setFlightBusy(false)
                 vm.detailFlightKey = null
                 vm.detailArtistColorKey = behind.id
             }
