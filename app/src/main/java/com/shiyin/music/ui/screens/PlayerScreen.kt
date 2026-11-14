@@ -250,12 +250,15 @@ fun PlayerScreen(vm: MainViewModel) {
                             art, null,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .shadowLg(RoundedCornerShape(16.dp))
-                                .clip(RoundedCornerShape(16.dp))
                                 // C：主窗口飞行层已在同一矩形放好后，同帧隐藏本封面。
+                                // **alpha 必须在 shadowLg 外层**：阴影是独立绘制节点，
+                                // 挂在 alpha 里侧时封面藏了、阴影还留在原位，成一个空心
+                                // 圆角框（用户 2026-11-14 截图）。
                                 .graphicsLayer {
                                     alpha = if (vm.playerCoverHidden) 0f else 1f
                                 }
+                                .shadowLg(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 // P1：记录封面在**屏幕坐标**下的矩形，供主窗口
                                 // 手写跨窗口飞行层使用（不使用窗口位图）。
                                 .onGloballyPositioned { coords ->

@@ -116,6 +116,14 @@ internal data class ArtistOverlaySpec(
     val titleFly: TextFlyState? = null,
     /** 详情写真的屏幕矩形（主窗口手写飞行层的落点）。 */
     val onCoverAnchor: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+    /**
+     * 写真底部压暗渐变的强度（0..1），由宿主按**统一转场时钟**算好传进来：
+     * 进入 `sub(0, EnterBgDurF)`、退出 `1 - sub(ExitBgDelayF, ExitBgDurF)`、静止 1。
+     *
+     * 不能让页面自己用 Animatable 算：退出相位在这里会被当成 Idle 传入（整页淡出），
+     * 自己算会直接 snap 到 1，压暗就"落地才突然出现 / 退场突然消失"。
+     */
+    val scrimAlpha: Float = 1f,
     val onTitleAnchor: (TextAnchor) -> Unit,
     val onBack: () -> Unit,
 )

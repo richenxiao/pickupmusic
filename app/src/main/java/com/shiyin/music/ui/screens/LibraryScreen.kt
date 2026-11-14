@@ -2882,22 +2882,15 @@ internal fun ArtistDetail(
                 endRadiusDp = 0f,
             ) else null
         }
-        val heroScrim = remember { androidx.compose.animation.core.Animatable(
-            if (overlay?.phase == com.shiyin.music.ui.OverlayPhase.Idle) 1f else 0f
-        ) }
-        androidx.compose.runtime.LaunchedEffect(overlay?.phase) {
-            when (overlay?.phase) {
-                com.shiyin.music.ui.OverlayPhase.Entering -> {
-                    heroScrim.snapTo(0f)
-                    heroScrim.animateTo(1f, tween(Motion.FlightMs, easing = Motion.Standard))
-                }
-                com.shiyin.music.ui.OverlayPhase.Exiting ->
-                    heroScrim.animateTo(0f, tween(Motion.FlightMs, easing = Motion.Standard))
-                com.shiyin.music.ui.OverlayPhase.Idle -> heroScrim.snapTo(1f)
-                null -> Unit
-            }
-        }
-        val scrimA = if (overlay != null) heroScrim.value else 1f
+        // 写真底部的压暗渐变（0.75→1.0 处那两条黑）跟随**统一转场时钟**：
+        // 进入 0→1（前半程）、退出 1→0（后段），落地保持 1。
+        //
+        // 2026-11-14：原来这里是一个独立 Animatable + LaunchedEffect(phase) ——
+        // ① 它晚于飞行体 1–2 帧起跑；② 退出时宿主把相位当成 Idle 传进来（整页淡出，
+        // 不做逐元素退场），LaunchedEffect 直接 snapTo(1f)，压暗在退场瞬间跳到满值。
+        // 现在由 AppRoot 按 Flight 统一时钟算好（ArtistOverlaySpec.scrimAlpha），
+        // 本页只读；不新增任何整屏蒙层。
+        val scrimA = overlay?.scrimAlpha ?: 1f
         // v1.2.0 #6: 字号按名长+语种(CJK≈1em / latin≈0.6em)一次算到一行排完——不靠系统自动
         // 换行(长名如 Tsutomu Mayuruna Kade Eino 会被丑陋地折两行)。0.88 安全系数保守防溢出,
         // coerce[16,30]。v1.2.1: 拉丁系数 0.52→0.6(M/H/O 等宽字母实际更宽,旧值对短名如 HOYO-Mix
@@ -3084,7 +3077,7 @@ internal fun ArtistDetail(
                             }, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 CoverArt(
                                     firstT, 106.dp, RoundedCornerShape(8.dp), fontSize = 38,
-                                    modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
+                                    modifier = Modifier
                                         // 专辑开着时这张卡在底层，封面/标题由飞行层承载，避免双份。
                                         // 返回飞行期间（artistReturnFlight）也保持隐藏：飞行层正飞回这里，
                                         // 若卡片同时显示就是同帧两张封面（§9.3 残影）。
@@ -3098,6 +3091,11 @@ internal fun ArtistDetail(
                                                 vm.artistReturnFlight
                                             ) 0f else 1f
                                         }
+                                        // **阴影必须在 alpha 层里面**：`shadowSm` 是独立的绘制节点，
+                                        // 挂在 alpha 外层时内容藏了、阴影还在 —— 封面起飞后源位留下一个
+                                        // 空心圆角方框（用户 2026-11-14 截图；录屏 f56 实测：边框亮度
+                                        // 215 vs 底色 232）。放进 alpha 层，藏卡片时阴影一起消失。
+                                        .shadowSm(RoundedCornerShape(8.dp))
                                         // 统一飞行层的起点（root 坐标）：无条件登记，点击帧即取。
                                         .onGloballyPositioned { coords ->
                                             val b = coords.boundsInRoot()

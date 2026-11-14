@@ -5392,6 +5392,18 @@ private fun DetailOverlayHost(
                         // 歌手名飞行的尾部通道：与专辑/歌单标题同一套（V1-4）。
                         titleFly = if (current.type == com.shiyin.music.ui.DetailType.Artist)
                             titleFlyState else null,
+                        // 写真底部压暗：与奶油底 scrim **同一个表达式、同一个时钟**
+                        // （AppRoot.kt 的 scrimNow()）。页面自己用 Animatable 算会晚起跑，
+                        // 且退出相位在这里被当作 Idle ⇒ 压暗瞬间跳到满值。
+                        scrimAlpha = when (visualPhase) {
+                            com.shiyin.music.ui.OverlayPhase.Entering -> com.shiyin.music.ui.Flight.sub(
+                                0f,
+                                if (vm.detailFastScrim) Motion.ArtistEnterBgDurF else Motion.EnterBgDurF,
+                            )
+                            com.shiyin.music.ui.OverlayPhase.Exiting ->
+                                1f - com.shiyin.music.ui.Flight.sub(Motion.ExitBgDelayF, Motion.ExitBgDurF)
+                            else -> 1f
+                        },
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，

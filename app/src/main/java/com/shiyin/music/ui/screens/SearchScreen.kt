@@ -185,8 +185,11 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
-                            Modifier.size(56.dp).shadowSm(CircleShape).clip(CircleShape).background(bg)
-                                .flySrcCover(vm, topArtistFlight),
+                            // 阴影/底色都在 alpha 层里面：flySrcCover 以 graphicsLayer 开头，
+                            // 反过来时封面藏了、阴影还在，源位留下一个空心圆框。
+                            Modifier.size(56.dp)
+                                .flySrcCover(vm, topArtistFlight)
+                                .shadowSm(CircleShape).clip(CircleShape).background(bg),
                             contentAlignment = Alignment.Center,
                         ) {
                             ArtistAvatarContent(vm, artistMatch, artistMatch.first().uppercase(), fg, 22f)
@@ -292,8 +295,10 @@ fun SearchScreen(
                             ) {
                                 com.shiyin.music.ui.components.CoverArt(
                                     h.first, 46.dp, RoundedCornerShape(8.dp), fontSize = 18,
-                                    modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
-                                        .flySrcCover(vm, albumFlight),
+                                    // 阴影放在 alpha 层**里面**（flySrcCover 以 graphicsLayer 开头）：
+                                        // 反过来会让内容藏了、阴影还在 → 起飞后源位留一个空心框。
+                                        modifier = Modifier.flySrcCover(vm, albumFlight)
+                                        .shadowSm(RoundedCornerShape(8.dp)),
                                 )
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -386,8 +391,9 @@ fun SearchScreen(
                     ) {
                         CoverArt(
                             t, 56.dp, RoundedCornerShape(8.dp), fontSize = 22,
-                            modifier = Modifier.shadowSm(RoundedCornerShape(8.dp))
-                                .flySrcCover(vm, resultAlbumFlight),
+                            // 同上：阴影在 alpha 层里面，藏封面时一起消失。
+                            modifier = Modifier.flySrcCover(vm, resultAlbumFlight)
+                                .shadowSm(RoundedCornerShape(8.dp)),
                         )
                         Column(Modifier.weight(1f)) {
                             Text(
