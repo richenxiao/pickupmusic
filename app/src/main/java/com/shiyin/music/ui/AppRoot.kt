@@ -268,6 +268,15 @@ fun AppRoot(vm: MainViewModel) {
             }
         }
 
+        // 搜索框的 BasicTextField 拿到焦点后没有谁去释放；三页又常驻组合，
+        // 切走之后窗口焦点一变（关 sheet/弹窗、转场落定），系统会把 IME 重新
+        // 关联到这个仍持焦点的输入框 ⇒ 键盘在音乐库/歌手页等任何地方凭空弹出
+        // （用户 2026-11-14 录屏 V2-1）。离开搜索页的当帧清掉它。
+        val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+        LaunchedEffect(vm.tab) {
+            if (vm.tab != com.shiyin.music.Tab.Search) focusManager.clearFocus(force = true)
+        }
+
         // main content
         // v1.2.0 #6: 各页面按页加 statusBarsPadding(首页/搜索/音乐库/设置等),歌手页(ArtistDetail)不加→
         // 写真铺到 y=0。Column 不加 top padding,彻底解耦:歌手页不受其他页高度影响(原条件 if 不重组)。
