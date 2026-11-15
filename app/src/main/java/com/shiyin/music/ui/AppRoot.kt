@@ -4137,7 +4137,10 @@ private fun DetailOverlayHost(
     // ── M9/M10 注入用的逐帧倒计时（只在测试打开探针时运行，release 不转）──
     var m9Frames by remember { mutableStateOf(0) }
     var m10Frames by remember { mutableStateOf(0) }
-    if (com.shiyin.music.ui.AnimProbe.enabled) {
+    // 2026-11-15：倒计时要跑起来还必须"有注入"。否则这个 while(true) 每帧自唤醒，
+    // Compose 永远不 idle —— 真实时间（autoAdvance=true）用例里所有 waitForIdle/
+    // 语义树抓取全部超时（LOOPv6 实测）。探针 record 不受此影响（只看 enabled）。
+    if (com.shiyin.music.ui.AnimProbe.enabled && com.shiyin.music.ui.AnimProbe.injection != 0) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
             while (true) {
                 androidx.compose.runtime.withFrameNanos { }
@@ -4876,7 +4879,10 @@ private fun DetailOverlayHost(
         // 由飞行体单独把前缀（带省略号）飞回卡片 —— 落地与卡片逐像素一致。
         // 反过来做（尾部在退出时淡出）实测无解：gp 收口只剩 2 帧（"啪"一下），
         // 线性 0.35d 淡出则前缀扫过尾部时三行叠成一团（2026-11-13 实帧）。
-        if (flyerEntering && titleTruncated && tgtTitle != null && detailSideTextHidden &&
+        // 2026-11-15 残留收口：相位是**唯一**生死判据 —— Idle = 落定/取消/打断后，
+        // 任何残留旗标（清理协程被竞态跳过）都不能再让尾部层生效。
+        if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&
+            flyerEntering && titleTruncated && tgtTitle != null && detailSideTextHidden &&
             com.shiyin.music.ui.Flight.key == current.flightKey && flyerReadyForHandoff
         ) {
             // 2026-11-14：按注释写的时序（delay 0.4d、dur 0.5d）执行，替换掉实测调出的
@@ -4949,7 +4955,8 @@ private fun DetailOverlayHost(
     // 尾部全程停在落点最终位置上，只做透明度 —— 所以不存在"等尾部对齐"的抽动。
     val artistFlyState: com.shiyin.music.ui.TextFlyState? =
         // 与标题同一条规则（见 titleFlyState 上方注释）：尾部层只在进入时启用。
-        if (flyerEntering && artistTruncated && tgtArtist != null && detailSideTextHidden &&
+        if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&
+            flyerEntering && artistTruncated && tgtArtist != null && detailSideTextHidden &&
             com.shiyin.music.ui.Flight.key == current.flightKey &&
             (visualPhase != com.shiyin.music.ui.OverlayPhase.Exiting ||
                 (showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null))
@@ -5757,7 +5764,25 @@ private fun DetailOverlayHost(
             }
         }
         // 独立文字飞行层：在封面飞行层（z=7）之上（歌手名 z=8）、返回键（z=10）之下。
-        if (showTitleFlyer && tgtTitle != null && srcTitleAnchor != null) {
+        // 探针：飞行层的"应画/实画"与相位 —— 落地后（Idle）仍在画 = 残留缺陷的直接证据。
+        if (com.shiyin.music.ui.AnimProbe.enabled) {
+            com.shiyin.music.ui.AnimProbe.record(
+                "host:titleFlyer",
+                mapOf(
+                    "draw" to (if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&
+                        showTitleFlyer && tgtTitle != null && srcTitleAnchor != null) 1f else 0f),
+                    "sf" to (if (showTitleFlyer) 1f else 0f),
+                    "ph" to phase.ordinal.toFloat(),
+                    "t" to com.shiyin.music.ui.Flight.t,
+                    "keyMatch" to (if (com.shiyin.music.ui.Flight.key == current.flightKey) 1f else 0f),
+                ),
+            )
+        }
+        // 2026-11-15 残留收口：Idle 一律不画 —— 落地/取消/打断后即使 showTitleFlyer
+        // 被竞态滞留，这里也画不出来（真机缺陷：专辑页残留小号专辑名黑字）。
+        if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&
+            showTitleFlyer && tgtTitle != null && srcTitleAnchor != null
+        ) {
             val isArtist = current.type == com.shiyin.music.ui.DetailType.Artist
             // 歌手页的歌曲列表/按钮被提到了共享 overlay（z=2）；文字飞行层若留在
             // 普通层会被它们盖住（用户看到“只有图片在动”）。
@@ -5800,7 +5825,9 @@ private fun DetailOverlayHost(
             }
         }
         val srcArtistAnchor = vm.artistAnchorOf(current.flightKey)
-        if (showArtistFlyer && tgtArtist != null && srcArtistAnchor != null) {
+        if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&
+            showArtistFlyer && tgtArtist != null && srcArtistAnchor != null
+        ) {
             Box {
                 TextFlyer(
                     label = "artist",
