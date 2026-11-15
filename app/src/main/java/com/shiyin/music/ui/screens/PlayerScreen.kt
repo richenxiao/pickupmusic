@@ -148,15 +148,10 @@ fun PlayerScreen(vm: MainViewModel) {
     // (morph 动画期间叠加=Slow UI 帧)。移进下方 Column 内容层(进度条消费点),
     // 重组作用域收窄到滚动内容 lambda;cover/transport 等可跳过子节点不重跑。
 
-    // v5.2 Bug6: the pull-down-to-dismiss gesture is now owned by the
-    // ModalBottomSheet wrapper (AppRoot) via Material3's Swipeable
-    // NestedScrollConnection. This PlayerScreen no longer needs its own
-    // dragOffset / dismissThreshold / detectVerticalDragGestures — removing
-    // the hand-rolled gesture arbitration that previously caused "drag area
-    // only at the top" + "jumps after threshold instead of follow finger".
-    // The sheet body's own verticalScroll now flows through the standard
-    // Modifier.nestedScroll connection Material3 wires up, so swiping up
-    // scrolls the lyrics and swiping down (from the top) dismisses the sheet.
+    // 2026-11-15：播放页改为主窗口内的覆盖层（AppRoot），不再有 ModalBottomSheet
+    // 包裹 ⇒ **下拉收起手势随之移除**；退出只走返回键/左上角按钮（AppRoot 的
+    // BackHandler → requestPlayerExit），播 220ms 下滑淡出。本组件仍不自己接管
+    // 纵向手势：封面/歌词的滚动走各自滚动容器，避免再次踩到手写拖拽仲裁。
     //
     // v5.2 hotfix: TWO nested verticalScrolls on the same scrollState was the
     // regression that made the player sheet unresponsive — the outer Column
@@ -217,7 +212,7 @@ fun PlayerScreen(vm: MainViewModel) {
             //（钳 0.5~2.0，不依赖设置开关）——内嵌封面本身可能是横版/竖版，旧版
             // FillWidth 会把它拉成"长长的"；极端比例超出钳制时用钳后槽 + Fit，
             // 两侧补**固定黑/白**（随主题，需求方明确不要取色填充——"取色反而不好看"）。
-            val art = rememberAlbumArt(track, 480.dp)
+            val art = rememberAlbumArt(track, com.shiyin.music.ui.components.ArtCache.AlbumCoverDp)
             val artRatio = CoverRatio.ratioOf(art?.width ?: 0, art?.height ?: 0)
             val slotRatio = CoverRatio.slotRatio(artRatio)
             val barColor = if (c.isDark) Color.Black else Color.White
@@ -255,7 +250,15 @@ fun PlayerScreen(vm: MainViewModel) {
                                 // 挂在 alpha 里侧时封面藏了、阴影还留在原位，成一个空心
                                 // 圆角框（用户 2026-11-14 截图）。
                                 .graphicsLayer {
-                                    alpha = if (vm.playerCoverHidden) 0f else 1f
+                                    val a = if (vm.playerCoverHidden) 0f else 1f
+                                    alpha = a
+                                    // 探针：飞行"同帧隐藏"判据 —— 起飞帧本封面必须为 0。
+                                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                        com.shiyin.music.ui.AnimProbe.record(
+                                            "player:coverAlpha",
+                                            mapOf("alpha" to a),
+                                        )
+                                    }
                                 }
                                 .shadowLg(RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp))

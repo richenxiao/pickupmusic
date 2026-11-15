@@ -280,10 +280,17 @@ fun AppRoot(vm: MainViewModel) {
         // main content
         // v1.2.0 #6: 各页面按页加 statusBarsPadding(首页/搜索/音乐库/设置等),歌手页(ArtistDetail)不加→
         // 写真铺到 y=0。Column 不加 top padding,彻底解耦:歌手页不受其他页高度影响(原条件 if 不重组)。
+        // 播放页覆盖层占屏期间：内容区让出系统导航栏留白、底栏不占位。
+        // 覆盖层与 tab 舞台同在 Column 里（飞行层要画在它之上），所以这两处必须
+        // 一起让位——否则歌词本的深色底会停在底栏那 64dp 之上（实测：底部一条
+        // 米色空带），且不可见的底栏仍会吃掉点击（在播放页上点到切 tab）。
+        // 判据与底栏淡入用同一个 playerChromeHidden：退出飞行落定前不让位回去，
+        // 避免飞行途中重排。
+        val playerChromeHidden = vm.playerOpen || vm.playerCoverHidden || vm.playerFlightFading
         Column(
             Modifier
                 .fillMaxSize()
-                .then(Modifier.navigationBarsPadding())
+                .then(if (playerChromeHidden) Modifier else Modifier.navigationBarsPadding())
                 // 不加 imePadding——它会随键盘把整个 Column(含 MiniPlayer/BottomNav)顶起,
                 // "搜索页弹键盘顶飞底部导航栏"的根源。键盘盖住底部导航即可;要避让键盘的
                 // 界面各自处理:AgentScreen 根 Column 自带 imePadding,播放 sheet 内容在
@@ -305,7 +312,9 @@ fun AppRoot(vm: MainViewModel) {
             // 拉侧边栏,其余时候互不干扰"的语义。
             val onHomePage = vm.tab == com.shiyin.music.Tab.Home &&
                 vm.albumKey == null && vm.artistKey == null && vm.plId == null && vm.folderKey == null &&
-                !vm.settingsOpen && !vm.recentOpen && !vm.statsOpen && !vm.updatesOpen && !vm.agentOpen
+                !vm.settingsOpen && !vm.recentOpen && !vm.statsOpen && !vm.updatesOpen && !vm.agentOpen &&
+                // 播放页覆盖层就在本手势 Box 里；不排除它的话，在播放页上右滑会拉开侧栏。
+                !vm.playerOpen
             val gestureBox = Modifier
                 .weight(1f)
                 .then(
@@ -487,6 +496,128 @@ fun AppRoot(vm: MainViewModel) {
                             DetailOverlayHost(vm, sharedScope, vm.tab)
                         }
                     }
+                    // ── 播放页：主窗口内的覆盖层（2026-11-15，第一批第 3 项）──────────
+                    // 不再用 Dialog/ModalBottomSheet。关键收益：播放页、详情层、飞行层同处
+                    // 一棵组合树 ⇒ 封面飞行层（renderInSharedTransitionScopeOverlay 落在
+                    // SharedTransitionLayout 的 overlay 里）天然画在播放页**之上**，
+                    // "同帧隐藏封面 + 起飞"才可能成立。旧实现里飞行层在主窗口、播放页在
+                    // 独立窗口，飞行体被 sheet 盖住，只能等 sheet 淡出才看得见（用户报的
+                    // 闪白/延迟）。层级（本 Box 内自下而上）：tab 舞台 → 详情层 →
+                    // 播放页(zIndex=1) → layout overlay（封面/文字飞行层）。
+                    // 播放页盖住底下仍开着的专辑页（从专辑页展开播放页的常见路径）。
+                    if (vm.playerOpen) {
+                        val scope2 = androidx.compose.runtime.rememberCoroutineScope()
+                        // 关闭动画：整页下滑 24dp + 淡出，落定后置 false（替代 sheet 的 hide）。
+                        val exitAnim = androidx.compose.runtime.remember {
+                            androidx.compose.animation.core.Animatable(0f)
+                        }
+                        fun closePlayerNow() {
+                            vm.playerOpen = false
+                            vm.sleepMenu = false
+                            vm.playerFlightFading = false
+                            vm.playerCoverHidden = false
+                        }
+                        // C：封面飞行一启动（playerCoverHidden）就淡出非封面内容；飞行层
+                        // 在播放页之上，封面本身同帧由飞行层接管。
+                        // 播放页→专辑：淡出接到统一时钟（与奶油底同一条曲线），覆盖层保留到
+                        // 封面飞行落定（Flight.t >= 1）才移出组合；其它关闭入口仍走 70ms 淡出。
+                        val sheetOnFlightClock = vm.playerCoverHidden &&
+                            !vm.playerReturnToExistingDetail && !vm.artistReturnFlight &&
+                            com.shiyin.music.ui.Flight.key != null
+                        val sheetFadeAnim by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = if (vm.playerCoverHidden && !sheetOnFlightClock) 0f else 1f,
+                            animationSpec = tween(
+                                (Motion.FlightMs * Motion.PlayerSheetContentFadeF).toInt(),
+                                easing = Motion.Standard,
+                            ),
+                            label = "playerOverlayFade",
+                        )
+                        val sheetFade: Float = if (sheetOnFlightClock) {
+                            (1f - com.shiyin.music.ui.Flight.sub(0f, Motion.EnterBgDurF)).coerceIn(0f, 1f)
+                        } else {
+                            sheetFadeAnim
+                        }
+                        androidx.compose.runtime.LaunchedEffect(sheetFade, sheetOnFlightClock) {
+                            com.shiyin.music.ui.Diag.d(
+                                "FlyDebug",
+                                "playerOverlay fade=$sheetFade coverHidden=${vm.playerCoverHidden} flightClock=$sheetOnFlightClock",
+                            )
+                            if (vm.playerCoverHidden && sheetFade <= 0.001f && !sheetOnFlightClock) {
+                                com.shiyin.music.ui.Diag.d("FlyDebug", "playerOverlay CLOSE")
+                                closePlayerNow()
+                            }
+                        }
+                        androidx.compose.runtime.LaunchedEffect(sheetOnFlightClock) {
+                            if (!sheetOnFlightClock) return@LaunchedEffect
+                            androidx.compose.runtime.snapshotFlow {
+                                com.shiyin.music.ui.Flight.t
+                            }.first { it >= 1f }
+                            if (vm.playerCoverHidden) {
+                                com.shiyin.music.ui.Diag.d("FlyDebug", "playerOverlay CLOSE landed")
+                                closePlayerNow()
+                            }
+                        }
+                        // 返回键/关闭入口统一走这里：先播关闭动画，落定才置 false。
+                        // （RootBackHandler 调 vm.requestPlayerExit() 也落到这里。）
+                        androidx.compose.runtime.SideEffect {
+                            vm.playerExitRequest = {
+                                scope2.launch {
+                                    exitAnim.animateTo(1f, tween(220, easing = Motion.Standard))
+                                    closePlayerNow()
+                                }
+                            }
+                        }
+                        androidx.compose.runtime.DisposableEffect(Unit) {
+                            onDispose { if (vm.playerExitRequest != null) vm.playerExitRequest = null }
+                        }
+                        // 返回键：播放页在主窗口组合，手势返回由这里逐级分派
+                        //（歌词本 → 二级面板 → 关闭播放页）。队列 sheet 是独立窗口、自带返回。
+                        BackHandler {
+                            when {
+                                vm.lyricsOn -> vm.requestLyricsExit()
+                                vm.pMenuView != null -> vm.pMenuView =
+                                    if (vm.pMenuView == "timer-custom") "timer"
+                                    else if (vm.pMenuView == "timer" || vm.pMenuView == "speed" ||
+                                        vm.pMenuView == "key" || vm.pMenuView == "karaoke") "root"
+                                    else null
+                                vm.sleepMenu -> vm.sleepMenu = false
+                                else -> vm.requestPlayerExit()
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                // 抬到详情层之上；飞行层在 layout overlay，仍更高。
+                                .zIndex(1f)
+                                .graphicsLayer {
+                                    val e = exitAnim.value
+                                    alpha = sheetFade * (1f - e)
+                                    translationY = e * 24.dp.toPx()
+                                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                        com.shiyin.music.ui.AnimProbe.record(
+                                            "player:overlay",
+                                            mapOf(
+                                                "alpha" to alpha,
+                                                "exit" to e,
+                                                "fade" to sheetFade,
+                                            ),
+                                        )
+                                    }
+                                }
+                                // 播放页自带不透明底；这层兜住 track 为空时的空白。
+                                .background(c.bg)
+                        ) {
+                            PlayerScreen(vm)
+                            // 歌词本：同窗口 overlay，后组合者居上盖住 PlayerScreen。
+                            if (vm.lyricsOn) {
+                                com.shiyin.music.ui.screens.LyricsMorphOverlay(
+                                    vm, vm.morph, interactive = true,
+                                )
+                            }
+                            // 播放页/歌词本上也要看得见提示（ToastHost 原挂在主窗口）。
+                            ToastHost(vm)
+                        }
+                    }
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
                 }       // ← SharedTransitionLayout
             }
@@ -502,9 +633,17 @@ fun AppRoot(vm: MainViewModel) {
                     enter = androidx.compose.animation.slideInVertically(
                         animationSpec = tween(250, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
                     ) { it } + androidx.compose.animation.fadeIn(tween(200)),
-                    exit = androidx.compose.animation.slideOutVertically(
-                        animationSpec = tween(200, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
-                    ) { it } + androidx.compose.animation.fadeOut(tween(150)),
+                    exit = if (vm.playerOpen) {
+                        // 播放页现在是主窗口内的覆盖层：MiniPlayer 是 Column 的后继兄弟，
+                        // z 序在覆盖层**之上**，退场动画那 200ms 会直接压在播放页的
+                        // 传输键上（实测帧：播放页刚打开、mini 卡片盖住播放键）。
+                        // 播放页打开时瞬时撤掉；其它隐藏原因仍走下移动画。
+                        androidx.compose.animation.ExitTransition.None
+                    } else {
+                        androidx.compose.animation.slideOutVertically(
+                            animationSpec = tween(200, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
+                        ) { it } + androidx.compose.animation.fadeOut(tween(150))
+                    },
                 ) {
                     if (cur != null) MiniPlayer(vm, cur)
                 }
@@ -518,10 +657,8 @@ fun AppRoot(vm: MainViewModel) {
                 // 不能只看 !vm.playerOpen：sheet 撤出组合的那一刻退出动画往往还没收尾
                 // （Path A：封面还在飞）。所以再把两条仍在跑的信号并进来。
                 //
-                // 只用 alpha 门控、**不动布局**：直接增删组合会让内容区高度在收尾那一帧
-                // 跳 64dp。隐藏是瞬时的（当帧生效，sheet 本来盖着），恢复才做 180ms 淡入。
-                val playerChromeHidden =
-                    vm.playerOpen || vm.playerCoverHidden || vm.playerFlightFading
+                // 只用 alpha 门控恢复（180ms 淡入）；隐藏期整块不组合——覆盖层已占满整窗，
+                // 透明但仍可点的底栏会吃掉播放页底部的点击。
                 val navChromeAlpha by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (playerChromeHidden) 0f else 1f,
                     animationSpec = androidx.compose.animation.core.tween(
@@ -530,7 +667,7 @@ fun AppRoot(vm: MainViewModel) {
                     label = "bottomNavChrome",
                 )
                 Box(Modifier.graphicsLayer { alpha = navChromeAlpha }) {
-                    BottomNav(vm)
+                    if (!playerChromeHidden) BottomNav(vm)
                 }
             }
         }
@@ -595,250 +732,6 @@ fun AppRoot(vm: MainViewModel) {
 
         // v4.3: single-track edit dialog target (set from the track ⋮ menu)
         var trackEditFor by rememberSaveable { mutableStateOf<Long?>(null) }
-        // v5.2 Bug6: the fullscreen player is now rendered via ModalBottomSheet,
-        // which Material3 implements with a Swipeable NestedScrollConnection.
-        // That gives us, out-of-the-box:
-        //   • drag-by-touch anywhere on the sheet (not just a 44dp top strip),
-        //   • 1:1 finger-following during the drag (the Swipeable state reads
-        //     every onPreUp and offsets the sheet's translationY continuously),
-        //   • Spotify-like settle when released (spring to nearest anchor),
-        //   • the underlying tab content visible through the sheet while it
-        //     slides (we use scrim=Transparent and let the PlayerScreen body
-        //     itself paint the player UI on top of a transparent overlay).
-        // The previous hand-rolled detectVerticalDragGestures + Animatable was
-        // this project's most regression-prone area — replacing it with the
-        // official Material3 sheet removes that surface entirely.
-        if (vm.playerOpen) {
-            // v5.2 hotfix 2: removed the `confirmValueChange = { it != Hidden }`
-            // gate — it permanently blocked the sheet from EVER reaching the
-            // Hidden state, locking the sheet open on user drag.
-            //
-            // v5.2 hotfix 3: the previous LaunchedEffect here had a deadlier
-            // bug — it closed the player as soon as currentValue == Hidden,
-            // but `rememberModalBottomSheetState` initializes currentValue to
-            // Hidden. So on FIRST composition the LaunchedEffect fired
-            // immediately, set `vm.playerOpen = false`, and ModalBottomSheet's
-            // own internal LaunchedEffect (which would call `sheetState.show()`
-            // to expand the sheet) was torn down before it could run — the
-            // sheet never got a chance to appear. That was the "MiniPlayer
-            // 点击没反应" bug. The fix: only honour the Hidden → close path
-            // AFTER the sheet has actually been visible at least once this
-            // session (sheetState.isVisible went true), so the initial Hidden
-            // state doesn't pull the rug out.
-            // v23 修复(报告B 实锤根因 —— sheet 抢收起手势):
-            // material3 1.3.2 的 ModalBottomSheet 有**两条彼此独立**的收起通道:
-            //   ① PullGate 闸门(歌词本自己的下拉,经 morph collapse);
-            //   ② sheet 自身的拖拽 —— ModalBottomSheetContent 上挂了 anchoredDraggable
-            //      (`onDragStopped = settleToDismiss`)与
-            //      ConsumeSwipeWithinBottomSheetBoundsNestedScrollConnection(`onFling =
-            //      settleToDismiss`),而 settleToDismiss = { scope.launch { settle(it) }
-            //      .invokeOnCompletion { if (!isVisible) onDismissRequest() } }。
-            // 歌词区下拉时若闸门判定"不该收起"(起手不在顶 → dragging 恒 false)而放行
-            // 事件,②会接管这次下拉、把 sheet 拖到 Hidden,进而直接调 onDismissRequest
-            // (实测 BackDebug 日志:闸门 dragging=false、UP "no collapse" 之后 ~300ms
-            // sheet onDismissRequest 触发 —— 正是这条)。
-            // 修法:打在 AnchoredDraggableState **唯一的仲裁点** confirmValueChange 上
-            // (settle() 与 anchoredDrag() 都要过它:前者否决则回滚到原状态,后者否决则
-            // 不执行 dragTo)。产品规则:歌词本打开时 sheet 不允许进入 Hidden —— 收起
-            // 歌词本只能走闸门那条路径。歌词本关闭时一切照旧(拖拽关播放页不受影响)。
-            //
-            // ⚠️ 必须用 remember 固定 lambda 实例:rememberModalBottomSheetState 内部是
-            // rememberSaveable(..., confirmValueChange, ...),lambda 是 **key** —— 每次
-            // 重组换新实例会让 SheetState 被重建(initialValue=Hidden),播放页当场自闭。
-            // 无捕获的默认值 `{ true }` 是 Kotlin 单例所以此前侥幸成立。
-            val allowSheetHidden = androidx.compose.runtime.remember {
-                { value: androidx.compose.material3.SheetValue ->
-                    !(value == androidx.compose.material3.SheetValue.Hidden && vm.lyricsOn)
-                }
-            }
-            val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
-                skipPartiallyExpanded = true,
-                confirmValueChange = allowSheetHidden,
-            )
-            // v1.3.x bug① 修复:hide 请求的协程作用域(sheet 内容注入的
-            // playerExitRequest 用;lyricsOn 时 overlay 的 scope 已卸载,这里常驻)。
-            val scope2 = androidx.compose.runtime.rememberCoroutineScope()
-            // C：sheet 只在飞行层放好（playerCoverHidden）后开始淡出非封面内容；
-            // 封面本身由 PlayerScreen 同帧隐藏，飞行立即开始，不再等淡完。
-            //
-            // 2026-11-15（用户：播放页→专辑整段"闪白"）：
-            //  旧行为 = 飞行一开始就 70ms（FlightMs×0.14）把 sheet 内容与容器淡光并销毁窗口；
-            //  而专辑页奶油底要 250ms 才铺满 ⇒ 中间 0.2–0.4s 屏幕上是"源页 + 半透明奶油"，
-            //  相对原本的深色播放页就是一次亮闪。
-            //  现在**播放页→专辑**这条入口把 sheet 的淡出接到统一时钟：
-            //  与奶油底同一条曲线（1 - sub(0, EnterBgDurF)），窗口保留到封面飞行落定
-            //  （Flight.t >= 1）才销毁。反向入口（→已开着的专辑）没有 Flight 在跑，
-            //  仍走原来的 70ms 淡出与立即关闭。
-            val sheetOnFlightClock = vm.playerCoverHidden &&
-                !vm.playerReturnToExistingDetail && !vm.artistReturnFlight &&
-                com.shiyin.music.ui.Flight.key != null
-            val sheetFadeAnim by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (vm.playerCoverHidden && !sheetOnFlightClock) 0f else 1f,
-                animationSpec = tween(
-                    (Motion.FlightMs * Motion.PlayerSheetContentFadeF).toInt(),
-                    easing = Motion.Standard,
-                ),
-                label = "playerSheetFade",
-            )
-            val sheetFade: Float = if (sheetOnFlightClock) {
-                (1f - com.shiyin.music.ui.Flight.sub(0f, Motion.EnterBgDurF)).coerceIn(0f, 1f)
-            } else {
-                sheetFadeAnim
-            }
-            LaunchedEffect(sheetFade, sheetOnFlightClock) {
-                com.shiyin.music.ui.Diag.d("FlyDebug", "sheetFade=$sheetFade coverHidden=${vm.playerCoverHidden} flightClock=$sheetOnFlightClock")
-                // 统一时钟模式：淡到 0 也不关，等飞行落定（见下面的 effect）。
-                if (vm.playerCoverHidden && sheetFade <= 0.001f && !sheetOnFlightClock) {
-                    com.shiyin.music.ui.Diag.d("FlyDebug", "sheet CLOSE")
-                    vm.playerOpen = false
-                    vm.playerFlightFading = false
-                    vm.playerCoverHidden = false
-                }
-            }
-            // 窗口生命周期 = 封面飞行：落定那一帧才销毁 sheet 窗口。
-            LaunchedEffect(sheetOnFlightClock) {
-                if (!sheetOnFlightClock) return@LaunchedEffect
-                androidx.compose.runtime.snapshotFlow {
-                    com.shiyin.music.ui.Flight.t
-                }.first { it >= 1f }
-                if (vm.playerCoverHidden) {
-                    com.shiyin.music.ui.Diag.d("FlyDebug", "sheet CLOSE landed")
-                    vm.playerOpen = false
-                    vm.playerFlightFading = false
-                    vm.playerCoverHidden = false
-                }
-            }
-            var sheetHasBeenVisible by androidx.compose.runtime.remember { mutableStateOf(false) }
-            androidx.compose.runtime.LaunchedEffect(sheetState.currentValue, sheetState.isVisible) {
-                if (sheetState.isVisible) sheetHasBeenVisible = true
-                // Only honour the dismiss once the sheet has actually been shown
-                // (so the initial Hidden seed doesn't immediately close it).
-                if (sheetHasBeenVisible && sheetState.currentValue == androidx.compose.material3.SheetValue.Hidden && vm.playerOpen) {
-                    vm.playerOpen = false
-                    vm.sleepMenu = false
-                }
-            }
-            androidx.compose.material3.ModalBottomSheet(
-                onDismissRequest = {
-                    // ⚠️ 诊断日志(#62)：如果手势返回没触发上面的 BackHandler、直接到这里，
-                    // 说明 sheet 的 onDismissRequest 抢先消费了手势事件。
-                    android.util.Log.d("BackDebug", "触发：sheet onDismissRequest (lyricsOn=${vm.lyricsOn} qSheet=${vm.qSheetOpen} pMenu=${vm.pMenuView})")
-                    // v5.2 #44: 兜底——overlay 开着时只关 overlay（逐级返回），否则退播放页。
-                    // v1.3.x morph P1(§3.6-1):lyricsOn 分支改走收起动画(requestLyricsExit
-                    // → morph collapse),不再直接置 false 瞬间消失。
-                    when {
-                        vm.lyricsOn -> vm.requestLyricsExit()
-                        vm.qSheetOpen -> { vm.qSheetOpen = false; vm.qEdit = false }
-                        vm.pMenuView != null -> vm.pMenuView = if (vm.pMenuView == "timer-custom") "timer" else if (vm.pMenuView == "timer" || vm.pMenuView == "speed" || vm.pMenuView == "key" || vm.pMenuView == "karaoke") "root" else null
-                        else -> { vm.playerOpen = false; vm.sleepMenu = false }
-                    }
-                },
-                sheetState = sheetState,
-                modifier = Modifier.fillMaxHeight(),
-                // dragHandle=null keeps the top row (返回 / 三点菜单) as the
-                // only chrome at the very top — the user explicitly didn't
-                // want an extra drag-strip above that row.
-                dragHandle = null,
-                // v1.3.x bug① 修复(诊断报告路径①):关掉 material3 在 sheet 窗口注册的
-                // 返回回调。开 enableOnBackInvokedCallback 后系统手势先命中它→
-                // material 自己把 sheet hide→hotfix-3 置 playerOpen=false→整页掉首页,
-                // RootBackHandler 的 lyricsOn 分支永远轮不到。关掉后手势由 content 内
-                // 新增的 BackHandler(注册在 sheet Dialog 窗口的 dispatcher)接住逐级
-                // 分派:歌词开→收起动画;歌词关→requestPlayerExit 播下滑动画(不再瞬
-                // 间消失)。RootBackHandler(主 Activity 窗口)保留作 sheet 外层安全网。
-                properties = androidx.compose.material3.ModalBottomSheetProperties(
-                    shouldDismissOnBackPress = false,
-                ),
-                // scrim transparent so the underlying tab content is visible
-                // while the sheet slides down (matches Spotify's behaviour).
-                scrimColor = Color.Transparent,
-                containerColor = if (vm.playerCoverHidden) c.bg.copy(alpha = sheetFade) else c.bg,
-                shape = RoundedCornerShape(0.dp),
-                // v5.2: material3 1.3.2 ModalBottomSheet 默认 contentWindowInsets 会在内容
-                // 底部留一块由 containerColor(c.bg) 填充的导航栏 inset 区——即"单独覆盖内容
-                // 的底部背景空白带"把歌词预览卡顶高。置零它，系统栏改由 PlayerScreen 自己用
-                // statusBarsPadding/navigationBarsPadding 处理，背景连续填充、无单独覆盖层。
-                contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-                // ModalBottomSheet's gestures are always on in 1.7.1 (the
-                // swipe-to-dismiss comes from the internal Swipeable
-                // NestedScrollConnection). The sheet body itself never sees
-                // the gesture — the internal verticalScroll wins on
-                // up-scroll which is what we want for the lyrics view.
-            ) {
-                // v1.3.x bug① 修复:RootBackHandler(主窗口)拿不到本组合作用域的
-                // sheetState,注入 hide 请求——歌词关着时系统手势关播放页改播下滑动画
-                // (不再瞬间消失),hide 完成由既有 hotfix-3(currentValue==Hidden→
-                // playerOpen=false)收尾。同 LyricsMorphOverlay 注入 lyricsExitRequest
-                // 模式;sheet 卸载时清空,VM 侧兜底直接关,防 requestPlayerExit 空窗口。
-                androidx.compose.runtime.SideEffect {
-                    vm.playerExitRequest = { scope2.launch { sheetState.hide() } }
-                }
-                androidx.compose.runtime.DisposableEffect(Unit) {
-                    onDispose { if (vm.playerExitRequest != null) vm.playerExitRequest = null }
-                }
-                // v1.3.x bug① 修复(诊断报告路径①):sheet 窗口内的返回分派器。本
-                // BackHandler 组合在 ModalBottomSheet 的 content 里=注册在 sheet
-                // Dialog 窗口的 ComponentDialog dispatcher 上——shouldDismissOnBackPress
-                // =false 关掉 material 窗口回调后,系统手势(焦点在 sheet 窗口)由此
-                // 接住(API33+ 经 androidx 桥接注册到 dialog window 的
-                // OnBackInvokedDispatcher;旧路径 legacy 兜底同样进 ComponentDialog
-                // 的 dispatcher),逐级分派同 onDismissRequest 既有链:歌词开→收起
-                // morph 动画;菜单/睡眠面板→只关面板;否则→requestPlayerExit 播
-                // hide 下滑动画。注意 RootBackHandler 在主 Activity 窗口,焦点在
-                // sheet Dialog 时收不到手势——不能只靠它,必须在此处接管。队列
-                // (qSheetOpen)是独立窗口、自带返回处理,不入此链。
-                BackHandler {
-                    when {
-                        vm.lyricsOn -> vm.requestLyricsExit()
-                        vm.pMenuView != null -> vm.pMenuView = if (vm.pMenuView == "timer-custom") "timer" else if (vm.pMenuView == "timer" || vm.pMenuView == "speed" || vm.pMenuView == "key" || vm.pMenuView == "karaoke") "root" else null
-                        vm.sleepMenu -> vm.sleepMenu = false
-                        else -> vm.requestPlayerExit()
-                    }
-                }
-                // v5.2: 二级 overlay（三点菜单 / 播放队列 / 歌词本）必须和 PlayerScreen
-                // 在同一个 popup 窗口里——ModalBottomSheet 是独立 Popup，原先这些 overlay
-                // 留在主合成树会被它压在下面、点不到且渲染在“第二面”。移进 content 后它们
-                // 盖在 PlayerScreen 之上、可正常打开。Box(fillMaxHeight) 让 overlay 的
-                // fillMaxSize/scrim 对齐整页。
-                Box(
-                    Modifier.fillMaxHeight().graphicsLayer {
-                        alpha = sheetFade
-                    }
-                ) {
-                    PlayerScreen(vm)
-                    // v1.3.3: PlayerMenuSheet / QueueSheet 从这里迁出——原先它们与
-                    // PlayerScreen 同窗口叠加，拖拽经 sheet 根的 anchoredDraggable、
-                    // 返回经 sheet window 的 dispatcher 都会作用到整个播放页（开着队列
-                    // 时下拉/返回退的是播放页本身）。改声明为播放 sheet 之后的独立
-                    // ModalBottomSheet（同全屏歌词本的"后建窗口居上"模式），手势/返回
-                    // 落在各自 window 上，只收弹层、播放页不动。
-                    // v1.3.x morph P1(设计文档 §3.1):歌词本从独立 Dialog 改为同窗口
-                    // overlay——后组居上盖在 PlayerScreen 之上;容器形变/进出动画全部
-                    // 在 LyricsMorphOverlay 内(单一 progress 驱动)。lyricsOn=false 时
-                    // 整层不组合,零常驻开销。
-                    //
-                    // v1.3.x 预组合(预热挂载)已回退:实测退出歌词本后预热态 overlay 仍
-                    // 挂载、触摸被拦截 → 点卡片进不去。赌的"interactive=false 整页零命中
-                    // 测试"站不住(LazyColumn userScrollEnabled=false 仍参与命中,或另有
-                    // pointerInput 残留)。改回纯 lyricsOn 门:打开即现场组合(fallback 路径,
-                    // 1 帧延迟隔离突发),功能可用优先于帧率优化。interactive 参数化与 morph/
-                    // 振假名修复保留,预热后续重新评估(需先把命中测试穿透在装机验证坐实)。
-                    if (vm.lyricsOn) {
-                        // v1.3.x 状态收敛:morph 状态由 VM 常驻持有(跨开关周期),
-                        // 不再每次打开 remember 新建——cardBounds/progress 不再从
-                        // null/0 重新起步,首帧死层/闪屏类时序坑从结构上消失。
-                        com.shiyin.music.ui.screens.LyricsMorphOverlay(vm, vm.morph, interactive = true)
-                    }
-                    // v1.3.11: **播放页/歌词本上也要看得见提示**。
-                    // ToastHost 原先只挂在主窗口(AppRoot:750),而 ModalBottomSheet 是**独立窗口**
-                    // —— 播放页与歌词本上的任何提示都被它压在下面。真机实测症状:"点翻译按钮
-                    // 转圈,没返回就直接停止动画、回到没按过的样式,而且**没有报错**"
-                    // (代码确实调了 showToast,但那个 toast 渲染在歌词本下面,根本看不见)。
-                    ToastHost(vm)
-                }
-            }
-        }
-
         // v1.3.3 播放队列:独立 ModalBottomSheet(声明在播放 sheet 之后→后建窗口居上,
         // scrim 盖住播放页)。下拉/返回落在队列自己的 window:只收队列;队列收起后
         // 下拉/返回才轮到播放 sheet。沿用 v5.2 hotfix 3 的 sheetHasBeenVisible 闸门
@@ -1373,9 +1266,9 @@ private fun RootBackHandler(vm: MainViewModel) {
             // 到 0 才置 lyricsOn=false,同"动画完再销毁"模式)。
             vm.lyricsOn -> vm.requestLyricsExit()
             vm.sleepMenu -> vm.sleepMenu = false
-            // v1.3.x bug① 修复(与 sheet 的 shouldDismissOnBackPress=false 同一改动):
-            // 歌词关着时的系统返回关播放页,现在走 requestPlayerExit——sheetState.hide()
-            // 播下滑动画,hotfix-3(currentValue==Hidden)收尾置 playerOpen=false。
+            // 歌词关着时的系统返回关播放页,走 requestPlayerExit——播放页覆盖层自己的
+            // BackHandler 先接住（逐级：歌词→二级面板→关闭）；这里作外层兜底，
+            // 同样是"先播关闭动画、落定置 playerOpen=false"。
             // 原来直接置 false 是因为 sheet 窗口自己的返回回调抢走了手势、这里只作
             // 罕见兜底;返回回调穿透后这里成为主路径,必须补回动画,否则"播放页退出
             // 瞬间消失"只是换了个地方错。
@@ -5065,7 +4958,7 @@ private fun DetailOverlayHost(
         else -> null
     }
     val flyArt = if (flyCoverTrack != null) {
-        com.shiyin.music.ui.components.rememberAlbumArt(flyCoverTrack, 320.dp)
+        com.shiyin.music.ui.components.rememberAlbumArt(flyCoverTrack, com.shiyin.music.ui.components.ArtCache.AlbumCoverDp)
     } else null
     // 歌手写真：与详情页用**同一个 URL、同一个尺寸**取图（详情页是 360dp），
     // 这样 `rememberCandidateArt` 的首帧同步内存命中与详情页一致 —— 飞行第一帧就有位图，

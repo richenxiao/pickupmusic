@@ -224,6 +224,15 @@ object ArtCache {
      *  (孤立单曲/合集用,避免同 albumId 或 albumId=0 的封面互相覆盖)。 */
     enum class CoverScope { AUTO, TRACK }
 
+    /**
+     * 大封面（播放页 / 专辑详情 / 飞行层）的**统一取图尺寸**。
+     *
+     * 三者是同一张封面的三个出口：尺寸桶不同 ⇒ 缓存键不同 ⇒ 各自解码一份位图，
+     * 飞行交接时会出现分辨率/颜色微跳（播放页 480 桶 vs 详情 320 桶）。
+     * 统一到同一个桶后，[getCachedAnySize] 命中的就是**同一张位图**。
+     */
+    val AlbumCoverDp = 480.dp
+
     /** v1.2.1: load() 的 fetch 体(custom cover → 内嵌 → iTunes 兜底 + 缓存写入),抽出供重入保护 owner 调用。
      *  v1.2.2: 开头磁盘读优先(曾经获取过就永久本地可读,断网也能显示);任一路径成功拿图都统一落盘
      *  (writeAlbum 专辑级 / writeTrack 曲目级,视 coverScope),不再只落在 iTunes 下载末尾。 */

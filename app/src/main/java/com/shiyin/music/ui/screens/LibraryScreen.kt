@@ -1740,7 +1740,7 @@ internal fun AlbumDetail(
             }
             // 播放页入口：详情大封面跟随来源曲目（合集/albumId≤0 两端同图）。
             val coverTrack = overlay?.coverTrackId?.let { vm.trackById(it) } ?: first
-            val artState = rememberAlbumArtState(coverTrack, 320.dp)
+            val artState = rememberAlbumArtState(coverTrack, com.shiyin.music.ui.components.ArtCache.AlbumCoverDp)
             // 落地时位图还没就绪：复用飞行层持有的同一张位图（同一个 ArtCache，
             // 任意尺寸桶），绝不先画一张白底占位（任务 A 要求 4）。
             val art = artState.art
