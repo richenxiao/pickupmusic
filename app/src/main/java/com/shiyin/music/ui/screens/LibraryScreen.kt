@@ -1247,13 +1247,11 @@ internal fun PlaylistDetail(
                                         )
                                 else Modifier
                             )
-                            // 飞行接管期间阴影也不画（落地后恢复；静态观感不变）。
-                            // 「我的喜欢」例外：落地后也**不要**阴影（用户 2026-11-14）——
-                            // 它是一张平铺的固定插画，投影与另外三处入口的观感不一致。
-                            .then(
-                                if (overlay?.coverHidden == true || isHeartPl) Modifier
-                                else Modifier.shadowLg(RoundedCornerShape(16.dp))
-                            )
+                            // 2026-11-15：歌单页封面**全程不画阴影**（用户拍板）：拼图/自定义
+                            // 封面与大阴影的观感不一致，飞行期间与落地后都保持无影；静态
+                            // 观感与列表入口因此统一。（旧逻辑只在飞行接管期间 +「我的喜欢」
+                            // 去影，落地后其余歌单会补回 shadowLg。）
+
                             .clip(RoundedCornerShape(16.dp))
                             // 2026-11-13：与专辑页同一口径 —— 飞行层接管期间槽底背景必须透明。
                             // 只 alpha=0 挡不住绕过 graphicsLayer 的绘制路径（共享元素 overlay

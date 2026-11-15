@@ -5746,19 +5746,52 @@ private fun DetailOverlayHost(
                                     ),
                                 )
                             } else {
+                                // 2026-11-15：统一 ContentScale.Crop 口径 —— 位图按槽位
+                                // 宽高比**中心裁切**后铺满，不再直接拉伸。歌单拼图在 1–2
+                                // 张时每片是 2:1 的竖切片，旧实现把方形位图拉进 2:1 槽位
+                                // （用户："飞行被压扁"）。两端列表/详情都是 Image(Crop)，
+                                // 飞行层裁而不拉才与两端一致（方形槽位时裁切是无操作）。
                                 for ((bmp, frac) in flyTiles) {
                                     val tl = fl + (fr - fl) * frac.left
                                     val tt = ft + (fb - ft) * frac.top
                                     val tr = fl + (fr - fl) * frac.right
                                     val tb = ft + (fb - ft) * frac.bottom
+                                    val slotW = (tr - tl).coerceAtLeast(1f)
+                                    val slotH = (tb - tt).coerceAtLeast(1f)
+                                    val slotAspect = slotW / slotH
+                                    val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
+                                    val cropW: Int
+                                    val cropH: Int
+                                    if (bmpAspect > slotAspect) {
+                                        cropH = bmp.height
+                                        cropW = (bmp.height * slotAspect).roundToInt().coerceAtLeast(1)
+                                    } else {
+                                        cropW = bmp.width
+                                        cropH = (bmp.width / slotAspect).roundToInt().coerceAtLeast(1)
+                                    }
+                                    if (com.shiyin.music.ui.AnimProbe.enabled && flyTiles.size > 1) {
+                                        // 歌单拼图裁切口径探针：槽位宽高比 vs 裁切后宽高比
+                                        // 必须逐帧一致（不等 = 拉伸压扁）。
+                                        com.shiyin.music.ui.AnimProbe.record(
+                                            "flight:tile",
+                                            mapOf(
+                                                "slotAspect" to slotAspect,
+                                                "cropAspect" to (cropW.toFloat() / cropH.toFloat()),
+                                                "slotW" to slotW, "slotH" to slotH,
+                                            ),
+                                        )
+                                    }
                                     drawImage(
                                         image = bmp,
-                                        srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                        srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                        srcOffset = androidx.compose.ui.unit.IntOffset(
+                                            (bmp.width - cropW) / 2,
+                                            (bmp.height - cropH) / 2,
+                                        ),
+                                        srcSize = androidx.compose.ui.unit.IntSize(cropW, cropH),
                                         dstOffset = androidx.compose.ui.unit.IntOffset(tl.roundToInt(), tt.roundToInt()),
                                         dstSize = androidx.compose.ui.unit.IntSize(
-                                            (tr - tl).roundToInt().coerceAtLeast(1),
-                                            (tb - tt).roundToInt().coerceAtLeast(1),
+                                            slotW.roundToInt().coerceAtLeast(1),
+                                            slotH.roundToInt().coerceAtLeast(1),
                                         ),
                                     )
                                 }
