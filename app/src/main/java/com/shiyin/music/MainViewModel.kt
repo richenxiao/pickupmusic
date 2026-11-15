@@ -1396,13 +1396,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun artistNameAnchorKey(name: String, role: String) = "artist|${name.trim()}|$role"
 
-    fun putArtistNameAnchor(name: String, role: String, a: com.shiyin.music.ui.ArtistNameAnchor) {
+    fun putArtistNameAnchor(
+        name: String,
+        role: String,
+        a: com.shiyin.music.ui.ArtistNameAnchor,
+        owner: Any,
+    ) {
         val k = artistNameAnchorKey(name, role)
+        artistAnchorOwner[k] = owner
         if (artistNameAnchors[k] != a) artistNameAnchors[k] = a
     }
 
     fun artistNameAnchor(name: String, role: String): com.shiyin.music.ui.ArtistNameAnchor? =
         artistNameAnchors[artistNameAnchorKey(name, role)]
+
+    // 同一角色可能被两个页面实例同时持有（返回交接时"底层实例 + 前台实例"并存一瞬）。
+    // 不按引用计数、按**最后写入的实例**判定：注销时只有当前锚点仍归自己才删。
+    // 引用计数的坑：旧实例后走会先把新实例刚登记的锚点删掉（实测：播放页→歌手页
+    // 从专辑页进入时，专辑页名字锚点恒为 null，退出不飞）。
+    private val artistAnchorOwner = HashMap<String, Any>()
+
+    /**
+     * 页面离开组合 / 名字退场时注销锚点：只删自己登记的那一份。
+     * 陈旧坐标会让"播放页已收起 → 返回"的飞行落在空白处。
+     */
+    fun dropArtistNameAnchor(name: String, role: String, owner: Any) {
+        val k = artistNameAnchorKey(name, role)
+        if (artistAnchorOwner[k] === owner) {
+            artistAnchorOwner.remove(k)
+            artistNameAnchors.remove(k)
+        }
+    }
+
+    /**
+     * 播放页入口的起点快照：`goArtistOf` 会在同一帧把播放页关掉，播放页的锚点随即
+     * 注销——进入飞行的起点必须在关闭**之前**取走。
+     */
+    var pendingArtistNameSrc: Pair<String, com.shiyin.music.ui.ArtistNameAnchor>? = null
+
+    /** 进入方向：优先当前页面的同角色锚点，播放页入口回落到关闭前的快照。 */
+    fun artistNameAnchorEntering(
+        name: String,
+        role: String,
+    ): com.shiyin.music.ui.ArtistNameAnchor? =
+        artistNameAnchor(name, role)
+            ?: pendingArtistNameSrc?.takeIf { it.first == name }?.second
+
+    /**
+     * 退出方向：只认**当前可见页面**上的同名锚点（专辑页优先，其次播放页）。
+     * 都找不到 = 不飞（由整层淡出接管）。
+     */
+    fun artistNameAnchorExiting(name: String): com.shiyin.music.ui.ArtistNameAnchor? =
+        artistNameAnchor(name, com.shiyin.music.ui.ArtistRole.Album)
+            ?: artistNameAnchor(name, com.shiyin.music.ui.ArtistRole.Player)
 
     // ── 播放页跨窗口封面飞行（P1）────────────────────────────────────────
     /** 播放页大封面在**屏幕坐标**下的矩形（由 PlayerScreen onGloballyPositioned 写入）。 */
@@ -9413,6 +9459,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun goArtistOf(id: Long, coverRect: androidx.compose.ui.geometry.Rect? = null) {
         val t = trackById(id) ?: return
         val artists = com.shiyin.music.data.MediaScanner.splitArtists(t.artist)
+        // 播放页入口：closeOverlays() 一执行播放页就离开组合、锚点随即注销，
+        // 进入飞行的起点必须在这一行**之前**取走。
+        if (coverRect != null && artists.size <= 1) {
+            val n = artists.firstOrNull() ?: t.artist
+            pendingArtistNameSrc = artistNameAnchor(n, com.shiyin.music.ui.ArtistRole.Player)
+                ?.let { n to it }
+        }
         // closeOverlays() 会把播放页关掉；返回落点由下文的"底层"决定（R3）。
         closeOverlays()
         if (artists.size <= 1) {

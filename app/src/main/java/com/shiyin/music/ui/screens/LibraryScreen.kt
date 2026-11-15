@@ -2028,6 +2028,7 @@ internal fun AlbumDetail(
                     (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 40.dp).toPx()
                 }
                 val artistLc = remember { intArrayOf(0) }
+                val artistLayout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
                 val artistBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
                 val artistShared = if (overlay != null) Modifier
                     .graphicsLayer {
@@ -2043,6 +2044,8 @@ internal fun AlbumDetail(
                                     "x" to artistBounds[0], "y" to artistBounds[1],
                                     "w" to artistBounds[2], "h" to artistBounds[3],
                                     "prefixLen" to artistPrefixLenNow.toFloat(),
+                                    // 2026-11-16 多创作者返回：飞行期间这一行是否被省略号截断。
+                                    "ell" to (if (artistLayout[0]?.isLineEllipsized(0) == true) 1f else 0f),
                                     // A4：盯"返回交接时的颜色与可见性"（飞行字终态色必须 == 这里的稳态色）
                                     "cr" to (artistColor.red * 255f),
                                     "cg" to (artistColor.green * 255f),
@@ -2081,8 +2084,21 @@ internal fun AlbumDetail(
                     vm.albumArtistSet(tracks).filter { it.isNotBlank() }
                         .ifEmpty { listOf(artistStr) }
                 }
-                val artistLayout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
                 val artistNodeBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
+                // 专辑页离开组合 ⇒ 注销本页登记的歌手名锚点。按**实例**判定归属：
+                // 返回交接时"底层实例 + 前台实例"并存一瞬，旧实例后走不能删掉新实例
+                // 刚登记的锚点（引用计数版本实测会把播放页→歌手页的专辑锚点删没）。
+                // owner 与 DisposableEffect 都只绑实例生命周期：若跟着名字列表重建，
+                // 名字一变就会"先注销、但布局没重跑 ⇒ 锚点永远回不来"（实测 PEA 红）。
+                val anchorOwner = remember { Any() }
+                val latestArtistNames = androidx.compose.runtime.rememberUpdatedState(albumArtistNames)
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    onDispose {
+                        latestArtistNames.value.forEach {
+                            vm.dropArtistNameAnchor(it, com.shiyin.music.ui.ArtistRole.Album, anchorOwner)
+                        }
+                    }
+                }
                 val artistNamesReg = object {
                     fun run() {
                         val tl = artistLayout[0] ?: return
@@ -2101,17 +2117,17 @@ internal fun AlbumDetail(
                             val t = artistNodeBounds[1] + minOf(bf.top, bl.top)
                             val r = artistNodeBounds[0] + maxOf(bf.right, bl.right)
                             val btm = artistNodeBounds[1] + maxOf(bf.bottom, bl.bottom)
+                            val anchor = com.shiyin.music.ui.ArtistNameAnchor(
+                                rect = androidx.compose.ui.geometry.Rect(l, t, r, btm),
+                                fontSizeSp = 16f,
+                                color = c.a700,
+                                weight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                lineHeightSp = null,
+                                maxLines = 1,
+                                availWidthPx = artistAvailWidth,
+                            )
                             vm.putArtistNameAnchor(
-                                n, com.shiyin.music.ui.ArtistRole.Album,
-                                com.shiyin.music.ui.ArtistNameAnchor(
-                                    rect = androidx.compose.ui.geometry.Rect(l, t, r, btm),
-                                    fontSizeSp = 16f,
-                                    color = c.a700,
-                                    weight = androidx.compose.ui.text.font.FontWeight.Medium,
-                                    lineHeightSp = null,
-                                    maxLines = 1,
-                                    availWidthPx = artistAvailWidth,
-                                ),
+                                n, com.shiyin.music.ui.ArtistRole.Album, anchor, anchorOwner,
                             )
                         }
                     }
@@ -2152,10 +2168,19 @@ internal fun AlbumDetail(
                 else Modifier
                 // 歌手名正在飞（home 卡片）：不能套 Staggered 的位移，否则
                 // onGloballyPositioned 的终点锚点会跟着 22dp 上浮动画漂移。
-                val artistLabel: @Composable () -> Unit = {
-                    Text(
-                        if (af == null) androidx.compose.ui.text.AnnotatedString(artistStr)
-                        else androidx.compose.ui.text.AnnotatedString.Builder(artistStr).apply {
+                // 2026-11-15：多创作者专辑返回时，只把**正在飞的那一位**画成透明，
+                // 同页其他名字保持原样（整行隐藏会让未飞的名字在落地帧突然弹出）。
+                val artistMaskRange = remember(artistStr, overlay?.artistMaskName) {
+                    val mn = overlay?.artistMaskName ?: return@remember null
+                    if (mn.isBlank()) return@remember null
+                    val i = artistStr.indexOf(mn)
+                    if (i >= 0) i until (i + mn.length) else null
+                }
+                val artistLabelString = remember(
+                    artistStr, af, artistPrefixLenNow, artistColor, artistMaskRange,
+                ) {
+                    androidx.compose.ui.text.AnnotatedString.Builder(artistStr).apply {
+                        if (af != null) {
                             if (artistPrefixLenNow > 0) {
                                 addStyle(
                                     androidx.compose.ui.text.SpanStyle(
@@ -2170,14 +2195,48 @@ internal fun AlbumDetail(
                                 ),
                                 artistPrefixLenNow, artistStr.length,
                             )
-                        }.toAnnotatedString(),
+                        }
+                        artistMaskRange?.let { r ->
+                            addStyle(
+                                androidx.compose.ui.text.SpanStyle(
+                                    color = androidx.compose.ui.graphics.Color.Transparent,
+                                ),
+                                r.first, r.last + 1,
+                            )
+                        }
+                    }.toAnnotatedString()
+                }
+                val artistLabel: @Composable () -> Unit = {
+                    Text(
+                        artistLabelString,
                         style = body(16f, FontWeight.Medium, artistColor),
                         modifier = artistShared.then(artistClick).then(artistTapMulti).then(artistSrcAnchor),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        // 飞行期间只把这行画成 Clip：带透明 span 时 Ellipsis 会把整行截出
+                        // 一个"…"（实测 w 274→272、ell=1，落地那帧省略号消失 = 未飞的名字
+                        // 尾部弹出）。Clip 不改变行宽，也不产生省略号。
+                        overflow = if (artistMaskRange != null) TextOverflow.Clip else TextOverflow.Ellipsis,
                         onTextLayout = {
                             artistLc[0] = it.lineCount
                             artistLayout[0] = it
+                            if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                // 多创作者返回取证：这一行是否被省略号截断、约束多宽、几个字符、
+                                // 有几个 span（透明区间）。"ell=1 且 spans>0" = 透明 span 触发了
+                                // Ellipsis，"未飞的名字"会在落地帧多出尾部字符。
+                                com.shiyin.music.ui.AnimProbe.record(
+                                    "detail:artistLayout",
+                                    mapOf(
+                                        "maxW" to it.layoutInput.constraints.maxWidth.toFloat(),
+                                        "ell" to (if (it.isLineEllipsized(0)) 1f else 0f),
+                                        "w" to it.size.width.toFloat(),
+                                        "n" to it.layoutInput.text.length.toFloat(),
+                                        "spans" to artistLabelString.spanStyles.size.toFloat(),
+                                        "s0" to (artistLabelString.spanStyles.firstOrNull()?.start?.toFloat() ?: -1f),
+                                        "e0" to (artistLabelString.spanStyles.firstOrNull()?.end?.toFloat() ?: -1f),
+                                        "a0" to (artistLabelString.spanStyles.firstOrNull()?.item?.color?.alpha ?: -1f),
+                                    ),
+                                )
+                            }
                             artistNamesReg.run()
                         },
                     )
@@ -3337,6 +3396,17 @@ internal fun ArtistDetail(
             val artistTitleFly = overlay?.titleFly
             val artistTitlePrefixLen = artistTitleFly?.prefixLen?.coerceIn(0, name.length) ?: 0
             val artistTitleBaseColor = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress)
+            // 歌手页离开组合 ⇒ 注销 hero 锚点（返回飞行只认当前可见页面上的锚点）。
+            // 按实例归属：只有自己登记的那一份才删（见 Album 同名注释）。
+            val heroAnchorOwner = remember { Any() }
+            val latestHeroName = androidx.compose.runtime.rememberUpdatedState(name)
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose {
+                    vm.dropArtistNameAnchor(
+                        latestHeroName.value, com.shiyin.music.ui.ArtistRole.Hero, heroAnchorOwner,
+                    )
+                }
+            }
             Text(
                 if (artistTitleFly == null) androidx.compose.ui.text.AnnotatedString(name)
                 else androidx.compose.ui.text.AnnotatedString.Builder(name).apply {
@@ -3396,6 +3466,7 @@ internal fun ArtistDetail(
                                     maxLines = 3,
                                     availWidthPx = artistTitleAvailW,
                                 ),
+                                heroAnchorOwner,
                             )
                             overlay.onTitleAnchor(
                                 com.shiyin.music.ui.TextAnchor(

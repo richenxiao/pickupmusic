@@ -4150,7 +4150,9 @@ private fun DetailOverlayHost(
         tgtArtist = null
         showTitleFlyer = vm.titleAnchorOf(open.flightKey) != null ||
             artistNameOfFlightKey(open.flightKey)?.let { n ->
-                artistSrcRoleOfFlightKey(open.flightKey)?.let { r -> vm.artistNameAnchor(n, r) != null }
+                artistSrcRoleOfFlightKey(open.flightKey)?.let { r ->
+                    vm.artistNameAnchorEntering(n, r) != null
+                }
             } == true
         showArtistFlyer = vm.artistAnchorOf(open.flightKey) != null
         // 源页文字的隐藏**不能**在点击这一帧无条件写：此刻终点锚点刚被清空、飞行体
@@ -4452,7 +4454,8 @@ private fun DetailOverlayHost(
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
         showTitleFlyer = vm.titleAnchorOf(closing.flightKey) != null ||
             artistNameOfFlightKey(closing.flightKey)?.let { n ->
-                artistSrcRoleOfFlightKey(closing.flightKey)?.let { r -> vm.artistNameAnchor(n, r) != null }
+                // 退出：只认当前可见页面上的同名锚点（专辑页优先）。
+                vm.artistNameAnchorExiting(n) != null
             } == true
         showArtistFlyer = vm.artistAnchorOf(closing.flightKey) != null
         // 同进入侧：源页文字的隐藏与飞行体组合同帧写入，避免"两边文字同时亮一帧"。
@@ -4525,6 +4528,8 @@ private fun DetailOverlayHost(
             // 同退出侧：撤飞行层与两端文字解隐合并成同一次状态写入，避免真机上错帧出空帧。
             vm.detailTextHiddenKey = null
             vm.detailArtistTextHiddenKey = null
+            // 播放页入口的起点快照只用这一次进入；落地即清，防止后续别的入口误用。
+            vm.pendingArtistNameSrc = null
             showTitleFlyer = false
             showArtistFlyer = false
             detailSideTextHidden = false
@@ -4645,6 +4650,11 @@ private fun DetailOverlayHost(
             if (vm.artistAnchorOf(exitingRef.flightKey) != null &&
                 tgtArtist?.let { it.width > 0f && it.height > 0f } == true
             ) showArtistFlyer = true
+            // 歌手名退出：目标页（专辑页）在**这两帧等待期间**才重新组合出来，
+            // 它的名字锚点此刻才登记。早一步判定会拿到 null ⇒ 整段不飞。
+            artistNameOfFlightKey(exitingRef.flightKey)?.let { n ->
+                if (vm.artistNameAnchorExiting(n) != null) showTitleFlyer = true
+            }
             launch {
                 // JankStats 取证：退出段同样打标签（进入/退出各自一条，便于对照）。
                 val section = com.shiyin.music.perf.AnimPerf.beginTransition(exitingRef.flightKey)
@@ -4808,9 +4818,17 @@ private fun DetailOverlayHost(
     fun anchorOnScreen(r: androidx.compose.ui.geometry.Rect?): Boolean =
         r != null && r.width > 0f && r.height > 0f &&
             r.bottom > 0f && r.top < artistFlightScreenH && r.right > 0f && r.left < artistFlightScreenW
-    val artistNameSrcAnchor = if (artistFlightName != null && artistFlightSrcRole != null)
-        vm.artistNameAnchor(artistFlightName, artistFlightSrcRole)
-            ?.takeIf { anchorOnScreen(it.rect) } else null
+    val artistNameSrcAnchor = if (artistFlightName != null) {
+        val a = if (visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) {
+            // 退出：只认当前可见页面上的同名锚点；播放页已收起 ⇒ 落到专辑页的名字上，
+            // 两边都没有 ⇒ null（不飞，整层淡出）。
+            vm.artistNameAnchorExiting(artistFlightName)
+        } else {
+            // 进入：优先本角色锚点；播放页入口回落到关闭前取走的快照。
+            artistFlightSrcRole?.let { vm.artistNameAnchorEntering(artistFlightName, it) }
+        }
+        a?.takeIf { anchorOnScreen(it.rect) }
+    } else null
     val artistNameDstAnchor = artistFlightName?.let {
         vm.artistNameAnchor(it, com.shiyin.music.ui.ArtistRole.Hero)
     }?.takeIf { anchorOnScreen(it.rect) }
@@ -5192,26 +5210,25 @@ private fun DetailOverlayHost(
                             visible = true,
                             phase = com.shiyin.music.ui.OverlayPhase.Idle,
                             titleHidden = false,
-                            // 提升返回（歌手页→专辑页）的飞行期间，专辑页自己的歌手名必须隐藏：
-                            // 这串字正由 title 飞行体从写真大字飞回来（album-artist-* 通道），
-                            // 不藏就是"静态名 + 飞行字"上下错开几像素的重影（用户真机录屏
-                            // 2026-11-15）。提升当帧本层被真实详情层换掉（artistHidden=false），
-                            // 交接逐帧连续；进入方向不用这条（源行被进场页盖住）。
-                            artistHidden = (promoteTarget != null &&
+                            // 2026-11-15：歌手名飞行只透明**正在飞的那一位**，不再整行隐藏。
+                            // 整行隐藏时多创作者专辑的其他名字会一直缺席、落地同帧弹出
+                            // （逐帧实测 B 的墨迹 0→1423px 单帧跳变 = 用户说的"闪一下"）。
+                            artistHidden = false,
+                            // 提升返回（歌手页→专辑页）：飞行体带着名字飞回来，专辑页上
+                            // 那一位的字符区间置透明，避免"静态名 + 飞行字"重影；
+                            // 同页其他创作者名字全程保持原样。进入方向同样只透明那一位，
+                            // 但要等飞行层画出第一帧（先画后藏，避免空一帧）。
+                            artistMaskName = if (
                                 current.type == com.shiyin.music.ui.DetailType.Artist &&
-                                current.flightKey.startsWith("album-artist-") &&
-                                // t=1 当帧飞行体落在终点（位置/颜色都与目标一致），
-                                // 同帧放行目标名 = 标准交接；藏到提升（约 +7 帧）会出现
-                                // "飞行体已撤、目标名还没回来"的整段空洞（A4 实测 f160–165）。
-                                com.shiyin.music.ui.Flight.t < 1f) ||
-                                // 2026-11-15 进入方向：歌手名飞行层已画出第一帧后才藏源名
-                                // （先画后藏，不重影；飞行层第一帧就压在原名位置上）。
-                                (vm.detailStackBelow != null &&
-                                    current.type == com.shiyin.music.ui.DetailType.Artist &&
-                                    current.flightKey.startsWith("album-artist-") &&
-                                    phase != com.shiyin.music.ui.OverlayPhase.Idle &&
-                                    com.shiyin.music.ui.Flight.key == current.flightKey &&
-                                    artistNameFlyerDrawnKey == current.flightKey),
+                                isArtistNameFlight &&
+                                com.shiyin.music.ui.Flight.key == current.flightKey &&
+                                // 飞行层画最后一帧（t=1 的终态字）时，真身仍保持透明 —— 否则
+                                // 落地帧"飞行字 + 真身"同帧双画（实测墨量 1.11×，一闪）。
+                                (com.shiyin.music.ui.Flight.t < 1f ||
+                                    (showTitleFlyer && phase != com.shiyin.music.ui.OverlayPhase.Idle)) &&
+                                (promoteTarget != null ||
+                                    (vm.detailStackBelow != null && artistNameFlyerDrawnKey == current.flightKey))
+                            ) artistFlightName else null,
                             coverTrackId = belowDetail.coverTrackId,
                             pageActive = false,
                             // 这一层"本来就在下面"，要么被目标页盖着、要么正被露出来：

@@ -187,6 +187,15 @@ internal data class AlbumOverlaySpec(
      * 通道 —— 超出的字无处可画直接消失（长歌手名退出落地才卡一下变 `…` 的根因）。
      */
     val artistFly: TextFlyState? = null,
+    /**
+     * 正在由歌手名飞行层承载的**那一位**创作者名字：专辑页只把这段字符画成透明，
+     * 同一行里的其他创作者名字保持原样。
+     *
+     * 为什么不是 `artistHidden = true`（整行隐藏）：多创作者专辑返回时，飞行体只带
+     * A，整行隐藏会让 B 一直不可见、落地那一帧突然弹出（实测逐帧：B 墨迹
+     * 0 → 1423px 单帧跳变）。只透明 A 的字符区间，B 全程稳定。
+     */
+    val artistMaskName: String? = null,
     /** home 入口的歌手名在飞：详情歌手名不要套 Staggered（位移会污染锚点）。 */
     val artistFlies: Boolean = false,
     /** 无起点退出（播放页入口）：整层淡出，返回键不再提层，跟随整体 alpha。 */

@@ -378,6 +378,9 @@ fun PlayerScreen(vm: MainViewModel) {
                         com.shiyin.music.data.MediaScanner.splitArtists(track.artist)
                             .singleOrNull()?.let { "player-artist-$it" }
                     }
+                    // 按实例归属注销（见 Album/Hero 同名注释）：播放页可能与专辑页下面的
+                    // 同名锚点并存一瞬，旧实例不能删掉新实例刚登记的那一份。
+                    val playerAnchorOwner = remember { Any() }
                     val artistSrcAnchor = Modifier.onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
                         // 2026-11-15：按「实体+角色」再登记一份（播放页 → 歌手页 与
@@ -397,6 +400,7 @@ fun PlayerScreen(vm: MainViewModel) {
                                         maxLines = 1,
                                         availWidthPx = b.width,
                                     ),
+                                    playerAnchorOwner,
                                 )
                             }
                         val fk = artistFlightKey ?: return@onGloballyPositioned
@@ -404,6 +408,25 @@ fun PlayerScreen(vm: MainViewModel) {
                             b.left, b.top, b.width, b.height, 14.5f,
                         )
                         if (vm.srcTitleAnchors[fk] != a) vm.srcTitleAnchors[fk] = a
+                    }
+                    // 播放页离开组合 ⇒ 注销「实体+角色」锚点。否则播放页→歌手页→返回时
+                    // 退出会拿播放页的**陈旧坐标**当落点（用户实测：名字没有落点）。
+                    // 进入方向的起点由 goArtistOf 在关闭前快照（vm.pendingArtistNameSrc）。
+                    val artistAnchorName = remember(track.artist) {
+                        com.shiyin.music.data.MediaScanner.splitArtists(track.artist).singleOrNull()
+                    }
+                    // 按实例归属注销（见 Album/Hero 同名注释）：播放页可能与专辑页下面的
+                    // 同名锚点并存一瞬，旧实例不能删掉新实例刚登记的那一份。
+                    val latestPlayerName =
+                        androidx.compose.runtime.rememberUpdatedState(artistAnchorName)
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        onDispose {
+                            latestPlayerName.value?.let {
+                                vm.dropArtistNameAnchor(
+                                    it, com.shiyin.music.ui.ArtistRole.Player, playerAnchorOwner,
+                                )
+                            }
+                        }
                     }
                     Text(
                         track.artist,
