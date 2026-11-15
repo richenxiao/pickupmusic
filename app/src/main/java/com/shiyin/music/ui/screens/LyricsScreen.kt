@@ -1777,14 +1777,34 @@ private fun CalibAdjustButton(
 // SheetPill 已并入 PanelBtn（2026-11-11：弹窗按钮统一成"白 14% 底 / 按下 24%"一套）。
 
 /**
+ * 歌词设置面板的背景遮罩：中性黑 45%（**唯一真源**，不要再在别处另写一份）。
+ * 2026-11-16 用户拍板：原来的紫黑径向渐变（#1C0A28/#160620）观感偏紫且深浅不均，
+ * 改为统一的中性黑压暗。
+ */
+private val LyricsSheetScrim = Color.Black.copy(alpha = 0.45f)
+
+/**
+ * 面板顶部凸起样式（两套方案，用户拍板前由这一个常量切换）。
+ *  · RoundedTriangle：以按钮为中心的圆角三角形（预告方案 A）
+ *  · None：去掉突起，统一圆角面板（方案 B）
+ *
+ * 2026-11-16 实测问题：原三角先夹 `left/right` 再夹 `cx`，靠近按钮贴边时会被
+ * 挤成歪斜的"∩"。方案 A 改为只夹中心（留出圆角半径 + 三角半宽的余量）。
+ */
+private enum class SheetBump { RoundedTriangle, None }
+
+private val LyricsSheetBump = SheetBump.None
+
+/**
  * 歌词页右上角「编辑」弹窗（2026-11-11 按预览重做）。
  *
  * 由 `LyricsMorphOverlay` 在**最外层满窗口** Box 里调用 —— 不在歌词页的
  * `statusBarsPadding()/navigationBarsPadding()` 内缩框内。旧版留在状态栏/导航栏
  * 上的那圈亮边就是那个内缩框造成的；上提之后遮罩天然铺满整个窗口。
  *
- * 视觉参数取自预览（360dp 基准，dp/ms 直接用）：径向椭圆遮罩、面板 26dp 圆角、
- * #281238@90%、指向按钮的小三角、进出 240/180ms 两条曲线、逐行 53+i×40ms 错开。
+ * 视觉参数取自预览（360dp 基准，dp/ms 直接用）：中性黑遮罩（LyricsSheetScrim）、
+ * 面板 26dp 圆角、指向按钮的圆角三角（SheetBump 两套方案）、进出 240/180ms 两条曲线、
+ * 逐行 53+i×40ms 错开。
  */
 @Composable
 internal fun LyricsAdjustSheet(
@@ -1912,27 +1932,14 @@ internal fun LyricsAdjustSheet(
             )
         }
 
-        // ── 遮罩：以按钮为中心的径向椭圆渐变，铺满整个窗口（含状态栏/导航栏）──
-        // 椭圆做法：建一个圆形 RadialGradient，再用 Matrix 在 Y 方向按 ry/rx 缩放。
+        // ── 遮罩：中性黑压暗整窗（含状态栏/导航栏）──
+        // 原先是紫色径向椭圆渐变；2026-11-16 改为单色常量 LyricsSheetScrim（黑 45%）。
         // 不做背景虚化（Compose 无现成实现，用户明确不要）。
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = scrimA }
-                .drawBehind {
-                    val cy = tipY - 6.dp.toPx()
-                    val rx = size.width * 1.3f
-                    val ry = size.height * 0.8f
-                    val shader = android.graphics.RadialGradient(
-                        anchorCx, cy, rx,
-                        intArrayOf(0x6B1C0A28, 0xB3160620L.toInt()), null,
-                        android.graphics.Shader.TileMode.CLAMP,
-                    )
-                    shader.setLocalMatrix(
-                        android.graphics.Matrix().apply { setScale(1f, ry / rx, anchorCx, cy) },
-                    )
-                    drawRect(brush = androidx.compose.ui.graphics.ShaderBrush(shader))
-                }
+                .drawBehind { drawRect(LyricsSheetScrim) }
                 .clickable(onClick = onDismiss),
         )
 
@@ -1985,16 +1992,37 @@ internal fun LyricsAdjustSheet(
                     val r = panelCorner.toPx()
                     val w = size.width
                     val h = size.height
-                    val left = (triCxInPanel - triHalf).coerceIn(r, w - r)
-                    val right = (triCxInPanel + triHalf).coerceIn(left, w - r)
-                    val cx = ((left + right) / 2f).coerceIn(r, w - r)
                     val outline = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(r, 0f)
-                        lineTo(left, 0f)
-                        // 三角两腰带一点圆角（二次贝塞尔），比硬折角更柔和
-                        quadraticBezierTo(cx - triHalf * 0.45f, -triProtrude * 0.92f, cx, -triProtrude)
-                        quadraticBezierTo(cx + triHalf * 0.45f, -triProtrude * 0.92f, right, 0f)
-                        lineTo(w - r, 0f)
+                        when (LyricsSheetBump) {
+                            SheetBump.RoundedTriangle -> {
+                                // 只夹中心：三角整体必须落在"圆角外的直边上"，否则肩部
+                                // 会被圆角吃掉、观感歪斜（原实现的"∩"成因）。
+                                val lo = r + triHalf + 2.dp.toPx()
+                                val hi = (w - r - triHalf - 2.dp.toPx()).coerceAtLeast(lo)
+                                val cx = triCxInPanel.coerceIn(lo, hi)
+                                val footL = cx - triHalf
+                                val footR = cx + triHalf
+                                moveTo(r, 0f)
+                                lineTo(footL, 0f)
+                                // 圆角三角：左右肩各一段三次贝塞尔，尖端平滑不过分尖锐。
+                                cubicTo(
+                                    cx - triHalf * 0.55f, -triProtrude * 0.55f,
+                                    cx - triHalf * 0.30f, -triProtrude,
+                                    cx, -triProtrude,
+                                )
+                                cubicTo(
+                                    cx + triHalf * 0.30f, -triProtrude,
+                                    cx + triHalf * 0.55f, -triProtrude * 0.55f,
+                                    footR, 0f,
+                                )
+                                lineTo(w - r, 0f)
+                            }
+                            SheetBump.None -> {
+                                // 方案 B：无突起，统一圆角面板。
+                                moveTo(r, 0f)
+                                lineTo(w - r, 0f)
+                            }
+                        }
                         arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, w, 2 * r), -90f, 90f, false)
                         lineTo(w, h - r)
                         arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, w, h), 0f, 90f, false)
