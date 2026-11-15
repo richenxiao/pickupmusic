@@ -1880,6 +1880,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 启动即崩(本轮 13:19 版本黑屏的根因)。
      */
     private val manualDeletedLyrics = HashSet<Long>()
+    /**
+     * id → 曲目。**必须声明在 init 之前**：init 里的 `snapshotFlow { player.currentId }`
+     * 用 `viewModelScope.launch`（Main.immediate）在构造期就会同步跑第一轮，启动瞬间
+     * 播放器已有 currentId 时（同进程里第二次建 VM，测试最常见）会立刻进到
+     * [trackById]；声明在后面就还是 null → 启动即 NPE、被全局崩溃处理器杀进程。
+     * 实测：整类连跑第二个用例必崩（crash_*.txt 指向本文件的 trackById）。
+     */
+    private var libById: Map<Long, Track> = emptyMap()
     init {
         val saved = searchPrefs.getString("terms", "") ?: ""
         searchHistory = if (saved.isBlank()) emptyList() else saved.split("\n")
@@ -3130,8 +3138,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lib()
         return physicalCache
     }
-
-    private var libById: Map<Long, Track> = emptyMap()
 
     fun trackById(id: Long?): Track? = id?.let { libById[it] }
 
