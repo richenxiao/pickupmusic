@@ -1888,6 +1888,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 实测：整类连跑第二个用例必崩（crash_*.txt 指向本文件的 trackById）。
      */
     private var libById: Map<Long, Track> = emptyMap()
+    /**
+     * P2-B 客串歌手例外表（用户手动选择"不隐藏"的名字）。
+     * **必须声明在 init 之前**：settings 收集流在构造期就可能同步发射并调用
+     * `refreshVisibleFeatureArtists`，其 `viewModelScope.launch`（Main.immediate）
+     * 会先跑到 `_visibleFeatureArtists.value = ...`；声明在后面还是 null → NPE
+     * 被全局崩溃处理器杀进程（整类连跑第二个用例必崩，crash_*.txt 指向本文件的
+     * refreshVisibleFeatureArtists）。
+     */
+    private val _visibleFeatureArtists = mutableStateOf(emptySet<String>())
     init {
         val saved = searchPrefs.getString("terms", "") ?: ""
         searchHistory = if (saved.isBlank()) emptyList() else saved.split("\n")
@@ -3643,8 +3652,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ── P2-B（定稿）：客串歌手逐个开关 ──────────────────────────────
-    /** 用户手动选择"不隐藏"的客串歌手（**例外表**，默认全隐藏）。 */
-    private val _visibleFeatureArtists = mutableStateOf(emptySet<String>())
+    // 例外表 `_visibleFeatureArtists` 声明在 init 之前（构造期同步发射会用到它）。
 
     private fun refreshVisibleFeatureArtists() {
         viewModelScope.launch { _visibleFeatureArtists.value = runCatching { settingsStore.visibleFeatureArtists() }.getOrDefault(emptySet()) }
