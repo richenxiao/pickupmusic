@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -2065,11 +2066,6 @@ internal fun AlbumDetail(
                         )
                     }
                 else Modifier
-                // 2026-11-07：点击必须与**显示**同源。原来走 goArtistOf(first.id)，
-                // 那是第 1 首曲目的原始作者串（「九维, Ijapa」），于是只客串一首的
-                // Ijapa 也被列进选择器 —— 头部显示明明只有「九维」。
-                val artistClick = if (artistAlphaNow == 0f) Modifier
-                    else Modifier.clickable { vm.goAlbumArtistOf(key) }
                 // E12：专辑页 → 歌手页，歌手名由统一飞行层的 **title 飞行体**飞过去
                 // （歌手页的落点是写真左下角的大字）。源锚点按固定 key 归档：进、退两个
                 // 方向读同一份；专辑页作为底层留在返回栈里，名字因此能飞回原位。
@@ -2079,12 +2075,81 @@ internal fun AlbumDetail(
                 // 名字根本不起飞）。锚点按 flightKey 常驻，重新布局时会被覆写。
                 val albumSingleArtist = remember(tracks) { vm.albumArtistSet(tracks).singleOrNull() }
                 val artistFlightKey = albumSingleArtist?.let { "album-artist-$it" }
+                // 2026-11-15：歌手名飞行锚点改成「实体+角色」登记 —— 多创作者专辑每一位
+                // 名字各有一条锚点（artist|<名>|album），点谁飞谁；进入/退出读同一对锚点。
+                val albumArtistNames = remember(tracks, artistStr) {
+                    vm.albumArtistSet(tracks).filter { it.isNotBlank() }
+                        .ifEmpty { listOf(artistStr) }
+                }
+                val artistLayout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+                val artistNodeBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
+                val artistNamesReg = object {
+                    fun run() {
+                        val tl = artistLayout[0] ?: return
+                        if (artistNodeBounds[2] <= 0f || tl.lineCount <= 0) return
+                        val visibleEnd = tl.getLineEnd(tl.lineCount - 1, visibleEnd = true)
+                        var cursor = 0
+                        for (n in albumArtistNames) {
+                            val i = artistStr.indexOf(n, cursor)
+                            if (i < 0) continue
+                            cursor = i + n.length
+                            // 被省略号截掉的名字没有稳定落点 ⇒ 不登记（无锚点 = 不飞）。
+                            if (cursor > visibleEnd) continue
+                            val bf = tl.getBoundingBox(i)
+                            val bl = tl.getBoundingBox(cursor - 1)
+                            val l = artistNodeBounds[0] + minOf(bf.left, bl.left)
+                            val t = artistNodeBounds[1] + minOf(bf.top, bl.top)
+                            val r = artistNodeBounds[0] + maxOf(bf.right, bl.right)
+                            val btm = artistNodeBounds[1] + maxOf(bf.bottom, bl.bottom)
+                            vm.putArtistNameAnchor(
+                                n, com.shiyin.music.ui.ArtistRole.Album,
+                                com.shiyin.music.ui.ArtistNameAnchor(
+                                    rect = androidx.compose.ui.geometry.Rect(l, t, r, btm),
+                                    fontSizeSp = 16f,
+                                    color = c.a700,
+                                    weight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                    lineHeightSp = null,
+                                    maxLines = 1,
+                                    availWidthPx = artistAvailWidth,
+                                ),
+                            )
+                        }
+                    }
+                }
                 val artistSrcAnchor = Modifier.onGloballyPositioned { coords ->
-                    val fk = artistFlightKey ?: return@onGloballyPositioned
                     val b = coords.boundsInRoot()
+                    artistNodeBounds[0] = b.left; artistNodeBounds[1] = b.top
+                    artistNodeBounds[2] = b.width; artistNodeBounds[3] = b.height
+                    artistNamesReg.run()
+                    val fk = artistFlightKey ?: return@onGloballyPositioned
                     val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 16f)
                     if (vm.srcTitleAnchors[fk] != a) vm.srcTitleAnchors[fk] = a
                 }
+                // 2026-11-07：点击必须与**显示**同源。原来走 goArtistOf(first.id)，
+                // 那是第 1 首曲目的原始作者串（「九维, Ijapa」），于是只客串一首的
+                // Ijapa 也被列进选择器 —— 头部显示明明只有「九维」。
+                val artistClick = if (artistAlphaNow == 0f || albumArtistNames.size > 1) Modifier
+                    else Modifier.clickable { vm.goAlbumArtistOfName(key, albumArtistNames.first()) }
+                // 多创作者：头部每一位名字都可点，按点击位置命中那一位。
+                // 旧行为是整串点开弹选择器；用户 2026-11-15 拍板：点哪位就直接进哪位。
+                val artistTapMulti = if (albumArtistNames.size > 1 && artistAlphaNow != 0f)
+                    Modifier.pointerInput(artistStr, albumArtistNames) {
+                        detectTapGestures { pos ->
+                            val tl = artistLayout[0] ?: return@detectTapGestures
+                            val off = tl.getOffsetForPosition(pos)
+                            var cur = 0
+                            for (n in albumArtistNames) {
+                                val i = artistStr.indexOf(n, cur)
+                                if (i < 0) continue
+                                cur = i + n.length
+                                if (off in i until cur) {
+                                    vm.goAlbumArtistOfName(key, n)
+                                    return@detectTapGestures
+                                }
+                            }
+                        }
+                    }
+                else Modifier
                 // 歌手名正在飞（home 卡片）：不能套 Staggered 的位移，否则
                 // onGloballyPositioned 的终点锚点会跟着 22dp 上浮动画漂移。
                 val artistLabel: @Composable () -> Unit = {
@@ -2107,10 +2172,14 @@ internal fun AlbumDetail(
                             )
                         }.toAnnotatedString(),
                         style = body(16f, FontWeight.Medium, artistColor),
-                        modifier = artistShared.then(artistClick).then(artistSrcAnchor),
+                        modifier = artistShared.then(artistClick).then(artistTapMulti).then(artistSrcAnchor),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { artistLc[0] = it.lineCount },
+                        onTextLayout = {
+                            artistLc[0] = it.lineCount
+                            artistLayout[0] = it
+                            artistNamesReg.run()
+                        },
                     )
                 }
                 if (overlay != null && !overlay.artistFlies) {
@@ -3310,6 +3379,24 @@ internal fun ArtistDetail(
                             val dx = if (titleExpandedCenterX > 0f)
                                 (screenW / 2f - titleExpandedCenterX) * p else 0f
                             val dy = (titleCollapsedCenterY - titleExpandedCenterY) * p
+                            // 2026-11-15：歌手名飞行锚点按「实体+角色」登记（artist|<名>|hero），
+                            // 进入/退出共用这一条；颜色/字重/行高都是这一端真实值，飞行体
+                            // 按它排版一次并在 p=1 与稳态逐像素重合。
+                            vm.putArtistNameAnchor(
+                                name, com.shiyin.music.ui.ArtistRole.Hero,
+                                com.shiyin.music.ui.ArtistNameAnchor(
+                                    rect = androidx.compose.ui.geometry.Rect(
+                                        b.left + dx, b.top + dy,
+                                        b.left + dx + b.width, b.top + dy + b.height,
+                                    ),
+                                    fontSizeSp = expandedFontSize,
+                                    color = artistTitleBaseColor,
+                                    weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                    lineHeightSp = artistTitleLineHeightSp,
+                                    maxLines = 3,
+                                    availWidthPx = artistTitleAvailW,
+                                ),
+                            )
                             overlay.onTitleAnchor(
                                 com.shiyin.music.ui.TextAnchor(
                                     b.left + dx, b.top + dy, b.width, b.height, expandedFontSize,

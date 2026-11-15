@@ -1385,6 +1385,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun artistAnchorOf(flightKey: String?): com.shiyin.music.ui.TextAnchor? =
         if (flightKey == null) null else srcArtistAnchors[flightKey]
 
+    // ── 歌手名飞行锚点：按「实体+角色」登记，不按位置/文字 ─────────────────────
+    // key = "artist|<名字>|<角色>"；角色见 com.shiyin.music.ui.ArtistRole。
+    // 进入与退出读同一对锚点、方向相反（退出即两端互换）。
+    // 刻意不在 onDispose 摘除：专辑页飞走/落定后被移出组合，退出时还要靠这份几何
+    // 飞回原位（与 srcTitleAnchors 同一个理由）。滚动导致元素离开视口时，由宿主在
+    // 起飞前做视口校验 —— 锚点不在屏内 = 不飞。
+    val artistNameAnchors =
+        androidx.compose.runtime.mutableStateMapOf<String, com.shiyin.music.ui.ArtistNameAnchor>()
+
+    fun artistNameAnchorKey(name: String, role: String) = "artist|${name.trim()}|$role"
+
+    fun putArtistNameAnchor(name: String, role: String, a: com.shiyin.music.ui.ArtistNameAnchor) {
+        val k = artistNameAnchorKey(name, role)
+        if (artistNameAnchors[k] != a) artistNameAnchors[k] = a
+    }
+
+    fun artistNameAnchor(name: String, role: String): com.shiyin.music.ui.ArtistNameAnchor? =
+        artistNameAnchors[artistNameAnchorKey(name, role)]
+
     // ── 播放页跨窗口封面飞行（P1）────────────────────────────────────────
     /** 播放页大封面在**屏幕坐标**下的矩形（由 PlayerScreen onGloballyPositioned 写入）。 */
     var playerCoverRectScreen by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
@@ -9451,12 +9470,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (tracks.isEmpty()) return
         val artists = albumArtistSet(tracks).filter { it.isNotBlank() }
         if (artists.isEmpty()) return
-        val name = artists.first()
         if (artists.size > 1) {
             closeOverlays()
             artistPickerFor = artists
             return
         }
+        goAlbumArtistOfName(albumKey, artists.first())
+    }
+
+    /**
+     * 专辑页头部某一位创作者 → 歌手页（多创作者时按**被点的那一位**开）。
+     *
+     * 与 [goAlbumArtistOf] 的唯一区别是目标歌手由调用方指定：多创作者专辑的头部每一位
+     * 名字各自可点，点谁就飞谁的那一页；返回时同一对锚点反向使用，落回同一位名字。
+     */
+    fun goAlbumArtistOfName(albumKey: String, name: String) {
+        if (name.isBlank()) return
+        val tracks = albumOrder(albumKey)
+        if (tracks.isEmpty()) return
         val album = openedDetail?.takeIf { it.type == com.shiyin.music.ui.DetailType.Album }
         if (album == null) {
             closeOverlays()
@@ -9464,11 +9495,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         detailReturnTo = album
-        // 专辑页**继续组合并保持可见**（H4）：它作为详情层栈的下一层留着，由目标页盖上去，
-        // 飞行结束后才由 AppRoot 清掉。此前这里是 `openedDetail = null` —— 源页当场从组合里
-        // 消失，真机上就是"专辑页内容一帧内整体消失 → 只剩空页 → 目标页占位色带"
-        // （GIF f105/f106/f110）。openDetailInternal 现在放行"叠在已打开详情之上"。
-        // 不再显式写 detailBehind：它由 openDetailInternal 从 behind 参数单点落值。
         openDetailInternal(
             com.shiyin.music.ui.DetailType.Artist, name, "album-artist-$name", album.sourceTab,
             fastScrim = true,

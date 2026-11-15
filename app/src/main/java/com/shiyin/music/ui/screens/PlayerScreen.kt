@@ -376,8 +376,27 @@ fun PlayerScreen(vm: MainViewModel) {
                             .singleOrNull()?.let { "player-artist-$it" }
                     }
                     val artistSrcAnchor = Modifier.onGloballyPositioned { coords ->
-                        val fk = artistFlightKey ?: return@onGloballyPositioned
                         val b = coords.boundsInRoot()
+                        // 2026-11-15：按「实体+角色」再登记一份（播放页 → 歌手页 与
+                        // 专辑页 → 歌手页 共用同一套歌手名飞行引擎）。
+                        com.shiyin.music.data.MediaScanner.splitArtists(track.artist)
+                            .singleOrNull()?.let { nm ->
+                                vm.putArtistNameAnchor(
+                                    nm, com.shiyin.music.ui.ArtistRole.Player,
+                                    com.shiyin.music.ui.ArtistNameAnchor(
+                                        rect = androidx.compose.ui.geometry.Rect(
+                                            b.left, b.top, b.right, b.bottom,
+                                        ),
+                                        fontSizeSp = 14.5f,
+                                        color = c.n600,
+                                        weight = androidx.compose.ui.text.font.FontWeight.Normal,
+                                        lineHeightSp = null,
+                                        maxLines = 1,
+                                        availWidthPx = b.width,
+                                    ),
+                                )
+                            }
+                        val fk = artistFlightKey ?: return@onGloballyPositioned
                         val a = com.shiyin.music.ui.TextAnchor(
                             b.left, b.top, b.width, b.height, 14.5f,
                         )
