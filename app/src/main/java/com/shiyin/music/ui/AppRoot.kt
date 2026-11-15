@@ -4149,6 +4149,38 @@ private fun DetailOverlayHost(
             }
         }
     }
+    // 诊断时间线：相位与四个飞行旗标每次变更记一条独立行（key 带序号绕开去重）。
+    // 只服务于"关闭被拒/busy 滞留"取证，release 下 enabled 恒 false。
+    var hostTraceSeq by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(phase) {
+        if (com.shiyin.music.ui.AnimProbe.enabled) {
+            com.shiyin.music.ui.AnimProbe.record(
+                "host:phase#${hostTraceSeq++}",
+                mapOf(
+                    "ts" to (System.currentTimeMillis() % 100000L).toFloat(),
+                    "ph" to phase.ordinal.toFloat(),
+                    "fl" to com.shiyin.music.ui.Flight.t,
+                    "opened" to (if (open != null) 1f else 0f),
+                    "shown" to (if (shown != null) 1f else 0f),
+                ),
+            )
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(showTitleFlyer, showArtistFlyer, exitFlightDone, detailSideTextHidden) {
+        if (com.shiyin.music.ui.AnimProbe.enabled) {
+            com.shiyin.music.ui.AnimProbe.record(
+                "host:flags#${hostTraceSeq++}",
+                mapOf(
+                    "ts" to (System.currentTimeMillis() % 100000L).toFloat(),
+                    "sf" to (if (showTitleFlyer) 1f else 0f),
+                    "sa" to (if (showArtistFlyer) 1f else 0f),
+                    "exitDone" to (if (exitFlightDone) 1f else 0f),
+                    "sideHidden" to (if (detailSideTextHidden) 1f else 0f),
+                    "ph" to phase.ordinal.toFloat(),
+                ),
+            )
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(phase) {
         if (phase == com.shiyin.music.ui.OverlayPhase.Exiting &&
             com.shiyin.music.ui.AnimProbe.enabled

@@ -610,6 +610,116 @@ class AlbumArtistLoopResidualTest {
             }
             bmp.recycle(); region.recycle()
         }
+
         println("LOOPv6 判=${if (bad == 0) "绿（40 轮刑讯无残留 泄漏探针命中=$leakProbeHits）" else "红 首个异常@iter$bad 泄漏探针命中=$leakProbeHits"}")
+    }
+
+    /** 时间线窗口：ts 按 %100000 环绕取最近 [windowMs]。 */
+    private fun windowRows(nowTs: Float, windowMs: Float): List<com.shiyin.music.ui.AnimProbe.Row> =
+        com.shiyin.music.ui.AnimProbe.rows().filter { r ->
+            val ts = r.values["ts"] ?: return@filter false
+            if (!(r.key.startsWith("nav:") || r.key.startsWith("host:"))) return@filter false
+            val d = ((nowTs - ts) + 100000f) % 100000f
+            d >= 0f && d <= windowMs
+        }.sortedBy { it.values["ts"] ?: 0f }
+
+    /**
+     * 追查 v6 第 5 轮"归位时关闭歌手页被拒"：复刻出事序列（迟到 250ms 撤 + 正常一轮），
+     * 每轮结束检查是否仍停在歌手页；一旦异常，打印被拒前后 6 秒的
+     * busy/flightKey/相位写入时间线（nav:* / host:*），判断真缺陷还是用例问题。
+     */
+    @Test
+    fun busyRejectForensics() {
+        val v = boot()
+        Fixtures.seed(ctx, v)
+        com.shiyin.music.ui.AnimProbe.enabled = true
+        rule.mainClock.autoAdvance = true
+        rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "artists" }
+        Thread.sleep(800)
+
+        val t636 = v.tracksRaw.firstOrNull { it.title == "雨爱" }
+        if (t636 == null) { println("BR SKIP：库里没有雨爱"); return }
+        val albumKey = com.shiyin.music.data.albumKeyOf(t636.album, t636.artist, t636.albumId)
+        val artistName = v.albumArtistSet(v.albumOrder(albumKey)).singleOrNull() ?: t636.artist
+        println("BR 专辑=$albumKey 歌手=$artistName")
+
+        fun stateNow(): String =
+            "busy=${v.detailBusy} opened=${v.openedDetail?.type}/${v.openedDetail?.flightKey} " +
+                "behind=${v.detailBehind?.flightKey} promote=${v.detailPromoteBehind} " +
+                "flight=${com.shiyin.music.ui.Flight.key}@t=${com.shiyin.music.ui.Flight.t}"
+
+        // 落定必须靠测试 API 泵帧：createAndroidComposeRule 下 Compose 帧只经
+        // waitUntil/waitForIdle 泵；纯 Thread.sleep 轮询时 Flight.play 会停在
+        // LEAD_F(=0.032) 永不前进，busy 恒 true，后续请求按规则被静默拒绝
+        // —— "关闭被拒"就是这个坑，不是 busy 泄漏（本用例即证据）。
+        fun settleRt(timeoutMs: Long = 8000) {
+            runCatching { rule.waitUntil(timeoutMs) { !v.detailBusy && !v.detailPromoteBehind } }
+            Thread.sleep(350)
+        }
+
+        fun visibleText(t: String) =
+            rule.onAllNodesWithText(text = t).fetchSemanticsNodes().indices
+                .map { rule.onAllNodesWithText(text = t)[it] }
+                .firstOrNull {
+                    val b = it.fetchSemanticsNode().boundsInRoot
+                    b.width > 24f && b.height > 12f &&
+                        b.left >= 0f && b.right <= 720f && b.top >= 0f && b.bottom <= 1600f
+                }
+
+        // 进歌手页 → 点雨爱卡片 → 专辑页
+        val row = visibleText(artistName) ?: run { println("BR 红：找不到歌手行"); return }
+        row.performClick(); settleRt()
+        val cardOk = runCatching {
+            rule.onNodeWithTag("artist_detail_list")
+                .performScrollToNode(hasTestTag("artist_album_rail"))
+            rule.onNodeWithTag("artist_album_rail")
+                .performScrollToNode(hasTestTag("artist_album_$albumKey"))
+            rule.onNodeWithTag("artist_album_$albumKey").performClick()
+            true
+        }.getOrDefault(false)
+        if (!cardOk) { println("BR 红：点不到卡片"); return }
+        settleRt()
+        println("BR 起点 ${stateNow()}")
+
+        var hits = 0
+        var stuckAt = -1
+        for (round in 1..10) {
+            // A：迟到 250ms 撤（v6 出事姿势）
+            rule.runOnUiThread { v.goAlbumArtistOf(albumKey) }
+            Thread.sleep(250)
+            rule.runOnUiThread { v.requestCloseDetail() }
+            settleRt()
+            println("BR r$round-A ${stateNow()}")
+            // B：正常一轮
+            rule.runOnUiThread { v.goAlbumArtistOf(albumKey) }
+            settleRt()
+            rule.runOnUiThread { v.requestCloseDetail() }
+            settleRt()
+            val st = stateNow()
+            val ok = v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album
+            println("BR r$round-B $st ${if (ok) "对" else "**错位**"}")
+            if (!ok) {
+                hits++
+                if (stuckAt < 0) {
+                    stuckAt = round
+                    val nowTs = (System.currentTimeMillis() % 100000L).toFloat()
+                    println("BR 错位@r$round 时间线（最近 6s）：")
+                    windowRows(nowTs, 6000f).forEach { r ->
+                        println("BR   ts=${r.values["ts"]} ${r.key} ${r.values.filterKeys { it != "ts" }}")
+                    }
+                    // 逐次尝试关闭，每次打印拒绝与否 + 新鲜时间线尾
+                    repeat(4) { k ->
+                        val before = System.currentTimeMillis() % 100000L
+                        rule.runOnUiThread { v.requestCloseDetail() }
+                        Thread.sleep(900)
+                        val tail = windowRows((System.currentTimeMillis() % 100000L).toFloat(), 900f)
+                            .filter { ((it.values["ts"] ?: 0f) - before + 100000f) % 100000f <= 900f }
+                            .joinToString("；") { "${it.key}${it.values.filterKeys { kk -> kk != "ts" }}" }
+                        println("BR 关闭尝试$k ${stateNow()} 新增=${tail.ifEmpty { "无（被拒或未写）" }}")
+                    }
+                }
+            }
+        }
+        println("BR 判=${if (hits == 0) "绿（10 轮 A+B 全部落回专辑页）" else "红 错位 $hits 次 首次@r$stuckAt"}")
     }
 }

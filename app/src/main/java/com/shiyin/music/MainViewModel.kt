@@ -1240,9 +1240,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val detailBusy: Boolean
         get() = detailNavState.value?.let { it.flightBusy || it.busy } ?: false
 
+    /** 诊断时间线序号（只被 [traceNav] 使用，release 下不递增）。 */
+    private var navTraceSeq = 0
+
+    /**
+     * 导航状态写入时间线（仅测试期，AnimProbe 打开时有效）。
+     *
+     * busy/flightKey/打开层/相位这些状态的"写入者"散在 AppRoot 的多个协程里，
+     * 一旦有写入被竞态跳过（或某次关闭被 busy 静默拒绝），事后只能靠猜测。
+     * 这里在**每一次写入点**记一条带墙钟时间戳的独立行（key 带序号，绕开
+     * AnimProbe 的 (frame,key) 去重），交给用例按 ts 还原谁在何时写了什么。
+     */
+    private fun traceNav(who: String, extra: Map<String, Float> = emptyMap()) {
+        if (!com.shiyin.music.ui.AnimProbe.enabled) return
+        val m = HashMap<String, Float>()
+        m["ts"] = (System.currentTimeMillis() % 100000L).toFloat()
+        m["fl"] = com.shiyin.music.ui.Flight.t
+        m["busy"] = if (detailBusy) 1f else 0f
+        m["opened"] = (openedDetail?.type?.ordinal ?: -1).toFloat()
+        m["behind"] = if (detailBehind != null) 1f else 0f
+        m["promote"] = if (detailPromoteBehind) 1f else 0f
+        m["who"] = extra["who"] ?: 0f
+        for ((k, v) in extra) if (k != "who") m[k] = v
+        com.shiyin.music.ui.AnimProbe.record("nav:$who#${navTraceSeq++}", m)
+    }
+
     /** 唯一写入点：AppRoot 在起跑/落定帧调用（时序与原有赋值逐点一致）。 */
     fun setFlightBusy(value: Boolean) {
         detailNav.setFlightBusy(value)
+        traceNav(if (value) "busy1" else "busy0")
     }
     /** 覆盖层"占据详情面"（含退出动画）按页记录，音乐库据此不再组合第二份详情。 */
     /** 详情列表是否正在滚动（滚动中共享元素不参与转场，避免反复形变）。 */
@@ -1330,6 +1356,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 唯一写入点：开详情时置 key，退出/瞬关/提升完成时清 null（时序与原有赋值逐点一致）。 */
     fun setFlightKey(key: String?) {
         detailNav.setFlightKey(key)
+        traceNav(if (key == null) "keyNull" else "key=${key.take(24)}")
     }
     /** 手写飞行层已经就位（可见）的 flightKey；置位前源卡片保持显示，避免空白断档。 */
     var detailManualFlyerKey by mutableStateOf<String?>(null)
@@ -1401,6 +1428,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val stacking = behind != null && openedDetail?.flightKey == behind.flightKey
         if (detailBusy || (openedDetail != null && !stacking)) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
+            traceNav("openReject", mapOf("want" to type.ordinal.toFloat()))
             return
         }
         // JankStats 取证：这里是"点击被受理"的一刻 —— 日志里 `click` 与随后的
@@ -1700,7 +1728,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 返回键/返回按钮：飞行中忽略；否则交给 AppRoot 播退出动画（有返回栈先回栈）。 */
     fun requestCloseDetail() {
-        if (detailBusy) return
+        traceNav("closeReq")
+        if (detailBusy) {
+            traceNav("closeReject")
+            return
+        }
         preparePlayerArtistExitAnchor()
         if (detailBehind != null) {
             promoteBehind()
@@ -9414,6 +9446,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * ③ 歌手页里再点**来时那张专辑卡** = 返回（E13，见 [promoteBehind]）。
      */
     fun goAlbumArtistOf(albumKey: String) {
+        traceNav("goArtist")
         val tracks = albumOrder(albumKey)
         if (tracks.isEmpty()) return
         val artists = albumArtistSet(tracks).filter { it.isNotBlank() }
