@@ -99,6 +99,17 @@ class PlayerOverlayFlightTest {
         }
         beginProbe()
         step(2)
+        // 2026-11-16：展开是"从屏幕下沿滑入"（slide 1→0）。封面矩形在动画中会被
+        // 位移带偏，必须等展开落定再取 —— 这也正是产品里起飞的实际时刻（用户点按之后）。
+        var waitSettle = 0
+        while (waitSettle < 60) {
+            val s = rows("player:overlay").lastOrNull()?.values?.get("slide")
+            step(1); waitSettle++
+            if (s != null && s <= 0.01f) break
+        }
+        step(3)
+        val slideAtRest = rows("player:overlay").lastOrNull()?.values?.get("slide")
+        println("PLO 展开落定用 $waitSettle 帧 slide=$slideAtRest")
         var waitRect = 0
         while (waitRect < 60 && v.playerCoverRectScreen == null) { step(1); waitRect++ }
         var waitProbe = 0
@@ -139,6 +150,9 @@ class PlayerOverlayFlightTest {
                 "同帧飞行层=${fly != null} p=$flyP l=$fl t=$ft src=$src",
         )
         var red = false
+        if (slideAtRest == null || slideAtRest > 0.01f) {
+            println("PLO 红：展开没有落定（slide=$slideAtRest）"); red = true
+        }
         if (prevAlpha < 0.999f) { println("PLO 红：藏封面前一帧 coverAlpha=$prevAlpha（应=1，藏得太早）"); red = true }
         if (fly == null) { println("PLO 红：藏封面那一帧飞行层没在画（不同帧）"); red = true }
         else {
@@ -153,10 +167,16 @@ class PlayerOverlayFlightTest {
 
         // 落定：播放页覆盖层退出组合、专辑详情打开。
         var land = 0
+        var slideMoved = false
         while (land < 80 && (v.playerOpen || v.detailBusy || com.shiyin.music.ui.Flight.t < 1f)) {
             step(1); land++
+            val s = rows("player:overlay").lastOrNull()?.values?.get("slide")
+            if (s != null && s > 0.02f) slideMoved = true
         }
         step(4)
+        if (slideMoved) {
+            println("PLO 红：封面飞行期间播放页覆盖层发生位移（封面矩形不再固定）"); red = true
+        }
         println("PLO 落定 用 $land 帧 playerOpen=${v.playerOpen} detail=${v.openedDetail?.flightKey}")
         if (v.playerOpen) { println("PLO 红：飞行落定后播放页覆盖层还在"); red = true }
         println("PLO 结论=${if (red) "红" else "绿"}")
@@ -176,22 +196,36 @@ class PlayerOverlayFlightTest {
         beginProbe()
         step(3)
         val openedAlpha = rows("player:overlay").lastOrNull()?.values?.get("alpha")
-        println("PLO 覆盖层打开 alpha=$openedAlpha")
+        // 展开动画：slide 从 1 单调降到 0；中途不得回跳。
+        val expandSlides = ArrayList<Float>()
+        var nExp = 0
+        while (nExp < 60) {
+            rows("player:overlay").lastOrNull()?.values?.get("slide")?.let { expandSlides.add(it) }
+            step(1); nExp++
+            val s = rows("player:overlay").lastOrNull()?.values?.get("slide") ?: 1f
+            if (s <= 0.01f) break
+        }
+        println("PLO 覆盖层打开 alpha=$openedAlpha 展开帧=$nExp slide=${expandSlides.firstOrNull()}→${expandSlides.lastOrNull()}")
         var red = false
         if (openedAlpha == null || openedAlpha < 0.99f) {
             println("PLO 红：播放页覆盖层没有以不透明状态出现（alpha=$openedAlpha）"); red = true
         }
+        if (expandSlides.size < 3) { println("PLO 红：展开没有动画帧（只有 ${expandSlides.size} 帧）"); red = true }
+        for (i in 1 until expandSlides.size) {
+            if (expandSlides[i] > expandSlides[i - 1] + 0.01f) {
+                println("PLO 红：展开进度回跳 ${expandSlides[i - 1]}→${expandSlides[i]}"); red = true
+            }
+        }
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         var n = 0
-        val exitFrames = ArrayList<Float>()
+        var exitSeen = -1f
         while (n < 60 && v.playerOpen) {
             step(1); n++
-            rows("player:overlay").lastOrNull()?.values?.get("exit")?.let { exitFrames.add(it) }
+            rows("player:overlay").lastOrNull()?.values?.get("slide")?.let { exitSeen = it }
         }
-        val exitSeen = exitFrames.lastOrNull() ?: -1f
-        println("PLO 返回键 用 $n 帧 playerOpen=${v.playerOpen} exit=$exitSeen")
+        println("PLO 返回键 用 $n 帧 playerOpen=${v.playerOpen} slide=$exitSeen")
         if (v.playerOpen) { println("PLO 红：返回键没有关闭播放页覆盖层"); red = true }
-        if (exitSeen <= 0f) { println("PLO 红：关闭没有走下滑淡出动画（exit=$exitSeen）"); red = true }
+        if (exitSeen < 0.9f) { println("PLO 红：关闭没有走整页下滑动画（slide=$exitSeen）"); red = true }
         // 关闭后底栏恢复（playerOpen=false 后 navChrome 才淡入）。
         step(20)
         println("PLO 结论=${if (red) "红" else "绿"}")

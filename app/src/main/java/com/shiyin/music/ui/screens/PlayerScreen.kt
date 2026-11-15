@@ -270,10 +270,13 @@ fun PlayerScreen(vm: MainViewModel) {
                                     val p = coords.positionInWindow()
                                     val loc = IntArray(2)
                                     rootView.getLocationOnScreen(loc)
+                                    // 覆盖层展开/收起时整页在位移：positionInWindow 含这层变换，
+                                    // 减掉后记的是"展开态"矩形（飞行起点必须与静止封面一致）。
+                                    val ty = vm.playerOverlayTranslateY
                                     vm.playerCoverRectScreen = Rect(
-                                        loc[0] + p.x, loc[1] + p.y,
+                                        loc[0] + p.x, loc[1] + p.y - ty,
                                         loc[0] + p.x + coords.size.width,
-                                        loc[1] + p.y + coords.size.height,
+                                        loc[1] + p.y + coords.size.height - ty,
                                     )
                                 }
                                 .clickable {
@@ -382,7 +385,14 @@ fun PlayerScreen(vm: MainViewModel) {
                     // 同名锚点并存一瞬，旧实例不能删掉新实例刚登记的那一份。
                     val playerAnchorOwner = remember { Any() }
                     val artistSrcAnchor = Modifier.onGloballyPositioned { coords ->
-                        val b = coords.boundsInRoot()
+                        val raw = coords.boundsInRoot()
+                        // 覆盖层展开/收起会让整页位移（boundsInRoot 含这层变换）：减掉后
+                        // 登记的是"展开态"坐标，否则播放页的起点锚可能停在屏幕外
+                        // （实测未补偿时 y=2600，进入飞行会从屏外起步）。
+                        val ty = vm.playerOverlayTranslateY
+                        val b = androidx.compose.ui.geometry.Rect(
+                            raw.left, raw.top - ty, raw.right, raw.bottom - ty,
+                        )
                         // 2026-11-15：按「实体+角色」再登记一份（播放页 → 歌手页 与
                         // 专辑页 → 歌手页 共用同一套歌手名飞行引擎）。
                         com.shiyin.music.data.MediaScanner.splitArtists(track.artist)
@@ -818,7 +828,9 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
             // morph overlay 展开起点/收起终点取卡片实时位置(播放页滚动、切歌后
             // bounds 变化都实时跟随)。P0 只上报无消费者,行为零变化。
             .onGloballyPositioned { coords ->
-                vm.lyricsCardBounds = coords.boundsInWindowExt()
+                // 同封面/歌手名锚：boundsInWindow 含覆盖层整页位移，减掉后是展开态坐标。
+                val b = coords.boundsInWindowExt()
+                vm.lyricsCardBounds = b.translate(0f, -vm.playerOverlayTranslateY)
             }
             // v1.3.x morph P4(§2.6 连点防抖):已开着(含 morph 进行中)不重复置位
             .clickable { if (lines.isNotEmpty() && !vm.lyricsOn) vm.lyricsOn = true }

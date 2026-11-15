@@ -28,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -507,15 +508,21 @@ fun AppRoot(vm: MainViewModel) {
                     // 播放页盖住底下仍开着的专辑页（从专辑页展开播放页的常见路径）。
                     if (vm.playerOpen) {
                         val scope2 = androidx.compose.runtime.rememberCoroutineScope()
-                        // 关闭动画：整页下滑 24dp + 淡出，落定后置 false（替代 sheet 的 hide）。
-                        val exitAnim = androidx.compose.runtime.remember {
-                            androidx.compose.animation.core.Animatable(0f)
+                        // 收起进度：**唯一**一个写入者。0 = 完全展开，1 = 整页滑出屏幕下沿。
+                        // 展开、返回键/左上角收否、下拉跟手与回弹都只写这一个值；
+                        // 封面飞行入口**不写它**（只淡出、矩形不动，见下）。
+                        val slide = androidx.compose.runtime.remember {
+                            androidx.compose.animation.core.Animatable(1f)
                         }
                         fun closePlayerNow() {
                             vm.playerOpen = false
                             vm.sleepMenu = false
                             vm.playerFlightFading = false
                             vm.playerCoverHidden = false
+                        }
+                        // 展开：从下沿滑入。
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            slide.animateTo(0f, tween(280, easing = Motion.Standard))
                         }
                         // C：封面飞行一启动（playerCoverHidden）就淡出非封面内容；飞行层
                         // 在播放页之上，封面本身同帧由飞行层接管。
@@ -562,13 +569,16 @@ fun AppRoot(vm: MainViewModel) {
                         androidx.compose.runtime.SideEffect {
                             vm.playerExitRequest = {
                                 scope2.launch {
-                                    exitAnim.animateTo(1f, tween(220, easing = Motion.Standard))
+                                    slide.animateTo(1f, tween(220, easing = Motion.Standard))
                                     closePlayerNow()
                                 }
                             }
                         }
                         androidx.compose.runtime.DisposableEffect(Unit) {
-                            onDispose { if (vm.playerExitRequest != null) vm.playerExitRequest = null }
+                            onDispose {
+                                if (vm.playerExitRequest != null) vm.playerExitRequest = null
+                                vm.playerOverlayTranslateY = 0f
+                            }
                         }
                         // 返回键：播放页在主窗口组合，手势返回由这里逐级分派
                         //（歌词本 → 二级面板 → 关闭播放页）。队列 sheet 是独立窗口、自带返回。
@@ -589,17 +599,77 @@ fun AppRoot(vm: MainViewModel) {
                                 .fillMaxSize()
                                 // 抬到详情层之上；飞行层在 layout overlay，仍更高。
                                 .zIndex(1f)
+                                .testTag("player.overlay")
+                                // 下拉收起（2026-11-16 补回）：只在顶部抓取区起手，
+                                // 只吃纵向拖动、子元素已消费就不抢（滚动列表/歌词本不误触）。
+                                // 跟手/回弹/收起全部写同一个 slide —— 不做第二个进度源。
+                                .pointerInput(vm.lyricsOn, vm.pMenuView, vm.sleepMenu) {
+                                    if (vm.lyricsOn || vm.pMenuView != null || vm.sleepMenu) {
+                                        return@pointerInput
+                                    }
+                                    val grabZone = 150.dp.toPx()
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        if (down.position.y > grabZone) return@awaitEachGesture
+                                        val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                                        vt.addPosition(down.uptimeMillis, down.position)
+                                        var y = down.position.y
+                                        var acc = 0f
+                                        var started = false
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            vt.addPosition(ch.uptimeMillis, ch.position)
+                                            val d = ch.position.y - y
+                                            y = ch.position.y
+                                            if (!ch.pressed) break
+                                            if (!started) {
+                                                acc += d
+                                                if (kotlin.math.abs(acc) > viewConfiguration.touchSlop) {
+                                                    if (acc < 0f) break // 上滑不收起
+                                                    started = true
+                                                    ch.consume()
+                                                }
+                                                continue
+                                            }
+                                            if (ch.isConsumed) break // 子元素接管
+                                            ch.consume()
+                                            val h = size.height.coerceAtLeast(1)
+                                            scope2.launch {
+                                                slide.snapTo((slide.value + d / h).coerceIn(0f, 1f))
+                                            }
+                                        }
+                                        if (!started) return@awaitEachGesture
+                                        val vy = vt.calculateVelocity().y
+                                        val v = slide.value
+                                        if (v > 0.28f || vy > 1500f) {
+                                            scope2.launch {
+                                                slide.animateTo(1f, tween(180, easing = Motion.Standard))
+                                                closePlayerNow()
+                                            }
+                                        } else {
+                                            scope2.launch {
+                                                slide.animateTo(0f, tween(220, easing = Motion.Standard))
+                                            }
+                                        }
+                                    }
+                                }
                                 .graphicsLayer {
-                                    val e = exitAnim.value
-                                    alpha = sheetFade * (1f - e)
-                                    translationY = e * 24.dp.toPx()
+                                    val s = slide.value
+                                    // 手动收起只做位移；封面飞行入口 slide 恒 0（只淡出），
+                                    // 播放页封面矩形因此在整段飞行里不动。
+                                    alpha = sheetFade
+                                    translationY = s * size.height
+                                    // 供 PlayerScreen 上报"展开态"封面矩形（不是 State，零重组）。
+                                    vm.playerOverlayTranslateY = translationY
                                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                                         com.shiyin.music.ui.AnimProbe.record(
                                             "player:overlay",
                                             mapOf(
                                                 "alpha" to alpha,
-                                                "exit" to e,
+                                                "slide" to s,
                                                 "fade" to sheetFade,
+                                                "ty" to translationY,
                                             ),
                                         )
                                     }
@@ -1341,6 +1411,21 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
     val pct = if (durMs > 0) (vm.player.displayPositionMs().toFloat() / durMs).coerceIn(0f, 1f) else 0f
     Box(
         Modifier
+            .testTag("mini.player")
+            // 上滑展开播放页（2026-11-16 补回）：与点按同一个入口，展开动画由覆盖层
+            // 自己播（从屏幕下沿滑入）。只吃纵向拖动，横向翻页不受影响。
+            .pointerInput(Unit) {
+                var acc = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { acc = 0f },
+                    onVerticalDrag = { ch, d -> ch.consume(); acc += d },
+                    onDragEnd = {
+                        if (acc < -48.dp.toPx()) vm.playerOpen = true
+                        acc = 0f
+                    },
+                    onDragCancel = { acc = 0f },
+                )
+            }
             .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             .fillMaxWidth()
             .shadowMd(RoundedCornerShape(12.dp))

@@ -1470,6 +1470,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 上面那条反向飞行期间隐藏详情封面，落定后恢复。 */
     var detailCoverHiddenByPlayer by mutableStateOf(false)
 
+    /**
+     * 播放页覆盖层当前"整页下滑"的像素位移（展开/收起手势用）。
+     * 由 AppRoot 的 graphicsLayer 每帧写入 —— 故意用普通 var 而非 State：逐帧写
+     * State 会重组整页。PlayerScreen 上报封面矩形时减掉它，得到的永远是**展开态**
+     * 的稳定矩形（否则展开动画途中上报的是被位移到屏幕外的坐标）。
+     */
+    @Volatile var playerOverlayTranslateY: Float = 0f
+
     private fun openDetailInternal(
         type: com.shiyin.music.ui.DetailType,
         id: String,
