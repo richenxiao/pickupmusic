@@ -373,7 +373,7 @@ fun LyricsScreen(
                         indication = null,
                     ) { vm.requestLyricsExit() } else Modifier),
                 contentAlignment = Alignment.CenterStart,
-            ) { OIcon(Lucide.ChevronDownBold, 23.dp, artFg) }
+            ) { OIcon(Lucide.ChevronDown, 23.dp, artFg) }
             Column(
                 // A33 第2版:标题**居中于整行**(不再用 weight(1f)——那样会被左右键宽窄
                 // 影响中心);左右对称内边距 = 较宽一侧的键宽,既保持严格居中又避开图标。
@@ -1785,15 +1785,16 @@ private val LyricsSheetScrim = Color.Black.copy(alpha = 0.45f)
 
 /**
  * 面板顶部凸起样式（两套方案，用户拍板前由这一个常量切换）。
- *  · RoundedTriangle：以按钮为中心的圆角三角形（预告方案 A）
+ *  · RoundedTriangle：以按钮为中心的**左右对称**圆角三角形（预告方案 A）
  *  · None：去掉突起，统一圆角面板（方案 B）
  *
  * 2026-11-16 实测问题：原三角先夹 `left/right` 再夹 `cx`，靠近按钮贴边时会被
- * 挤成歪斜的"∩"。方案 A 改为只夹中心（留出圆角半径 + 三角半宽的余量）。
+ * 挤成歪斜的"∩"。方案 A 改为只夹中心，左右肩共用同一条曲线的镜像，
+ * 按钮在哪一侧都不改变三角的对称性。
  */
 private enum class SheetBump { RoundedTriangle, None }
 
-private val LyricsSheetBump = SheetBump.None
+private val LyricsSheetBump = SheetBump.RoundedTriangle
 
 /**
  * 歌词页右上角「编辑」弹窗（2026-11-11 按预览重做）。
