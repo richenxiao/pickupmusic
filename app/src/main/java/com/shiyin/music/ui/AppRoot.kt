@@ -115,6 +115,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -496,7 +497,11 @@ fun AppRoot(vm: MainViewModel) {
                             }
                         }
                     }
-                    androidx.compose.runtime.key(1) {
+                    // 前台宿主按**页**分键：切页换了 tab 就是换一个宿主实例。
+                    // 用固定 key(1) 时同一个宿主槽会被新页复用，remember 里的 `shown`
+                    // 仍是旧页那张专辑 ⇒ 切页后专辑页原样盖在目标页上跑退出动画
+                    // （用户 2026-11-16 截图：专辑页 → 音乐库 残留整页）。
+                    androidx.compose.runtime.key(vm.tab) {
                         Box(
                             Modifier.fillMaxSize().graphicsLayer {
                                 translationX = (idxOf(vm.tab) - pagerOffset.floatValue) * size.width
@@ -4125,6 +4130,18 @@ private fun DetailOverlayHost(
     // 滞留到覆盖层移除（实测 E1 帧 95–100 共 6 帧：标题墨迹 286→2065px）。
     var exitFlightDone by remember { mutableStateOf(false) }
 
+    // 兜底归还（切页销毁宿主）：宿主按 tab 分键后，切页会把旧宿主整棵移出组合，
+    // 它的转场协程随之取消，而退出流程的 busy 复位写在协程尾部 ⇒ 永远不执行。
+    // busy 卡死会让之后所有底部导航/关闭请求被静默拒绝，必须在这里复位。
+    val shownKeyNow by androidx.compose.runtime.rememberUpdatedState(shown?.flightKey)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            vm.setFlightBusy(false)
+            if (vm.detailTextHiddenKey == shownKeyNow) vm.detailTextHiddenKey = null
+            if (vm.detailArtistTextHiddenKey == shownKeyNow) vm.detailArtistTextHiddenKey = null
+        }
+    }
+
     // ── M9/M10 注入用的逐帧倒计时（只在测试打开探针时运行，release 不转）──
     var m9Frames by remember { mutableStateOf(0) }
     var m10Frames by remember { mutableStateOf(0) }
@@ -5085,9 +5102,22 @@ private fun DetailOverlayHost(
             current.coverTrackId?.let { vm.trackById(it) } ?: vm.albumOrder(current.id).firstOrNull()
         else -> null
     }
-    val flyArt = if (flyCoverTrack != null) {
-        com.shiyin.music.ui.components.rememberAlbumArt(flyCoverTrack, com.shiyin.music.ui.components.ArtCache.AlbumCoverDp)
+    val flyArtState = if (flyCoverTrack != null) {
+        com.shiyin.music.ui.components.rememberAlbumArtState(
+            flyCoverTrack, com.shiyin.music.ui.components.ArtCache.AlbumCoverDp,
+        )
     } else null
+    val flyArt = flyArtState?.art
+    // 2026-11-16（真机反馈）：无封面专辑**没有位图可飞** ⇒ flyTiles 为空 ⇒ 整段转场
+    // 封面不飞（进入时详情封面还被隐藏，只剩文字在动），退场时详情大占位封面留在屏上
+    // 慢慢淡出，用户看到"残留/鬼影"。这里把"确认没有封面"也当作一种封面内容：
+    // 飞行体按同一套生成封面（纯色底 + 专辑首字，0.36 比例）绘制，两端照常隐藏。
+    val flyNoArt = flyCoverTrack != null && flyArt == null && flyArtState?.resolved == true
+    val flyPlaceholder: Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color>? =
+        if (current.type == com.shiyin.music.ui.DetailType.Album && flyNoArt && flyCoverTrack != null) {
+            com.shiyin.music.ui.components.coverPalette(flyCoverTrack.paletteIndex)
+        } else null
+    val flyPlaceholderLetter = flyCoverTrack?.initial.orEmpty()
     // 歌手写真：与详情页用**同一个 URL、同一个尺寸**取图（详情页是 360dp），
     // 这样 `rememberCandidateArt` 的首帧同步内存命中与详情页一致 —— 飞行第一帧就有位图，
     // 不会出现"只有名字在飞、写真不动"。URL 由 vm.artistImage 给（夹具/override 已写过）。
@@ -5172,7 +5202,7 @@ private fun DetailOverlayHost(
     val flyArmed = pageActive && flySrc != null && flyDst != null &&
         com.shiyin.music.ui.Flight.key == current.flightKey &&
         com.shiyin.music.ui.Flight.t < 1f
-    val flyHiding = flyArmed && (flyTiles.isNotEmpty() || favVectorArt)
+    val flyHiding = flyArmed && (flyTiles.isNotEmpty() || favVectorArt || flyPlaceholder != null)
     // 飞行层接管时两端静态封面都藏起来：源卡片看 detailCoverHiddenKey，详情页看 coverHidden。
     androidx.compose.runtime.SideEffect {
         vm.setCoverHiddenByFlyer(if (flyHiding) current.flightKey else null)
@@ -5211,6 +5241,7 @@ private fun DetailOverlayHost(
                 "src" to (if (flySrc != null) 1f else 0f),
                 "dst" to (if (flyDst != null) 1f else 0f),
                 "art" to (if (flyTiles.isNotEmpty()) 1f else 0f),
+                "ph" to (if (flyPlaceholder != null) 1f else 0f),
                 "key" to (if (com.shiyin.music.ui.Flight.key == current.flightKey) 1f else 0f),
                 "rev" to (if (com.shiyin.music.ui.Flight.reverse) 1f else 0f),
                 "sl" to (flySrc?.left ?: -1f), "st" to (flySrc?.top ?: -1f),
@@ -5788,6 +5819,41 @@ private fun DetailOverlayHost(
                                         size = androidx.compose.ui.geometry.Size(gr - gl, gb - gt),
                                     )
                                 }
+                            }
+                        } else if (flyPlaceholder != null) {
+                            // 生成封面（专辑无位图）：纯色底 + 专辑首字，字号按矩形高度
+                            // 等比 0.36 —— 与列表卡片（CoverArt fontSize = size*0.36）和
+                            // 详情页占位（同一比例）在起终点逐像素一致，落地不跳。
+                            val sidePx = (gb - gt).coerceAtLeast(1f)
+                            drawRect(
+                                color = flyPlaceholder.first,
+                                topLeft = androidx.compose.ui.geometry.Offset(gl, gt),
+                                size = androidx.compose.ui.geometry.Size(
+                                    (gr - gl).coerceAtLeast(0f), sidePx,
+                                ),
+                            )
+                            if (flyPlaceholderLetter.isNotEmpty()) {
+                                val res = flyerMeasurer.measure(
+                                    androidx.compose.ui.text.AnnotatedString(flyPlaceholderLetter),
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        fontFamily = com.shiyin.music.ui.theme.Caprasimo,
+                                        fontSize = (sidePx / density * 0.36f).sp,
+                                        color = flyPlaceholder.second,
+                                    ),
+                                )
+                                drawText(
+                                    res,
+                                    topLeft = androidx.compose.ui.geometry.Offset(
+                                        (gl + gr) / 2f - res.size.width / 2f,
+                                        (gt + gb) / 2f - res.size.height / 2f,
+                                    ),
+                                )
+                            }
+                            if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                com.shiyin.music.ui.AnimProbe.record(
+                                    "flight:placeholder",
+                                    mapOf("side" to sidePx, "letter" to flyPlaceholderLetter.length.toFloat()),
+                                )
                             }
                         } else {
                             // 专辑：与歌单拼图同一出口 —— 位图铺满飞行矩形；矩形是方形时
