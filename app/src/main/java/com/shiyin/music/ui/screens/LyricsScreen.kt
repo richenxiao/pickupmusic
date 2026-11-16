@@ -77,6 +77,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow as boundsInWindowExt
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -1863,6 +1864,9 @@ internal fun LyricsAdjustSheet(
     val triHalf = with(density) { 11.dp.toPx() }
     val triProtrude = with(density) { 7.dp.toPx() }
     val triCxInPanel = anchorCx - sidePx
+    // 磨砂取样用：面板自己在 root 里的位置。录下来的歌词页图层是按 root 坐标画的，
+    // 画进面板时必须把它平移回原位（只减 backdropOrigin 会把屏幕顶部糊进面板 ⇒ 全黑）。
+    var panelOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
     // 三段时间线（预览参数）：遮罩 240/180、面板 240（带回弹）/180、面板透明度 132/180。
     val scrimA by androidx.compose.animation.core.animateFloatAsState(
@@ -1980,6 +1984,7 @@ internal fun LyricsAdjustSheet(
                 .fillMaxWidth()
                 .padding(horizontal = panelSide)
                 .offset { androidx.compose.ui.unit.IntOffset(0, tipY.roundToInt()) }
+                .onGloballyPositioned { panelOrigin = it.positionInRoot() }
                 .graphicsLayer {
                     // 动画原点 = 按钮水平中心 / 面板顶边上方 6dp（小三角尖端）
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
@@ -2091,7 +2096,10 @@ internal fun LyricsAdjustSheet(
                             radius, radius, androidx.compose.ui.graphics.TileMode.Clamp,
                         )
                         clipPath(outline) {
-                            translate(left = -backdropOrigin.x, top = -backdropOrigin.y) {
+                            translate(
+                                left = backdropOrigin.x - panelOrigin.x,
+                                top = backdropOrigin.y - panelOrigin.y,
+                            ) {
                                 drawLayer(backdrop)
                             }
                         }
