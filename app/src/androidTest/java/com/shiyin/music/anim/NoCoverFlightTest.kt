@@ -257,6 +257,29 @@ class NoCoverFlightTest {
             println("NCTS ghost@${ms}ms bad=$ghostBad bbox=${ghostBox.contentToString()}")
             if (ghostBad < 100_000) throw AssertionError("NCTS 红：${ms}ms 画面仍是专辑详情页（bad=$ghostBad）")
         }
+
+        // ── 返回腿：在音乐库点「首页」回到首页 —— 首页必须干净：
+        // 专辑详情页不得复活（切页时已丢弃），页面上不得再有它的痕迹。
+        AnimProbe.enabled = true
+        val t1 = System.nanoTime()
+        rule.onNodeWithTag("nav_home").performClick()
+        for (ms in longArrayOf(120, 300, 600)) {
+            while ((System.nanoTime() - t1) / 1_000_000 < ms) Thread.sleep(10)
+            save(grab(), "ncts_backhome_${ms}ms.png")
+            println(
+                "NCTS backHome @${ms}ms tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} " +
+                    "detailLib=${v.detailFor(Tab.Library)?.flightKey} busy=${v.detailBusy}",
+            )
+        }
+        rule.waitForIdle(); Thread.sleep(500); rule.waitForIdle()
+        val homeBack = grab(); save(homeBack, "ncts_backhome.png")
+        AnimProbe.enabled = false
+        if (v.detailFor(Tab.Home) != null || v.detailFor(Tab.Library) != null) {
+            throw AssertionError("NCTS 红：回首页后详情还活着 detailHome=${v.detailFor(Tab.Home)?.flightKey}")
+        }
+        val (_, homeBad, homeBox) = fullDiff(base, homeBack)
+        println("NCTS backHome 画面与专辑基准差 bad=$homeBad bbox=${homeBox.contentToString()}")
+        if (homeBad < 100_000) throw AssertionError("NCTS 红：回首页后画面仍是专辑详情页（bad=$homeBad）")
     }
 
     @Test
