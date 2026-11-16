@@ -327,8 +327,8 @@ class ArtistNameFlightTest {
         val m = Fixtures.seed(ctx, v)
         val tid = m.trackIds.firstOrNull {
             com.shiyin.music.data.MediaScanner.splitArtists(v.trackById(it)?.artist ?: "").size <= 1
-        } ?: run { println("PLYR 红：找不到单歌手夹具曲目"); return }
-        val track = v.trackById(tid) ?: return
+        } ?: throw AssertionError("PLYR 红：找不到单歌手夹具曲目")
+        val track = v.trackById(tid) ?: throw AssertionError("PLYR 红：取不到夹具曲目 id=$tid")
         val name = com.shiyin.music.data.MediaScanner.splitArtists(track.artist).first()
         rule.runOnUiThread { v.play(tid) }
         rule.waitForIdle()
@@ -350,7 +350,10 @@ class ArtistNameFlightTest {
         }
         val playerAnchor = v.artistNameAnchor(name, com.shiyin.music.ui.ArtistRole.Player)
         println("PLYR 歌手=$name 播放页锚点=$playerAnchor")
-        if (playerAnchor == null) { println("PLYR 红：播放页没登记歌手名锚点"); rec.end(); rule.mainClock.autoAdvance = true; return }
+        if (playerAnchor == null) {
+            rec.end(); rule.mainClock.autoAdvance = true
+            throw AssertionError("PLYR 红：播放页没登记歌手名锚点（样本数为 0）")
+        }
 
         rule.runOnUiThread { v.goArtistOf(tid, v.playerCoverRectScreen) }
         rec.step(2)
@@ -361,7 +364,7 @@ class ArtistNameFlightTest {
         val lastEnter = rec.series("text:title").lastOrNull { it.frame < enterEnd }
         println("PLYR 进入 用 $enterSteps 帧 hero=${hero?.rect} 末帧p=${lastEnter?.values?.get("p")}")
         if (hero == null || lastEnter == null) {
-            println("PLYR 红：进入没有飞行样本（hero=$hero）")
+            throw AssertionError("PLYR 红：进入没有飞行样本（hero=$hero）")
         } else {
             val ox = hero.rect.left - (lastEnter.values["x"] ?: 0f)
             val oy = hero.rect.top - (lastEnter.values["y"] ?: 0f)
@@ -369,8 +372,8 @@ class ArtistNameFlightTest {
             val d = abs((lastEnter.values["x"] ?: 0f) + ox - hero.rect.left) +
                 abs((lastEnter.values["y"] ?: 0f) + oy - hero.rect.top)
             println("PLYR 进入末帧 p=$pr 与大字锚点偏差=$d")
-            if (pr < 0.94f) println("PLYR 红：进入末帧 p=$pr（应≈1）")
-            if (d > 6f) println("PLYR 红：进入落点不在歌手页大字锚点上（偏差≈$d）")
+            if (pr < 0.94f) throw AssertionError("PLYR 红：进入末帧 p=$pr（应≈1）")
+            if (d > 6f) throw AssertionError("PLYR 红：进入落点不在歌手页大字锚点上（偏差≈$d）")
 
             val exitBase = rec.frames.size
             rule.runOnUiThread { v.requestCloseDetail() }

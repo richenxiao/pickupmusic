@@ -143,6 +143,9 @@ class MatrixTest {
             "$k=$shown[n=$cnt]"
         }
         println("MATRIX[$tag] $part=${if (anyRed) "红" else "绿"} $cells")
+        // 2026-11-17 预检：原先只打印不判败，红只靠脚本扫日志。改成断言——判红必须让
+        // instrumentation 自己失败，否则"跑绿了"和"没人看日志"分不出来。
+        if (anyRed) throw AssertionError("MATRIX[$tag] $part=红 $cells")
     }
 
     /** 这条标签是不是 `A<数字>*` 样本断言。 */
