@@ -1898,7 +1898,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * [trackById]；声明在后面就还是 null → 启动即 NPE、被全局崩溃处理器杀进程。
      * 实测：整类连跑第二个用例必崩（crash_*.txt 指向本文件的 trackById）。
      */
-    private var libById: Map<Long, Track> = emptyMap()
+    /**
+     * 2026-11-16：必须是 snapshot state。首页「最近播放」卡片标题来自 trackById，
+     * 而 libById 只在 lib() 重建时变；普通 var 不会让已组合的卡片失效 ⇒ 专辑改名后
+     * 首页一直是旧名（点进详情/音乐库却是新名，它们经 lib() 读取订阅了覆盖表）。
+     */
+    private var libById by mutableStateOf<Map<Long, Track>>(emptyMap())
+    /**
+     * 曲库缓存版本号：每次 lib() 重建（改名/别名/拆分/覆盖等）自增。
+     * 供页面里 `remember(...)` 缓存 Track 结果的地方做键 —— 只按 size 缓存时，
+     * 改名不改变 size，首页「每日推荐」会一直显示旧专辑名。
+     */
+    var libRev by mutableStateOf(0)
+        private set
     /**
      * P2-B 客串歌手例外表（用户手动选择"不隐藏"的名字）。
      * **必须声明在 init 之前**：settings 收集流在构造期就可能同步发射并调用
@@ -3145,6 +3157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         libCache = expanded.map(::applyDisplayOverrides)
         physicalCache = physical.map(::applyDisplayOverrides)
         libSig = sig
+        libRev++
         // trackById reads this map; rebuild alongside lib() so it stays in sync
         // and lookups stay O(1) (player-screen open, mini-player, queue sheet).
         // v22: 容器曲目也必须能解析 —— onTrackStarted 有 `trackById(id) ?: return`

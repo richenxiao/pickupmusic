@@ -504,8 +504,12 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
 private fun DailyRecommendSection(vm: MainViewModel, sharedScope: androidx.compose.animation.SharedTransitionScope) {
     val c = LocalOrganic.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val picks: List<Pair<String, Track>> = remember(vm.lib().size) {
-        val byAlbum = vm.lib().filter { it.album != NO_ALBUM }
+    // 先取曲库（可能触发 lib() 重建与 libRev 自增），再用版本号做缓存键 ——
+    // 只按 size 缓存时改名不改变 size，卡片会一直显示旧专辑名（2026-11-16 真机）。
+    val lib = vm.lib()
+    val libRev = vm.libRev
+    val picks: List<Pair<String, Track>> = remember(libRev, lib.size) {
+        val byAlbum = lib.filter { it.album != NO_ALBUM }
             .groupBy { albumKeyOf(it.album, it.artist, it.albumId) }
         if (byAlbum.isEmpty()) emptyList()
         else {
