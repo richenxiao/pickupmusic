@@ -273,9 +273,17 @@ fun AppRoot(vm: MainViewModel) {
         // 切走之后窗口焦点一变（关 sheet/弹窗、转场落定），系统会把 IME 重新
         // 关联到这个仍持焦点的输入框 ⇒ 键盘在音乐库/歌手页等任何地方凭空弹出
         // （用户 2026-11-14 录屏 V2-1）。离开搜索页的当帧清掉它。
+        // 2026-11-16：**覆盖层同样要清**。用户路径"搜索页→点专辑→进播放页→退出播放页"
+        // 全程 tab 都是 Search，旧条件（只看 tab）一次都不触发；播放页关闭时窗口焦点
+        // 一变，IME 立刻重新关联到仍持焦点的搜索框 ⇒ 键盘凭空弹出。
+        // 只要搜索页被详情/播放页/歌词/Agent 盖住，就清焦点（覆盖层关掉也不恢复）。
         val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-        LaunchedEffect(vm.tab) {
-            if (vm.tab != com.shiyin.music.Tab.Search) focusManager.clearFocus(force = true)
+        val searchCovered = vm.playerOpen || vm.openedDetail != null ||
+            vm.agentOpen || vm.lyricsOn || vm.qSheetOpen || vm.lySheet
+        LaunchedEffect(vm.tab, searchCovered) {
+            if (vm.tab != com.shiyin.music.Tab.Search || searchCovered) {
+                focusManager.clearFocus(force = true)
+            }
         }
 
         // main content

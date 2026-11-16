@@ -38,6 +38,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.data.search.FuzzySearch
@@ -140,7 +141,7 @@ fun SearchScreen(
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(
                         onSearch = { if (vm.q.isNotBlank()) vm.commitSearch() },
                     ),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("search.field"),
                     decorationBox = { inner ->
                         Box {
                             if (vm.q.isEmpty()) {
