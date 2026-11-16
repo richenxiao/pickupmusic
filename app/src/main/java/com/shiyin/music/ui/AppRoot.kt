@@ -4987,10 +4987,11 @@ private fun DetailOverlayHost(
             // 2026-11-16 复发根因：尾部用**时间进度** sub(0.4f,0.5f)，前缀用**几何进度**
             // geometryP（缓动）。缓动让前缀前快后慢，尾部却按线性时间在 0.4d 就淡入，
             // 前缀还没落到终态位置 ⇒ 用户看到"前半与后半错位，随后才对齐"。
-            // 修法：尾部淡入跟随**几何进度**（与前缀同一时钟），前缀落到 ≥90% 时尾部
-            // 才开始淡入，0.98 时淡完 —— 前缀与尾部始终对齐，不再"先落地再对准"。
+            // 修法：尾部淡入跟随**几何进度**（与前缀同一时钟）。起点定在 0.972 而不是
+            // 0.90：实测长名入页时 dp 每 1% 约对应 3.5px，0.90 淡入尾部与前缀还差 35px
+            // （LNHOME 尾缝红），必须等剩余行程 ≤10px 才让尾部可见。
             val gp = com.shiyin.music.ui.Flight.geometryP
-            val tailAlpha = ((gp - 0.90f) / 0.08f).coerceIn(0f, 1f)
+            val tailAlpha = ((gp - 0.972f) / 0.028f).coerceIn(0f, 1f)
             if (com.shiyin.music.ui.AnimProbe.enabled) {
                 com.shiyin.music.ui.AnimProbe.record(
                     "title:tail",
@@ -5062,8 +5063,9 @@ private fun DetailOverlayHost(
             com.shiyin.music.ui.TextFlyState(
                 // 与标题尾部同一条规则：跟随**几何进度**（与前缀同一时钟），
                 // 不用时间进度 sub() —— 否则缓动让前缀前快后慢，尾部提前淡入、错位。
+                // 0.972 起淡入：等剩余行程 ≤10px，避免可见的双影接缝。
                 prefixLen = artistPrefixLen,
-                tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.90f) / 0.08f).coerceIn(0f, 1f),
+                tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.972f) / 0.028f).coerceIn(0f, 1f),
             )
         } else null
 
