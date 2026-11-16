@@ -611,7 +611,9 @@ class AlbumArtistLoopResidualTest {
             bmp.recycle(); region.recycle()
         }
 
-        println("LOOPv6 判=${if (bad == 0) "绿（40 轮刑讯无残留 泄漏探针命中=$leakProbeHits）" else "红 首个异常@iter$bad 泄漏探针命中=$leakProbeHits"}")
+        val verdict6 = if (bad == 0) "绿（40 轮刑讯无残留 泄漏探针命中=$leakProbeHits）" else "红 首个异常@iter$bad 泄漏探针命中=$leakProbeHits"
+        println("LOOPv6 判=$verdict6")
+        if (bad != 0) throw AssertionError("LOOPv6 判=$verdict6")
     }
 
     /** 时间线窗口：ts 按 %100000 环绕取最近 [windowMs]。 */
@@ -720,6 +722,8 @@ class AlbumArtistLoopResidualTest {
                 }
             }
         }
-        println("BR 判=${if (hits == 0) "绿（10 轮 A+B 全部落回专辑页）" else "红 错位 $hits 次 首次@r$stuckAt"}")
+        val verdictBr = if (hits == 0) "绿（10 轮 A+B 全部落回专辑页）" else "红 错位 $hits 次 首次@r$stuckAt"
+        println("BR 判=$verdictBr")
+        if (hits != 0) throw AssertionError("BR 判=$verdictBr")
     }
 }

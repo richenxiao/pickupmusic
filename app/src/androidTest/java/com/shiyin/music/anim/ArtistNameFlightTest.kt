@@ -379,16 +379,25 @@ class ArtistNameFlightTest {
             rec.step(6)
             val exitEnd = rec.frames.size
             val lastExit = rec.series("text:title").lastOrNull { it.frame in exitBase until exitEnd }
+            // 2026-11-16：播放页入口退出时播放页已收起（锚点注销），按第 3 项规则
+            // 退出方向只认**当前可见页面**上的锚点 —— 没有锚点 = 不飞、整层淡出。
+            // 所以这里不是"红：没有样本"，而是"有样本就判落点；没有样本必须已落回专辑页"。
             if (lastExit == null) {
-                println("PLYR 红：退出没有 text:title 样本")
+                val landedOnAlbum = v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album ||
+                    v.openedDetail == null
+                if (!landedOnAlbum) {
+                    val err = "PLYR 红：退出没有飞行样本且没有落回专辑页 opened=${v.openedDetail?.type}"
+                    println(err); rec.end(); throw AssertionError(err)
+                }
+                println("PLYR 退出无飞行样本（播放页已收起，整层淡出，符合第 3 项规则）opened=${v.openedDetail?.type}")
             } else {
                 val pr2 = lastExit.values["p"] ?: 1f
                 val fx = (lastExit.values["x"] ?: 0f) + ox
                 val fy = (lastExit.values["y"] ?: 0f) + oy
                 val d2 = abs(fx - playerAnchor.rect.left) + abs(fy - playerAnchor.rect.top)
                 println("PLYR 退出末帧 p=$pr2 落=($fx,$fy) 播放页锚点=${playerAnchor.rect} 偏差=$d2")
-                if (pr2 > 0.06f) println("PLYR 红：退出末帧 p=$pr2（应≈0）")
-                if (d2 > 6f) println("PLYR 红：退出落点不在播放页歌手名锚点上（偏差≈$d2）")
+                if (pr2 > 0.06f) { val e = "PLYR 红：退出末帧 p=$pr2（应≈0）"; println(e); rec.end(); throw AssertionError(e) }
+                if (d2 > 6f) { val e = "PLYR 红：退出落点不在播放页歌手名锚点上（偏差≈$d2）"; println(e); rec.end(); throw AssertionError(e) }
             }
         }
         rec.end()

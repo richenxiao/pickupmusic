@@ -109,8 +109,10 @@ class LongNameCaptureTest {
             if (gap > worst) { worst = gap; wf = t.frame }
             n++
         }
-        println("LNHOME 尾缝=${if (n == 0) "红 样本0" else if (worst > 10f) "红 %.0fpx(帧%d)".format(worst, wf) else "绿 worst=%.0fpx".format(worst)} 尾部可见帧=$n")
+        val seamResult = if (n == 0) "红 样本0" else if (worst > 10f) "红 %.0fpx(帧%d)".format(worst, wf) else "绿 worst=%.0fpx".format(worst)
+        println("LNHOME 尾缝=$seamResult 尾部可见帧=$n")
         println("LNHOME frames=${rec.frames.size} rows=${rec.rows.size}")
+        if (n == 0 || worst > 10f) throw AssertionError("LNHOME 尾缝红：$seamResult")
     }
 
     @Test
@@ -139,8 +141,9 @@ class LongNameCaptureTest {
             }
         }
         if (best == null || bestPt == null) {
-            println("LONGNAME 红：视口内找不到长名专辑行")
-            return
+            val err = "LONGNAME 红：视口内找不到长名专辑行（夹具未覆盖，判红而非只打印）"
+            println(err)
+            throw AssertionError(err)
         }
         println("LONGNAME marker=$m")
         println("LONGNAME flightKey=${m.albumKey} srcRect=${v.flightSrcRects[m.albumKey]}")

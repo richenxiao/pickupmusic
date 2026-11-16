@@ -4976,7 +4976,13 @@ private fun DetailOverlayHost(
             // 让整行字在最后一帧才补全（f36→f37 包围盒 +215px 跳变）。实测 f19 起飞行体
             // 已覆盖尾部落点（尾部区域像素 = 写真色），提前淡入不会"白字浮在奶油底上"，
             // 因此回到与退出方向一致的 0.4d/0.5d。
-            val tailAlpha = com.shiyin.music.ui.Flight.sub(0.4f, 0.5f)
+            // 2026-11-16 复发根因：尾部用**时间进度** sub(0.4f,0.5f)，前缀用**几何进度**
+            // geometryP（缓动）。缓动让前缀前快后慢，尾部却按线性时间在 0.4d 就淡入，
+            // 前缀还没落到终态位置 ⇒ 用户看到"前半与后半错位，随后才对齐"。
+            // 修法：尾部淡入跟随**几何进度**（与前缀同一时钟），前缀落到 ≥90% 时尾部
+            // 才开始淡入，0.98 时淡完 —— 前缀与尾部始终对齐，不再"先落地再对准"。
+            val gp = com.shiyin.music.ui.Flight.geometryP
+            val tailAlpha = ((gp - 0.90f) / 0.08f).coerceIn(0f, 1f)
             if (com.shiyin.music.ui.AnimProbe.enabled) {
                 com.shiyin.music.ui.AnimProbe.record(
                     "title:tail",
@@ -5046,10 +5052,10 @@ private fun DetailOverlayHost(
                 (showArtistFlyer && tgtArtist != null && srcArtistAnchorForHide != null))
         ) {
             com.shiyin.music.ui.TextFlyState(
-                // 与标题尾部同一条时间线（delay 0.4d、dur 0.5d）：见 titleFlyState 处的
-                // 2026-11-14 说明——旧值 0.93–0.99 让尾部几乎全程不可见。
+                // 与标题尾部同一条规则：跟随**几何进度**（与前缀同一时钟），
+                // 不用时间进度 sub() —— 否则缓动让前缀前快后慢，尾部提前淡入、错位。
                 prefixLen = artistPrefixLen,
-                tailAlpha = com.shiyin.music.ui.Flight.sub(0.4f, 0.5f),
+                tailAlpha = ((com.shiyin.music.ui.Flight.geometryP - 0.90f) / 0.08f).coerceIn(0f, 1f),
             )
         } else null
 

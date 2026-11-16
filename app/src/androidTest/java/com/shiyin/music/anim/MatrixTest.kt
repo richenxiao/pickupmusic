@@ -550,11 +550,11 @@ class MatrixTest {
     fun x2_e11_artistRailScrollOutExit() {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
-        if (m.artists.isEmpty()) { println("MATRIX[X2-E11] 红：无歌手夹具"); return }
+        if (m.artists.isEmpty()) { val e = "MATRIX[X2-E11] 红：无歌手夹具"; println(e); throw AssertionError(e) }
         rule.runOnUiThread { v.libChip = "artists"; v.tab = Tab.Library }
         rule.waitForIdle()
         val artistRow = visibleText(m.artists[0]) ?: run {
-            println("MATRIX[X2-E11] 红：歌手栏视口内找不到 '${m.artists[0]}'"); return
+            val e = "MATRIX[X2-E11] 红：歌手栏视口内找不到 '${m.artists[0]}'"; println(e); throw AssertionError(e)
         }
         artistRow.performClick()
         rule.waitForIdle()
@@ -565,7 +565,7 @@ class MatrixTest {
             rule.onNodeWithTag(railTag).performScrollToNode(hasTestTag(cardTag))
             true
         }.getOrDefault(false)
-        if (!ok) { println("MATRIX[X2-E11] 红：滚不到专辑栏或栏内卡片"); return }
+        if (!ok) { val e = "MATRIX[X2-E11] 红：滚不到专辑栏或栏内卡片"; println(e); throw AssertionError(e) }
         val albumCard = rule.onNodeWithTag(cardTag)
         scrollOutThenExit(
             "X2-E11", "歌手页→专辑", { albumCard.performClick() }, Fixtures.COVER,
@@ -1589,10 +1589,10 @@ class MatrixTest {
     /** D2 页面闪烁：点下到起飞这段，不得出现空白帧、不得有闪烁尖峰、点下到起飞 ≤2 帧。 */
     @Test
     fun d2_enterNoFlashNoStall() {
-        val s = seedHomeDaily() ?: run { println("MATRIX[D2] 红：没有第二张专辑夹具"); return }
+        val s = seedHomeDaily() ?: run { val e = "MATRIX[D2] 红：没有第二张专辑夹具"; println(e); throw AssertionError(e) }
         val (_, _, tag) = s
         val card = runCatching { rule.onNodeWithTag(tag).fetchSemanticsNode() }.getOrNull()
-        if (card == null) { println("MATRIX[D2] 红：首页找不到夹具卡（未覆盖）"); return }
+        if (card == null) { val e = "MATRIX[D2] 红：首页找不到夹具卡（未覆盖）"; println(e); throw AssertionError(e) }
         val pt = card.boundsInWindow.center.let { it.x to it.y }
         val rec = MotionRecorder(rule, out, "D2", mainView = { rule.activity.window.decorView })
         rec.begin()

@@ -65,8 +65,7 @@ class LyricsPanelShotTest {
         pump(100)
         rule.runOnUiThread { v.lySheet = true }
         pump(50)
-        rule.runOnUiThread { if (v.player.isPlaying) v.player.toggle() }
-        pump(12)
+        pump(50)
         val f = File(out, "lyrics_panel.png")
         var ok = false
         rule.runOnUiThread {
@@ -78,6 +77,18 @@ class LyricsPanelShotTest {
             ok = f.exists()
         }
         println("LPS lyricsOn=${v.lyricsOn} lySheet=${v.lySheet} ly=${v.currentLyrics?.parsed?.lines?.size} 截图=$ok ${f.absolutePath}")
+        // 另截一张"没有面板"的歌词页：用户要看左上角返回键样式。
+        rule.runOnUiThread { v.lySheet = false }
+        pump(30)
+        val f2 = File(out, "lyrics_page.png")
+        rule.runOnUiThread {
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bmp))
+            f2.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        println("LPS 歌词页截图=${f2.absolutePath}")
         rule.mainClock.autoAdvance = true
     }
 }
