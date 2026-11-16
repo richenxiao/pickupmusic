@@ -112,15 +112,24 @@ class LongNameLandingPixelTest {
         rule.waitForIdle()
         rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
         val m = Fixtures.seed(ctx, v)
-        rule.runOnUiThread { v.play(m.trackIds.first()) }
+        // 长名专辑 = seed 实际改名的那一张（Fixtures.longNameAlbumId）。不能拿
+        // m.trackIds.first()：那是**歌单夹具**的曲目，可能根本不属于长名专辑，
+        // 首页「最近播放」里就不会出现长名卡片（样本数为 0）。
+        val lnKey = if (Fixtures.longNameAlbumId > 0) "aid:${Fixtures.longNameAlbumId}" else m.albumKey
+        val lnTrackId = rule.runOnUiThread {
+            v.albumOrder(lnKey).firstOrNull()?.id
+        }
+        rule.runOnUiThread { v.play(lnTrackId ?: m.trackIds.first()) }
         rule.waitForIdle()
-        rule.runOnUiThread { v.tab = Tab.Home }
+        rule.runOnUiThread { v.tab = Tab.Home; v.refreshHomeRecentOrder() }
         rule.waitForIdle()
         AnimProbe.enabled = true
-        val card = rule.onNodeWithTag("home_album_home-recent-${m.albumKey}")
+        val card = rule.onNodeWithTag("home_album_home-recent-$lnKey")
         runCatching { rule.waitUntil(20_000) { runCatching { card.fetchSemanticsNode() }.isSuccess } }
         val node = runCatching { card.fetchSemanticsNode() }.getOrNull()
+        println("LNP 长名卡片 key=$lnKey node=${node != null} homeRecent=${v.homeRecentIds.take(6)}")
         if (node == null) {
+            save(grab(), "lnp_fail_home.png")
             AnimProbe.enabled = false
             throw AssertionError("LNP 红：首页找不到长名卡片（样本数为 0 = 红灯）")
         }

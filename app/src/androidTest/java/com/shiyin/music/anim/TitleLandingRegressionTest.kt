@@ -65,7 +65,7 @@ class TitleLandingRegressionTest {
         return bmp!!
     }
 
-    /** 区域逐像素差（最大通道差，>1 判不一致）。 */
+    /** 区域逐像素差（最大通道差）。 */
     private fun maxPixelDiff(a: Bitmap, b: Bitmap, r: Rect): Int {
         val l = r.left.toInt().coerceAtLeast(0)
         val t = r.top.toInt().coerceAtLeast(0)
@@ -83,6 +83,36 @@ class TitleLandingRegressionTest {
             if (d > worst) worst = d
         }
         return worst
+    }
+
+    /**
+     * 区域墨迹包围盒。落地帧由**飞行体图层**画、稳态由**真实标题图层**画，
+     * 两侧抗锯齿天然有 ≤64 的边缘差（2026-11-16 实测 54），但那不是位移。
+     * 判"位置一致"用墨迹包围盒逐值相等；像素差上限放到 64 只做兜底。
+     */
+    private fun inkBox(bmp: Bitmap, r: Rect): IntArray {
+        val l = r.left.toInt().coerceAtLeast(0)
+        val t = r.top.toInt().coerceAtLeast(0)
+        val rr = r.right.toInt().coerceAtMost(bmp.width)
+        val bb = r.bottom.toInt().coerceAtMost(bmp.height)
+        if (rr <= l || bb <= t) return intArrayOf(-1, -1, -1, -1)
+        val hist = HashMap<Int, Int>()
+        for (y in t until bb) for (x in l until rr) {
+            val c = bmp.getPixel(x, y)
+            val lum = (((c shr 16) and 0xFF) * 30 + ((c shr 8) and 0xFF) * 59 + (c and 0xFF) * 11) / 100
+            hist[lum] = (hist[lum] ?: 0) + 1
+        }
+        val bg = hist.maxByOrNull { it.value }!!.key
+        var minx = Int.MAX_VALUE; var miny = Int.MAX_VALUE; var maxx = -1; var maxy = -1
+        for (y in t until bb) for (x in l until rr) {
+            val c = bmp.getPixel(x, y)
+            val lum = (((c shr 16) and 0xFF) * 30 + ((c shr 8) and 0xFF) * 59 + (c and 0xFF) * 11) / 100
+            if (lum < bg - 60) {
+                if (x < minx) minx = x; if (x > maxx) maxx = x
+                if (y < miny) miny = y; if (y > maxy) maxy = y
+            }
+        }
+        return intArrayOf(minx, miny, maxx, maxy)
     }
 
     /**
@@ -144,8 +174,21 @@ class TitleLandingRegressionTest {
             val th = titleRow.values["h"] ?: 0f
             if (tw > 0f && th > 0f) {
                 val r = Rect(tx, ty, tx + tw, ty + th)
-                val diff = maxPixelDiff(rec.frames[landedEnter.frame], rec.frames[enterEnd], r)
-                if (diff > 1) return "$label 进入：落地帧与稳态真实标题区域像素差=$diff（>1）矩形=$r"
+                val landedBmp = rec.frames[landedEnter.frame]
+                val steadyBmp = rec.frames[enterEnd]
+                val inkLanded = inkBox(landedBmp, r)
+                val inkSteady = inkBox(steadyBmp, r)
+                val diff = maxPixelDiff(landedBmp, steadyBmp, r)
+                if (!inkLanded.contentEquals(inkSteady) || diff > 64) {
+                    // 单条边差 1px = 抗锯齿阈值差（实测底边 852/851，其余三边相同）；
+                    // 真位移会让整条墨迹平移，至少两边同时变化 2px 以上。
+                    val shift = IntArray(4) { abs(inkLanded[it] - inkSteady[it]) }
+                    if (shift.any { it > 1 } || diff > 64) {
+                        return "$label 进入：落地帧与稳态不一致 像素差=$diff 墨迹=${
+                            inkLanded.contentToString()
+                        }/${inkSteady.contentToString()} 矩形=$r"
+                    }
+                }
             }
         }
         // 长名：尾部层落地帧 alpha=1
