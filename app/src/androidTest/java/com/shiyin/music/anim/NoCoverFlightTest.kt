@@ -261,23 +261,33 @@ class NoCoverFlightTest {
         println("NCTS 点击后同帧 tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} busy=${v.detailBusy}")
         // 逐帧推进：历史采样只抓切换前后两帧（sleep 期间测试时钟不推进），
         // 看不到"专辑页随旧页滑出"的过程。这里按帧抓，coverPx 按帧判。
+        // 用户拍板的行为：切页途中**专辑页整块跟着旧页滑走**（不能半路露出首页
+        // 列表），落定后才丢弃。专辑大封面 ≈480×480≈23 万像素；首页小卡 ≈7.7 万。
         val coverColor = dominantColor(base, 220, 380, 500, 620)
         rule.mainClock.autoAdvance = false
         pump(2)
         val frames = LinkedHashMap<Int, Bitmap>()
+        var albumSeenInSlide = false
         for (i in 1..30) {
             pump(1)
             val b = grab()
             frames[i] = b
             val n = countColor(b, coverColor, 1247)
-            if (i % 4 == 0 || n > 120_000) {
+            if (n >= 150_000) albumSeenInSlide = true
+            if (i % 4 == 0 || i <= 3) {
                 save(b, "ncts_f${i}.png")
                 println(
                     "NCTS f=$i coverPx=$n tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} " +
                         "detailLib=${v.detailFor(Tab.Library)?.flightKey} busy=${v.detailBusy}",
                 )
             }
-            if (n > 120_000) throw AssertionError("NCTS 红：切页第${i}帧专辑封面仍在屏上（coverPx=$n）")
+            if (i == 30 && n > 120_000) {
+                throw AssertionError("NCTS 红：切页落定后专辑页还在屏上（coverPx=$n）")
+            }
+        }
+        // 切页开头必须看到**整块专辑页**随旧页滑出（≈21 万像素）；露出首页列表时只有 8 万。
+        if (!albumSeenInSlide) {
+            throw AssertionError("NCTS 红：切页途中没有整块专辑页，旧页直接变回了首页列表")
         }
         rule.mainClock.autoAdvance = true
         rule.waitForIdle(); Thread.sleep(300); rule.waitForIdle()

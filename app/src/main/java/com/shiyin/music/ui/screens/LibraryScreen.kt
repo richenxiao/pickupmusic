@@ -1207,7 +1207,7 @@ internal fun PlaylistDetail(
                             Modifier.renderInSharedTransitionScopeOverlay(
                                 zIndexInOverlay = 10f,
                                 // 同专辑页：播放页/歌词本盖上来时控制层留在页内，别钉在上面。
-                                renderInOverlay = { !vm.playerOpen },
+                                renderInOverlay = { !vm.playerOpen && !vm.tabSwitching },
                             )
                         }
                     else Modifier
@@ -1246,7 +1246,8 @@ internal fun PlaylistDetail(
                                             rememberSharedContentState(key = overlay.coverKey),
                                             // 始终挂载：滚动只把 bounds 动画变为瞬时（不再靠卸载躲形变，
                                             // 否则滚动开始/结束会来回触发转场，封面有概率消失）。
-                                            visible = overlay.visible,
+                                            // 切页整页滑动期间回页内渲染，否则共享元素在 overlay 层不跟页平移。
+                                            visible = overlay.visible && !vm.tabSwitching,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
                                                 if (overlay.scrolling) tween(0)
                                                 else com.shiyin.music.ui.Flight.spec
@@ -1799,7 +1800,8 @@ internal fun AlbumDetail(
                                             rememberSharedContentState(key = overlay.coverKey),
                                             // 始终挂载：滚动只把 bounds 动画变为瞬时（不再靠卸载躲形变，
                                             // 否则滚动开始/结束会来回触发转场，封面有概率消失）。
-                                            visible = overlay.visible,
+                                            // 切页整页滑动期间回页内渲染，否则共享元素在 overlay 层不跟页平移。
+                                            visible = overlay.visible && !vm.tabSwitching,
                                             boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
                                                 if (overlay.scrolling) tween(0)
                                                 else com.shiyin.music.ui.Flight.spec
@@ -2468,7 +2470,7 @@ internal fun AlbumDetail(
                             zIndexInOverlay = 10f,
                             // 播放页/歌词本盖上来时不能留在共享 overlay：那层在播放页之上，
                             // 会把详情页返回键钉在播放页/歌词本上（真机反馈的按钮叠层）。
-                            renderInOverlay = { !vm.playerOpen },
+                            renderInOverlay = { !vm.playerOpen && !vm.tabSwitching },
                         )
                     }
                 else Modifier
@@ -3315,7 +3317,7 @@ internal fun ArtistDetail(
                         // 写真在共享 overlay 里（静止态也在），控制层必须始终更高。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { overlay?.hoist ?: true },
+                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching },
                         )
                     } else Modifier
                 )
@@ -3362,7 +3364,7 @@ internal fun ArtistDetail(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { overlay?.hoist ?: true },
+                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching },
                         )
                     } else Modifier
                 )
@@ -3420,7 +3422,7 @@ internal fun ArtistDetail(
                         // 短名（titleFly==null）保持原层级，行为不变。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = if (overlay?.titleFly != null) 8.5f else 5f,
-                            renderInOverlay = { overlay?.hoist ?: true },
+                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching },
                         )
                     } else Modifier
                 ),

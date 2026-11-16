@@ -462,14 +462,15 @@ fun AppRoot(vm: MainViewModel) {
                             // A3b：三个 tab 走同一个常驻 pager（页内自己处理 padding/背景）
                             key == "tabs" -> TabPager(
                                 vm, sharedScope, pagerOffset,
-                                // 1a：切页一开始就把旧页详情丢掉，并把 detailTab 立刻切到
-                                // 新页 —— 旧宿主当场销毁，详情不飞回、不随页面平移。
-                                onSwitchStart = {
-                                    detailTab = vm.tab
-                                    vm.discardOtherDetails(vm.tab)
-                                },
+                                // 切页开始：详情宿主保持旧页实例随页面滑出；同时把返回键/
+                                // 封面从共享 overlay 拉回页内（否则它们不跟页平移、钉在屏上）。
+                                onSwitchStart = { vm.tabSwitching = true },
                             ) { fromIdx ->
+                                // 落定：这时才把展示页切到新页并丢弃旧页详情。
+                                // detailTab 变化 ⇒ 旧宿主销毁，回来时是干净的根页。
                                 detailTab = vm.tab
+                                vm.discardOtherDetails(vm.tab)
+                                vm.tabSwitching = false
                                 Diag.d("FlyDebug", "tabSettled from=$fromIdx to=${vm.tab}")
                             }
                             else -> LibraryScreen(vm, sharedScope)
@@ -477,10 +478,13 @@ fun AppRoot(vm: MainViewModel) {
                     }
                     // 统一详情覆盖层：在舞台之上、底栏/迷你条之下（二者是 Column 后续兄弟）。
                     // P7 切页随动：详情层不在 pager 里，靠 pagerOffset 自己平移。
-                    // ⚠️ 2026-11-16（用户复测："切过去时专辑页不是瞬间关闭"）：旧页宿主
-                    // **不能再渲染**。切页时底部导航已同步丢弃离开页的详情，但这里记得的
-                    // `shown` 仍会按 pagerOffset 把整张专辑页顺着页面滑出去 —— 观感就是
-                    // "切过去了专辑页还在动"。判据加"该页没有详情"：详情已丢 ⇒ 不组合宿主。
+                    // 2026-11-16（用户两次复测后拍板）：
+                    //  · 切页过程中**专辑页要跟着整页一起滑走**，不能半路露出首页列表；
+                    //  · 切完之后才丢弃，回来时是干净的根页。
+                    // 做法：宿主按 `detailTab`（当前展示详情的那一页）分键 —— 切页期间
+                    // detailTab 仍是旧页，宿主实例**原样保留**（shown/相位都不重建），
+                    // 只是按 pagerOffset 平移，视觉上就是详情页随旧页滑出；
+                    // TabPager 落定后才把 detailTab 切到新页并丢弃旧页详情（宿主随之销毁）。
                     val idxOf = { tb: Tab ->
                         when (tb) {
                             Tab.Home -> 0f
@@ -488,28 +492,13 @@ fun AppRoot(vm: MainViewModel) {
                             Tab.Library -> 2f
                         }
                     }
-                    if (detailTab != vm.tab && vm.detailFor(detailTab) != null) {
-                        androidx.compose.runtime.key(0) {
-                            Box(
-                                Modifier.fillMaxSize().graphicsLayer {
-                                    translationX = (idxOf(detailTab) - pagerOffset.floatValue) * size.width
-                                },
-                            ) {
-                                DetailOverlayHost(vm, sharedScope, detailTab, pageActive = false)
-                            }
-                        }
-                    }
-                    // 前台宿主按**页**分键：切页换了 tab 就是换一个宿主实例。
-                    // 用固定 key(1) 时同一个宿主槽会被新页复用，remember 里的 `shown`
-                    // 仍是旧页那张专辑 ⇒ 切页后专辑页原样盖在目标页上跑退出动画
-                    // （用户 2026-11-16 截图：专辑页 → 音乐库 残留整页）。
-                    androidx.compose.runtime.key(vm.tab) {
+                    androidx.compose.runtime.key(detailTab) {
                         Box(
                             Modifier.fillMaxSize().graphicsLayer {
-                                translationX = (idxOf(vm.tab) - pagerOffset.floatValue) * size.width
+                                translationX = (idxOf(detailTab) - pagerOffset.floatValue) * size.width
                             },
                         ) {
-                            DetailOverlayHost(vm, sharedScope, vm.tab)
+                            DetailOverlayHost(vm, sharedScope, detailTab)
                         }
                     }
                     // ── 播放页：主窗口内的覆盖层（2026-11-15，第一批第 3 项）──────────
@@ -1770,11 +1759,8 @@ private fun BottomNav(vm: MainViewModel) {
                             }
                             // v1.2.0 #6 修复：从歌手/专辑等下钻页点底部导航应回该 tab 根，
                             // 不能只切 tab（artistKey/albumKey 仍在 → 歌手页不退 → "没反应"）。
-                            // 2026-11-16：切页**当场丢弃**离开页的详情（不播退场动画）。
-                            // 详情页随页面一起滑走已经够交代；若等 TabPager 动画开始才丢，
-                            // 旧详情会与目标页同屏停留，回来时也还可能复现。用户拍板：
-                            // 切过去就走，回来时是干净的根页。
-                            vm.discardOtherDetails(tab)
+                            // 2026-11-16：离开页的详情**不在这里丢** —— 切页期间它随旧页
+                            // 滑出，TabPager 落定后才丢弃（用户拍板：切页途中不要露出首页列表）。
                             // 2026-11-16：点「首页」= 重排一次「最近播放」；停留首页期间的
                             // 播放不再实时重排（否则退出专辑页时封面飞向新位置）。
                             if (tab == Tab.Home) vm.refreshHomeRecentOrder()

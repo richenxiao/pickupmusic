@@ -1332,6 +1332,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var flightExitTo by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
 
     var detailSurfaceByTab by mutableStateOf<Map<Tab, Boolean>>(emptyMap())
+    /**
+     * 底部 tab 正在做整页滑动（TabPager 动画期间）。
+     *
+     * 详情页里返回键/封面这类元素平时画在 SharedTransitionLayout 的 overlay 层，
+     * 不继承页面容器的 graphicsLayer 平移 —— 切页时整页在滑、它们却钉在屏幕上。
+     * 切页期间让它们回页内渲染，详情页才是"整块随页滑走"。
+     */
+    var tabSwitching by mutableStateOf(false)
     fun setDetailSurface(t: Tab, active: Boolean) {
         detailSurfaceByTab = detailSurfaceByTab + (t to active)
     }
