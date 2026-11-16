@@ -55,15 +55,19 @@ class HomeRecentOrderTest {
         // 第一首时快照为空 → 接收一次（冷启动/首个播放必须有内容）。
         rule.waitUntil(20_000) { v.homeRecentIds.contains(t1) }
         println("HRO after t1: recent=${v.recentIds.take(3)} home=${v.homeRecentIds.take(3)}")
+        // 冻结点：此后只允许用户点「首页」标签才变。
+        val frozen = v.homeRecentIds
 
         rule.runOnUiThread { v.play(t2.id) }
         rule.waitUntil(20_000) { v.recentIds.firstOrNull() == t2.id }
         rule.waitForIdle()
         println("HRO after t2: recent=${v.recentIds.take(3)} home=${v.homeRecentIds.take(3)}")
 
-        assertFalse(
-            "HRO 红：停留首页期间「最近播放」被实时重排（homeRecentIds 首位=${v.homeRecentIds.firstOrNull()}）",
-            v.homeRecentIds.firstOrNull() == t2.id,
+        // 不能拿 first()==t2 判：设备上 t2 本来就可能已在快照首位（播放历史跨进程残留），
+        // 那样"冻结"与"重排"不可区分。判据 = 快照与冻结点逐项相等。
+        assertEquals(
+            "HRO 红：停留首页期间「最近播放」被实时重排 frozen=$frozen now=${v.homeRecentIds}",
+            frozen, v.homeRecentIds,
         )
 
         // 用户主动点「首页」标签 → 重排一次。

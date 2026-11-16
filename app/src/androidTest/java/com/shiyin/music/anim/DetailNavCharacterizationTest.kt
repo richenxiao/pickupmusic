@@ -341,6 +341,16 @@ class DetailNavCharacterizationTest {
         seedKeys(m)
         val artist = m.artists.firstOrNull() ?: "Dirty Moss"
         val trackId = m.trackIds.first()
+        // 播的这条曲目的歌手不一定等于歌手栏第一位（夹具 trackIds 取的是"最近添加"那批），
+        // 期望串里的 NAME/NAME2 必须按**实际会打开的歌手**来取，否则张冠李戴（实测红）。
+        val playedArtist = v.trackById(trackId)?.artist
+            ?.let { com.shiyin.music.data.MediaScanner.splitArtists(it).firstOrNull() }
+        val artistSym = when (playedArtist) {
+            m.artists.getOrNull(0) -> "NAME"
+            m.artists.getOrNull(1) -> "NAME2"
+            null -> "NAME"
+            else -> playedArtist
+        }
 
         rule.runOnUiThread { v.tab = Tab.Library }
         rule.waitForIdle()
@@ -371,7 +381,7 @@ class DetailNavCharacterizationTest {
 
         // 播放页点歌手名：底层=当时开着的详情（这里为空 → 无 behind 直开）。
         rule.runOnUiThread { v.goArtistOf(trackId, androidx.compose.ui.geometry.Rect(0f, 0f, 10f, 10f)) }
-        step(v, "播放页点歌手名", "opened=Artist[player-artist-NAME] behind=- below=- promote=false returnTo=- busy=false")
+        step(v, "播放页点歌手名", "opened=Artist[player-artist-$artistSym] behind=- below=- promote=false returnTo=- busy=false")
         rule.runOnUiThread { v.requestCloseDetail() }
         step(v, "返回", closed)
 
@@ -379,7 +389,7 @@ class DetailNavCharacterizationTest {
         rule.runOnUiThread { v.openLibraryAlbumDetail(m.albumKey, "lib-album:${m.albumKey}") }
         step(v, "开专辑 A", "opened=Album[lib-album:A] behind=- below=- promote=false returnTo=- busy=false")
         rule.runOnUiThread { v.goArtistOf(trackId, androidx.compose.ui.geometry.Rect(0f, 0f, 10f, 10f)) }
-        step(v, "专辑上播放页点歌手名", "opened=Artist[player-artist-NAME] behind=Album[lib-album:A] below=- promote=false returnTo=- busy=false")
+        step(v, "专辑上播放页点歌手名", "opened=Artist[player-artist-$artistSym] behind=Album[lib-album:A] below=- promote=false returnTo=- busy=false")
         rule.runOnUiThread { v.requestCloseDetail() }
         midFlight(v, "歌手→返回专辑(退出)", listOf("busy=true", "opened=-", "promote=true"))
         step(v, "返回专辑 settle(提升)", "opened=Album[lib-album:A] behind=- below=- promote=false returnTo=- busy=false")

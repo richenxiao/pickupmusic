@@ -67,7 +67,9 @@ class LongNameCaptureTest {
         // 实测基线有一次 15s 等不到卡片。先播一首夹具专辑的曲目，保证它进最近播放。
         rule.runOnUiThread { v.play(m.trackIds.first()) }
         rule.waitForIdle()
-        rule.runOnUiThread { v.tab = Tab.Home }
+        // 2026-11-16 起「最近播放」是展示快照：只在用户点「首页」标签时重排。程序化切 tab
+        // 不触发，测试必须显式刷新一次，否则卡片永远不会进 Home 列表。
+        rule.runOnUiThread { v.tab = Tab.Home; v.refreshHomeRecentOrder() }
         rule.waitForIdle()
         val cardMatcher = rule.onNodeWithTag("home_album_home-recent-${m.albumKey}")
         runCatching {
