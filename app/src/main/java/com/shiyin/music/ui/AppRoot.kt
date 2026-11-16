@@ -476,9 +476,11 @@ fun AppRoot(vm: MainViewModel) {
                         }
                     }
                     // 统一详情覆盖层：在舞台之上、底栏/迷你条之下（二者是 Column 后续兄弟）。
-                    // P7 切页随动：详情层不在 pager 里，靠 pagerOffset 自己平移——
-                    // 旧页的详情在动画期间**仍然渲染**（随页面滑出），动画结束才下线；
-                    // 新页的详情从一开始就按"目标页 - 浮点页码"的偏移滑入。
+                    // P7 切页随动：详情层不在 pager 里，靠 pagerOffset 自己平移。
+                    // ⚠️ 2026-11-16（用户复测："切过去时专辑页不是瞬间关闭"）：旧页宿主
+                    // **不能再渲染**。切页时底部导航已同步丢弃离开页的详情，但这里记得的
+                    // `shown` 仍会按 pagerOffset 把整张专辑页顺着页面滑出去 —— 观感就是
+                    // "切过去了专辑页还在动"。判据加"该页没有详情"：详情已丢 ⇒ 不组合宿主。
                     val idxOf = { tb: Tab ->
                         when (tb) {
                             Tab.Home -> 0f
@@ -486,7 +488,7 @@ fun AppRoot(vm: MainViewModel) {
                             Tab.Library -> 2f
                         }
                     }
-                    if (detailTab != vm.tab) {
+                    if (detailTab != vm.tab && vm.detailFor(detailTab) != null) {
                         androidx.compose.runtime.key(0) {
                             Box(
                                 Modifier.fillMaxSize().graphicsLayer {

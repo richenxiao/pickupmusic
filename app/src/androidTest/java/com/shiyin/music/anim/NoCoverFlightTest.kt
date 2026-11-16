@@ -83,6 +83,30 @@ class NoCoverFlightTest {
         return Triple(maxDiff, bad, intArrayOf(minx, miny, maxx, maxy))
     }
 
+    /** 区域内出现次数最多的颜色（占位封面的纯色底）。 */
+    private fun dominantColor(bmp: Bitmap, l: Int, t: Int, r: Int, bo: Int): Int {
+        val hist = HashMap<Int, Int>()
+        for (y in t until bo) for (x in l until r) {
+            val c = bmp.getPixel(x, y) or (0xFF shl 24)
+            hist[c] = (hist[c] ?: 0) + 1
+        }
+        return hist.maxByOrNull { it.value }!!.key
+    }
+
+    /** `maxY` 以上与 [color] 相近（容差 [tol]）的像素数。 */
+    private fun countColor(bmp: Bitmap, color: Int, maxY: Int, tol: Int = 4): Int {
+        var n = 0
+        for (y in 0 until minOf(bmp.height, maxY)) for (x in 0 until bmp.width) {
+            val p = bmp.getPixel(x, y) or (0xFF shl 24)
+            var d = 0
+            for (sh in intArrayOf(0, 8, 16)) {
+                d = maxOf(d, kotlin.math.abs(((p shr sh) and 0xFF) - ((color shr sh) and 0xFF)))
+            }
+            if (d <= tol) n++
+        }
+        return n
+    }
+
     private fun tap(x: Float, y: Float) {
         val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
         val up = android.view.MotionEvent.obtain(0L, 1L, android.view.MotionEvent.ACTION_UP, x, y, 0)
@@ -233,30 +257,37 @@ class NoCoverFlightTest {
         val fs = AnimProbe.rows().lastOrNull { it.key == "flight:state" }?.values ?: emptyMap()
         println("NCTS 落定 tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} ph=${fs["ph"]} art=${fs["art"]}")
         val base = grab(); save(base, "ncts_album_base.png")
-        val t0 = System.nanoTime()
         rule.onNodeWithTag("nav_library").performClick()
         println("NCTS 点击后同帧 tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} busy=${v.detailBusy}")
-        val frames = LinkedHashMap<Long, Bitmap>()
-        for (ms in longArrayOf(60, 120, 200, 300, 450, 600, 900)) {
-            while ((System.nanoTime() - t0) / 1_000_000 < ms) Thread.sleep(10)
-            val b = grab(); save(b, "ncts_tab_${ms}ms.png"); frames[ms] = b
-            println(
-                "NCTS tab @${ms}ms tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} " +
-                    "detailLib=${v.detailFor(Tab.Library)?.flightKey} busy=${v.detailBusy}",
-            )
+        // 逐帧推进：历史采样只抓切换前后两帧（sleep 期间测试时钟不推进），
+        // 看不到"专辑页随旧页滑出"的过程。这里按帧抓，coverPx 按帧判。
+        val coverColor = dominantColor(base, 220, 380, 500, 620)
+        rule.mainClock.autoAdvance = false
+        pump(2)
+        val frames = LinkedHashMap<Int, Bitmap>()
+        for (i in 1..30) {
+            pump(1)
+            val b = grab()
+            frames[i] = b
+            val n = countColor(b, coverColor, 1247)
+            if (i % 4 == 0 || n > 120_000) {
+                save(b, "ncts_f${i}.png")
+                println(
+                    "NCTS f=$i coverPx=$n tab=${v.tab} detailHome=${v.detailFor(Tab.Home)?.flightKey} " +
+                        "detailLib=${v.detailFor(Tab.Library)?.flightKey} busy=${v.detailBusy}",
+                )
+            }
+            if (n > 120_000) throw AssertionError("NCTS 红：切页第${i}帧专辑封面仍在屏上（coverPx=$n）")
         }
-        rule.waitForIdle(); Thread.sleep(600); rule.waitForIdle()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle(); Thread.sleep(300); rule.waitForIdle()
         val after = grab(); save(after, "ncts_after.png")
         val (mx, bad, bb) = fullDiff(base, after)
         println("NCTS 切页后残留 maxDiff=$mx bad=$bad bbox=${bb.contentToString()} tab=${v.tab}")
         AnimProbe.enabled = false
-        // 鬼影判据：切页 120ms/300ms 时若整张专辑详情还盖着，画面与"专辑页基准帧"
-        // 几乎一致（bad≈0）；正常应为首页/音乐库滑入 ⇒ 大面积像素不同。
-        for (ms in longArrayOf(120, 300)) {
-            val (_, ghostBad, ghostBox) = fullDiff(base, frames.getValue(ms))
-            println("NCTS ghost@${ms}ms bad=$ghostBad bbox=${ghostBox.contentToString()}")
-            if (ghostBad < 100_000) throw AssertionError("NCTS 红：${ms}ms 画面仍是专辑详情页（bad=$ghostBad）")
-        }
+        val (_, ghostBad, ghostBox) = fullDiff(base, frames.getValue(30))
+        println("NCTS ghost@f30 bad=$ghostBad bbox=${ghostBox.contentToString()}")
+        if (ghostBad < 100_000) throw AssertionError("NCTS 红：30 帧后画面仍是专辑详情页（bad=$ghostBad）")
 
         // ── 返回腿：在音乐库点「首页」回到首页 —— 首页必须干净：
         // 专辑详情页不得复活（切页时已丢弃），页面上不得再有它的痕迹。
