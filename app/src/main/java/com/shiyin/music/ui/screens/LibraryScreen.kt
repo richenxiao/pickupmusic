@@ -1882,17 +1882,17 @@ internal fun AlbumDetail(
                         )
                     } else if (artState.resolved) {
                         // 确认"这首确实没有封面"才画占位字母（任务 A：位图加载间隙绝不画白底）。
-                        Box(
-                            Modifier
-                                .size(220.dp)
-                                .offset(x = 80.dp, y = (-70).dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.2f))
-                        )
+                        // 2026-11-16：与列表卡片/飞行体**同一份生成封面**——纯色底 + 专辑首字，
+                        // 字号按覆盖宽度等比（0.36，与 CoverArt 的 fontSize 同一口径），
+                        // 并删掉原来那张装饰圆：它只存在于详情页，导致同一张专辑三处三个样子。
                         Text(
-                            first.album.first().uppercase(),
+                            first.initial,
                             fontFamily = Caprasimo,
-                            style = body(88f, FontWeight.Normal, fg).copy(fontFamily = Caprasimo),
+                            style = body(
+                                (screenWDp - 40f) * 0.75f * 0.36f,
+                                FontWeight.Normal,
+                                fg,
+                            ).copy(fontFamily = Caprasimo),
                         )
                     }
                     // artState.resolved == false（还在加载）：留白（透明），绝不画白底占位。

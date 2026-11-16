@@ -32,8 +32,14 @@ data class Track(
      */
     val initial: String
         get() = (album.firstOrNull() ?: title.firstOrNull())?.uppercase()?.toString() ?: "♪"
-    /** Stable palette slot for the generative cover placeholder (id mod 5, per handoff). */
-    val paletteIndex: Int get() = (id % 5).toInt()
+    /**
+     * 生成封面（占位封面）的调色板槽位。
+     *
+     * 2026-11-16 用户实测：同一张无封面专辑在首页卡片是橙粉色、专辑页是灰色——
+     * 旧实现按**曲目 id** 取模，同专辑不同曲目取到不同槽位。封面代表的是专辑，
+     * 颜色必须**按专辑**稳定（有 albumId 用 albumId，没有才退回曲目 id）。
+     */
+    val paletteIndex: Int get() = ((if (albumId > 0) albumId else id) % 5).toInt()
 }
 
 fun albumKeyOf(album: String, artist: String, albumId: Long = 0): String {
