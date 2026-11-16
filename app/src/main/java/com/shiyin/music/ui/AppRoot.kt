@@ -5578,6 +5578,10 @@ private fun DetailOverlayHost(
                         startRadiusDp = current.startRadiusDp,
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
                         pageActive = pageActive,
+                        // 播放页/歌词本开着时，本页控制层（返回键/大字/操作栏）不能留在共享
+                        // overlay 里——共享 overlay 在播放页之上，会把歌手页的按钮钉在
+                        // 播放页和歌词本上（真机反馈：一堆按钮元素叠在一起）。
+                        hoist = !vm.playerOpen,
                         // 播放页入口：手写飞行落定前隐藏写真，落定后显示。
                         // 列表入口（音乐库/歌手页卡片）走统一飞行层：一武装就藏写真，
                         // 与专辑封面同一条判据，避免起点/终点同时可见。

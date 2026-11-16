@@ -72,6 +72,79 @@ class LyricsOverlapShotTest {
     }
 
     @Test
+    fun realClickArtistDetailOverlayToLyrics() {
+        // 与上一条同样的链路，但歌手页是**详情覆盖层**（搜索页/歌手链接进入的那套），
+        // 详情层与播放页/歌词本同在共享转场 overlay 里——最可疑的叠层来源。
+        Thread.sleep(1000)
+        val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
+        rule.runOnUiThread {
+            v.finishScan()
+            if (!v.hasMediaPermission) v.onPermissionGranted()
+        }
+        rule.waitForIdle()
+        rule.waitUntil(60_000) { v.tracksRaw.isNotEmpty() }
+        val track = v.tracksRaw.firstOrNull { it.albumId > 0 } ?: v.tracksRaw.first()
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread {
+            v.openArtistDetailDirect(track.artist)
+            v.importLrcContent("overlap_shot.lrc", lrc, track.id)
+        }
+        pump(90)
+        shot("ov4_detail.png")
+        println("OV4 detail opened=${v.openedDetail?.type}/${v.openedDetail?.id} busy=${v.detailBusy}")
+
+        val rowNode = runCatching { rule.onAllNodesWithText(track.title)[0].fetchSemanticsNode() }.getOrNull()
+        if (rowNode == null) {
+            println("OV4 红：详情层找不到曲目行 '${track.title}'")
+            rule.mainClock.autoAdvance = true
+            return
+        }
+        val rc = rowNode.boundsInWindow.center
+        tap(rc.x, rc.y)
+        pump(90)
+        if (!v.playerOpen) {
+            tap(360f, rule.activity.window.decorView.height - 294f)
+            pump(90)
+        }
+        shot("ov4_player.png")
+        println("OV4 playerOpen=${v.playerOpen} opened=${v.openedDetail?.type}/${v.openedDetail?.id}")
+        val card = v.lyricsCardBounds
+        println("OV4 歌词卡片 bounds=$card")
+        if (card != null && card.width > 10f) {
+            tap(card.center.x, card.center.y)
+            pump(80)
+            shot("ov4_mid.png")
+            println("OV4 mid pp=${v.morph.progress.value}")
+            pump(60)
+            shot("ov4_end.png")
+            println("OV4 end pp=${v.morph.progress.value} lyricsOn=${v.lyricsOn} opened=${v.openedDetail?.type}/${v.openedDetail?.id}")
+            // 判据（2026-11-16 真机叠层）：歌词本落定后，歌手页操作栏「⋯/随机/播放」的
+            // 橙色主播放键不能还画在歌词本上。修前该区域橙色像素 8281，修后 0。
+            var orange = 0
+            rule.runOnUiThread {
+                val view = rule.activity.window.decorView
+                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bmp))
+                for (x in (bmp.width * 0.75f).toInt() until bmp.width - 5) {
+                    for (y in (bmp.height * 0.3375f).toInt() until (bmp.height * 0.45f).toInt()) {
+                        val c = bmp.getPixel(x, y)
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        if (r > 140 && g in 55..150 && b < 110) orange++
+                    }
+                }
+                bmp.recycle()
+            }
+            println("OV4 操作栏区域橙色像素=$orange")
+            if (orange > 200) {
+                throw AssertionError("OV4 红：歌词本打开后歌手页操作栏仍叠在上面（橙色像素=$orange）")
+            }
+        }
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun realClickArtistToLyrics() {
         Thread.sleep(1000)
         val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]

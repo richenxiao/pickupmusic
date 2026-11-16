@@ -1202,7 +1202,13 @@ internal fun PlaylistDetail(
             Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
                 Box(
                     if (overlay != null)
-                        with(sharedScope) { Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 10f) }
+                        with(sharedScope) {
+                            Modifier.renderInSharedTransitionScopeOverlay(
+                                zIndexInOverlay = 10f,
+                                // 同专辑页：播放页/歌词本盖上来时控制层留在页内，别钉在上面。
+                                renderInOverlay = { !vm.playerOpen },
+                            )
+                        }
                     else Modifier
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2426,7 +2432,9 @@ internal fun AlbumDetail(
                     with(sharedScope) {
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { true },
+                            // 播放页/歌词本盖上来时不能留在共享 overlay：那层在播放页之上，
+                            // 会把详情页返回键钉在播放页/歌词本上（真机反馈的按钮叠层）。
+                            renderInOverlay = { !vm.playerOpen },
                         )
                     }
                 else Modifier
