@@ -45,6 +45,20 @@ class RealCoverArtistAlbumTest {
     private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val out get() = File(ctx.getExternalFilesDir(null), "animshots").apply { mkdirs() }
 
+    private companion object {
+        /**
+         * 固定夹具身份（2026-11-17 预检）：每次安装都写同一份数据，入口不再随设备曲库而变。
+         * 名字里不放 `·`/`,`/`&` 等分隔符——`MediaScanner.splitArtists` 会把它们当多歌手拆开，
+         * 拆分后的名字与夹具名对不上（实测 "ZZ·FIXTURE·歌手" 拆成 "ZZ·FI"、"ZZFIXTUREARTIST" 拆成 "ZZFI"——
+         * 可见 `x` 本身也被当分隔符）。
+         */
+        const val FIX_ALBUM = "ZZALBUMALPHA"
+        const val FIX_ARTIST = "ZZALPHAARTIST"
+        val FIX_TITLES = listOf("ZZTRACKONE", "ZZTRACKTWO", "ZZTRACKTHREE")
+        /** 固定 DATE_ADDED（2030 前后），让夹具在「最近添加」排序里恒居首位。 */
+        const val FIX_DATE_ADDED = 1_900_000_000L
+    }
+
     private fun boot(): MainViewModel {
         val v = ViewModelProvider(rule.activity)[MainViewModel::class.java]
         rule.runOnUiThread {
@@ -89,13 +103,21 @@ class RealCoverArtistAlbumTest {
     @Test
     fun e1_realCoverArtistAlbumEnterExit() {
         val v = boot()
-        // 选曲数最多的专辑，**清掉夹具覆盖**，强制使用真实内嵌封面 + 真实歌手写真。
+        // 2026-11-17 预检：固定夹具。原先按「曲数最多的专辑」选入口，选到哪张随设备曲库
+        // 而变，出生提交与当前提交的两次跑就不是同一份数据。现在由本用例自己往
+        // MediaStore 写三首固定曲目（固定歌手/专辑/曲名/内嵌封面位图），每次安装同样数据。
+        seedFixedAlbum(ctx)
+        rule.runOnUiThread { v.rescanSilently() }
+        rule.waitUntil(60_000) { v.tracksRaw.any { it.album == FIX_ALBUM } }
         val tracks = v.tracksRaw.filter { it.albumId > 0 }
-        val group = tracks.groupBy { it.albumId }.maxByOrNull { it.value.size }!!
-        val t = group.value.first()
+        val group = tracks.filter { it.album == FIX_ALBUM && it.artist == FIX_ARTIST }
+        if (group.size != FIX_TITLES.size) {
+            throw AssertionError("REAL 红：固定夹具曲目数=${group.size}（应 ${FIX_TITLES.size}）")
+        }
+        val t = group.first()
         val albumId = t.albumId
         val albumName = t.album
-        val artistName = t.artist.ifBlank { "Unknown" }
+        val artistName = t.artist
         val albKey = albumKeyOf(albumName, artistName, albumId)
         runBlocking {
             val dao = AppDatabase.get(ctx).dao()
@@ -105,10 +127,17 @@ class RealCoverArtistAlbumTest {
         com.shiyin.music.ui.components.ArtCache.clearAll(ctx)
         com.shiyin.music.ui.components.ArtCache.invalidateAlbum(ctx, albumId)
 
-        rule.runOnUiThread { v.tab = Tab.Library; v.libChip = "artists" }
+        // 固定夹具曲目的 DATE_ADDED 是固定的很新值 ⇒ 按"最近添加"排序时恒在首位；
+        // 设备上若残留了 A-Z 排序设置，夹具会被排到列表末尾而不可见（实测红）。
+        rule.runOnUiThread { v.libSortAz = false; v.tab = Tab.Library; v.libChip = "artists" }
         runCatching { rule.waitForIdle() }
+        val entries = v.libraryArtistEntries()
+        println(
+            "REAL 诊断 libChip=${v.libChip} tracks=${v.tracksRaw.size} artists=${entries.size} " +
+                "hasFix=${entries.any { it.key == artistName }} 前3=${entries.take(3).map { it.key }}",
+        )
         runCatching { rule.waitUntil(10_000) { visibleText(artistName) != null } }
-        if (!clickText(artistName)) { println("REAL 红: 找不到/点不到歌手行"); return }
+        if (!clickText(artistName)) { throw AssertionError("REAL 红: 找不到/点不到歌手行 '$artistName'") }
         runCatching { rule.waitUntil(15_000) { v.detailBusy } }
         rule.waitUntil(15_000) { v.openedDetail != null && !v.detailBusy }
 
@@ -119,9 +148,9 @@ class RealCoverArtistAlbumTest {
                 .performScrollToNode(androidx.compose.ui.test.hasTestTag("artist_album_$albKey"))
             true
         }.getOrDefault(false)
-        if (!scrolled) { println("REAL 红: 歌手页专辑栏里没有 $albKey"); return }
+        if (!scrolled) { throw AssertionError("REAL 红: 歌手页专辑栏里没有 $albKey") }
         val card = runCatching { rule.onNodeWithTag("artist_album_$albKey") }.getOrNull()
-        if (card == null) { println("REAL 红: 找不到专辑卡"); return }
+            ?: throw AssertionError("REAL 红: 找不到专辑卡")
 
         val rec = MotionRecorder(rule, out, "REAL", mainView = { rule.activity.window.decorView })
         rec.begin()
@@ -141,11 +170,15 @@ class RealCoverArtistAlbumTest {
         rec.end()
 
         // 热缓存再进一次（不清 ArtCache，封面已解码）：同一入口同一交互。
-        runCatching {
+        // 2026-11-17 预检：旧写法用 `hasTestTag("artist_album_")` 前缀去找卡——hasTestTag 是
+        // **全等**匹配，永远找不到 ⇒ 热缓存这一段长期被静默跳过（"样本数为 0"的老坑）。
+        // 改为与上面同一个已知 tag 重新查询节点。
+        val card2 = runCatching {
             rule.onNodeWithTag("artist_album_rail")
-                .performScrollToNode(androidx.compose.ui.test.hasTestTag("artist_album_"))
-        }
-        val card2 = runCatching { rule.onNodeWithTag("artist_album_") }.getOrNull()
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("artist_album_$albKey"))
+            rule.onNodeWithTag("artist_album_$albKey")
+        }.getOrNull()
+        if (card2 == null) throw AssertionError("REAL 红: 热缓存段找不到专辑卡")
         if (card2 != null) {
             val rec2 = MotionRecorder(rule, out, "REALW", mainView = { rule.activity.window.decorView })
             rec2.begin()
@@ -166,8 +199,9 @@ class RealCoverArtistAlbumTest {
             val s2 = rec2.frames.map { whiteStats(it) }
             val sp2 = whiteSpike(s2)
             println("REALW 热缓存 帧数=${s2.size} 最大近白=%.2f%% 尖峰=$sp2".format(s2.maxOf { it.second } * 100))
-        } else {
-            println("REALW 热缓存: 找不到专辑卡，跳过")
+            if (sp2 != null) {
+                throw AssertionError("REALW 红: 热缓存第${sp2}帧近白尖峰（%.2f%%）".format(s2[sp2].second * 100))
+            }
         }
 
         // text:title 颜色探针逐帧输出（cr/cg/cb）。
@@ -193,10 +227,127 @@ class RealCoverArtistAlbumTest {
         println("REAL 帧数=${stats.size} 最大近白=%.2f%% 最大亮度=%.1f 尖峰=$spike 正控=$ctrlSpike".format(
             stats.maxOf { it.second } * 100, stats.maxOf { it.first }))
         when {
-            ctrlSpike == null -> println("REAL 红: 检测器盲区（正控未判出白块）")
+            ctrlSpike == null -> throw AssertionError("REAL 红: 检测器盲区（正控未判出白块）")
             spike == null -> println("REAL 绿: 真实封面+真实点击下无近白尖峰（颜色见上）")
-            else -> println("REAL 红: 第${spike}帧近白尖峰（%.2f%%）".format(stats[spike].second * 100))
+            else -> throw AssertionError("REAL 红: 第${spike}帧近白尖峰（%.2f%%）".format(stats[spike].second * 100))
         }
+    }
+
+    /**
+     * 固定夹具：往 MediaStore 写三首固定曲目（同名歌手/专辑/曲名 + 内嵌 PNG 封面位图）。
+     *
+     * 为什么必须写进 MediaStore 而不是只做覆盖：本用例要的是**真实内嵌封面**这条路
+     * （ArtCache 走 `contentResolver.loadThumbnail(track.uri)`），覆盖层（album_info_override）
+     * 是另一条分支。写真实的 MP3 字节（ID3v2.3 + APIC + 静音 MPEG 帧）才能既固定又走原路径。
+     *
+     * 幂等：先删同名旧夹具再插；DATE_ADDED 固定为夹具时间戳，保证歌手栏顺序也固定。
+     * 用例结束（含失败）由 [cleanupFixedAlbum] 删干净——否则夹具会留进后续用例的曲库，
+     * 下一次全量跑就跟基线不是同一份数据了。
+     */
+    private fun seedFixedAlbum(ctx: android.content.Context) {
+        val resolver = ctx.contentResolver
+        val coll = android.provider.MediaStore.Audio.Media
+            .getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        deleteFixedAlbum(ctx)
+        FIX_TITLES.forEachIndexed { i, title ->
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, "zz_fixture_${i + 1}.mp3")
+                put(android.provider.MediaStore.Audio.Media.TITLE, title)
+                put(android.provider.MediaStore.Audio.Media.ARTIST, FIX_ARTIST)
+                put(android.provider.MediaStore.Audio.Media.ALBUM, FIX_ALBUM)
+                put(android.provider.MediaStore.Audio.Media.ALBUM_ARTIST, FIX_ARTIST)
+                put(android.provider.MediaStore.Audio.Media.TRACK, i + 1)
+                put(android.provider.MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, "Music/ZZFixture")
+                put(android.provider.MediaStore.Audio.Media.IS_MUSIC, 1)
+                put(android.provider.MediaStore.Audio.Media.DATE_ADDED, FIX_DATE_ADDED)
+                put(android.provider.MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(coll, values) ?: throw AssertionError("REAL 红: 夹具插入 MediaStore 失败")
+            resolver.openOutputStream(uri)?.use { it.write(buildFixtureMp3(title, i + 1)) }
+                ?: throw AssertionError("REAL 红: 夹具写不出字节流")
+            val done = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Audio.Media.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+        }
+    }
+
+    private fun deleteFixedAlbum(ctx: android.content.Context) {
+        runCatching {
+            ctx.contentResolver.delete(
+                android.provider.MediaStore.Audio.Media
+                    .getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                "${android.provider.MediaStore.Audio.Media.ALBUM}=? AND ${android.provider.MediaStore.Audio.Media.ARTIST}=?",
+                arrayOf(FIX_ALBUM, FIX_ARTIST),
+            )
+        }
+    }
+
+    /** 用例结束（含失败）清掉固定夹具，别让它污染后续用例 / 下一次全量的曲库。 */
+    @org.junit.After
+    fun cleanupFixedAlbum() {
+        deleteFixedAlbum(ctx)
+    }
+
+    /** 512×512 固定图案封面（四象限 + 同心圆，非纯色、无近白）。 */
+    private fun buildFixtureCoverPng(): ByteArray {
+        val bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val quad = intArrayOf(
+            0xFF1E3A8A.toInt(), 0xFFFF6B35.toInt(), 0xFFFACC15.toInt(), 0xFF10B981.toInt(),
+        )
+        for (i in 0 until 4) {
+            p.color = quad[i]
+            val l = (i % 2) * 256f
+            val t = (i / 2) * 256f
+            c.drawRect(l, t, l + 256f, t + 256f, p)
+        }
+        p.style = android.graphics.Paint.Style.STROKE
+        p.strokeWidth = 28f
+        p.color = 0xFF111827.toInt()
+        c.drawCircle(256f, 256f, 170f, p)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    /** ID3v2.3 帧（v2.3 用普通 32 位大端长度）。 */
+    private fun id3Frame(id: String, payload: ByteArray): ByteArray {
+        val n = payload.size
+        return id.toByteArray(Charsets.ISO_8859_1) +
+            byteArrayOf((n shr 24).toByte(), (n shr 16).toByte(), (n shr 8).toByte(), n.toByte()) +
+            byteArrayOf(0, 0) + payload
+    }
+
+    /** 最小可解析 MP3：ID3v2.3（TIT2/TPE1/TALB/TRCK/APIC）+ 静音 MPEG-1 L3 帧。 */
+    private fun buildFixtureMp3(title: String, trackNo: Int): ByteArray {
+        fun text(s: String) = byteArrayOf(3) + s.toByteArray(Charsets.UTF_8)
+        val png = buildFixtureCoverPng()
+        val apic = byteArrayOf(3) +
+            "image/png".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0) +
+            byteArrayOf(3) + byteArrayOf(0) + png
+        val frames = id3Frame("TIT2", text(title)) +
+            id3Frame("TPE1", text(FIX_ARTIST)) +
+            id3Frame("TALB", text(FIX_ALBUM)) +
+            id3Frame("TRCK", text(trackNo.toString())) +
+            id3Frame("APIC", apic)
+        val tagSize = frames.size + 1024
+        val header = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0,
+            ((tagSize shr 21) and 0x7F).toByte(), ((tagSize shr 14) and 0x7F).toByte(),
+            ((tagSize shr 7) and 0x7F).toByte(), (tagSize and 0x7F).toByte(),
+        )
+        // MPEG-1 Layer III / 44.1kHz / 128kbps / 无 CRC / 无 padding / 立体声 → 每帧 417B。
+        val frame = ByteArray(417).also {
+            it[0] = 0xFF.toByte(); it[1] = 0xFB.toByte(); it[2] = 0x90.toByte(); it[3] = 0x00
+        }
+        val out = java.io.ByteArrayOutputStream()
+        out.write(header); out.write(frames); out.write(ByteArray(1024))
+        repeat(40) { out.write(frame) }
+        return out.toByteArray()
     }
 
     private fun whiteStats(b: Bitmap): Pair<Float, Float> {
