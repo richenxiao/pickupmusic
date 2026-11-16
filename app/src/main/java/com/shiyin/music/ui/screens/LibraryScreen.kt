@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -1930,13 +1931,57 @@ internal fun AlbumDetail(
             // 落地交接会跳。
             val titleLineHeightSp = titleSize * 1.15f
             val lc = remember { intArrayOf(0) }
+            val titleLayout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
             val tBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
-            // 标题飞行的共享切分：有它时"隐藏"只作用在前缀上 —— 真实标题继续画尾部，
-            // 尾部位置全程由真实排版决定（飞行体自己画一份尾部实测与真实标题差 20px，
-            // 交接那帧整差错开）。前缀设成透明、由飞行体接管。
+            // 标题飞行的共享切分：有它时前缀由飞行体接管。
+            // 2026-11-16：前缀的"隐藏"从"透明 SpanStyle"改为**画布裁剪**。透明 span 会把
+            // 整串拆成两个 shaping run，跨 run 边界的推进量按整像素取整，尾部相对前缀整体
+            // 偏 1px（交接帧实测 dx=-1，字形边缘差 213）。裁剪不产生第二套排版：真实标题
+            // 永远是一份纯字符串，尾部位置与交接后逐像素一致；尾部淡入用 saveLayer alpha。
             val tf = overlay?.titleFly
             val prefixLenNow = tf?.prefixLen?.coerceIn(0, first.album.length) ?: 0
             val titleAlphaNow = if (overlay?.titleHidden == true && tf == null) 0f else 1f
+            val tailClipMod = if (tf != null && prefixLenNow in 1 until first.album.length) Modifier
+                .drawWithContent {
+                    val lay = titleLayout[0]
+                    if (lay == null) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    val line = lay.getLineForOffset(prefixLenNow)
+                    val bx = lay.getHorizontalPosition(prefixLenNow, usePrimaryDirection = true)
+                    val lineTop = lay.getLineTop(line).toFloat()
+                    val lineBottom = lay.getLineBottom(line).toFloat()
+                    val w = size.width
+                    val h = size.height
+                    // 尾部区域 = 本行 [bx, w] + 本行以下整行。
+                    val tailPath = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(bx, lineTop)
+                        lineTo(w, lineTop)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        lineTo(0f, lineBottom)
+                        lineTo(bx, lineBottom)
+                        close()
+                    }
+                    val a = tf.tailAlpha.coerceIn(0f, 1f)
+                    if (a < 1f) {
+                        val paint = androidx.compose.ui.graphics.Paint().apply { alpha = a }
+                        drawContext.canvas.saveLayer(
+                            androidx.compose.ui.geometry.Rect(Offset.Zero, size),
+                            paint,
+                        )
+                        clipPath(tailPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                        drawContext.canvas.restore()
+                    } else {
+                        clipPath(tailPath) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                }
+            else Modifier
             val titleMod = if (overlay != null) Modifier
                 .graphicsLayer {
                     alpha = titleAlphaNow
@@ -1970,27 +2015,16 @@ internal fun AlbumDetail(
                 }
             else Modifier
             Text(
-                if (tf == null) androidx.compose.ui.text.AnnotatedString(first.album)
-                else androidx.compose.ui.text.AnnotatedString.Builder(first.album).apply {
-                    if (prefixLenNow > 0) {
-                        addStyle(
-                            androidx.compose.ui.text.SpanStyle(
-                                color = androidx.compose.ui.graphics.Color.Transparent,
-                            ),
-                            0, prefixLenNow,
-                        )
-                    }
-                    addStyle(
-                        androidx.compose.ui.text.SpanStyle(color = c.text.copy(alpha = tf.tailAlpha)),
-                        prefixLenNow, first.album.length,
-                    )
-                }.toAnnotatedString(),
+                androidx.compose.ui.text.AnnotatedString(first.album),
                 style = body(titleSize, FontWeight.SemiBold, c.text)
                     .copy(lineHeight = titleLineHeightSp.sp),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = titleMod,
-                onTextLayout = { lc[0] = it.lineCount },
+                modifier = titleMod.then(tailClipMod),
+                onTextLayout = {
+                    lc[0] = it.lineCount
+                    titleLayout[0] = it
+                },
             )
         }
         // 12: artist name — clickable (7-C). Use goArtistOf so multi-artist

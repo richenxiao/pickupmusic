@@ -4998,8 +4998,14 @@ private fun DetailOverlayHost(
                     mapOf("alpha" to tailAlpha, "gp" to com.shiyin.music.ui.Flight.geometryP),
                 )
             }
+            // 2026-11-16 落地帧收口：gp 到 1 时把前缀的透明 span 撤掉，让真实标题回到
+            // "整串一段"的排版。跨 span（[0,n) 透明 + [n,end) 着色）会拆 Android 的
+            // shaping run，尾部整体相对前缀偏 1px（交接帧实测 dx=-1，尾部字形边缘差 213）。
+            // 这一帧前缀由飞行体同一位置重复绘制（已实测与真实标题逐像素相同），
+            // 因此撤 span 后与下一帧（tf=null）完全一致，落地即终点。
+            val prefixLenForTitle = if (gp >= 1f) 0 else titlePrefixLen
             com.shiyin.music.ui.TextFlyState(
-                prefixLen = titlePrefixLen,
+                prefixLen = prefixLenForTitle,
                 tailAlpha = tailAlpha,
             )
         } else null
@@ -6346,11 +6352,13 @@ private fun TextFlyer(
             "n=$n/${text.length} segs=${segs.size} lines=${term.lineCount} fs=$fontSizeNow",
     )
     // ── 6. 绘制 ──────────────────────────────────────────────────────────
-    // 未截断（飞行体就是全文）时，落地帧用与真实标题**同一个 Text** 绘制：这样落地瞬间
-    // 逐像素一致，不会"最后一下微调大小字体"。截断（有尾部层）时落地帧由"飞行体的前缀 +
-    // 终点端画出来的尾部"拼成，前缀本来就用终态排版、scale=1，拼接天然逐字对齐。
+    // 落地帧一律用与真实标题**同字符串、同样式、同宽约束**的纯文本绘制：
+    // 前缀与尾部一起画（此时尾部 alpha 已≈1），前缀与真实标题逐像素一致。
+    // 绝不能在这里再切 span：跨 span 会拆 shaping run，推进量按整像素取整，前缀/尾部
+    // 相对真实标题偏 1px（2026-11-16 交接帧实测前缀最大通道差 54）。截断时尾部多画一遍
+    // 也不可见——终点端真实标题同一位置、同一颜色重复绘制。
     val landed = p >= 1f - 1e-4f
-    if (landed && !truncated) {
+    if (landed) {
         val wDp = with(density) { tgt.availWidthPx.toDp() }
         Box(
             Modifier
@@ -6364,8 +6372,7 @@ private fun TextFlyer(
         ) {
             androidx.compose.material3.Text(
                 androidx.compose.ui.text.AnnotatedString(text),
-                style = com.shiyin.music.ui.components.body(termFontSizeSp, weight, color)
-                    .let { if (termLineHeightSp != null) it.copy(lineHeight = termLineHeightSp.sp) else it },
+                style = termStyle.copy(color = color),
                 softWrap = true,
                 maxLines = tgt.maxLines,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
