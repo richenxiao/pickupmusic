@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -129,6 +131,14 @@ fun LyricsMorphOverlay(vm: MainViewModel, morph: LyricsMorphState, interactive: 
     // Slow UI 帧;改起始+延迟开动画让突发与动画不抢帧。组合零订阅 progress
     // 不变(无 progress 读点),逐帧动画只剩 graphicsLayer 延迟读重录。
     var listReady by remember { mutableStateOf(true) }
+
+    // ── 磨砂玻璃（2026-11-16，按预览）：只模糊**面板背后** ──────────────────
+    // 把歌词页内容录进一个 GraphicsLayer；面板绘制时把它模糊后**裁剪进面板轮廓**，
+    // 于是面板内是磨砂玻璃、面板外仍是清晰歌词（预览要求"只模糊面板背后"）。
+    // 同窗口才能这么做（面板与歌词页在同一棵组合树里）；API<31 无 BlurEffect，
+    // 退化为半透明面板（预览也注明"Android 12 以下只能显示最后一种半透明效果"）。
+    val backdropLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    var backdropOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
 
     Box(
         Modifier
@@ -299,9 +309,15 @@ fun LyricsMorphOverlay(vm: MainViewModel, morph: LyricsMorphState, interactive: 
             Box(
                 Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { backdropOrigin = it.positionInRoot() }
                     // clipRect 在 graphicsLayer 外层:先裁剪(屏坐标)后位移生效。
                     // 裁剪到窗口当前 on-screen 矩形(与窗口层同一条 lerp 公式)。
                     .drawWithContent {
+                        // 面板开着时把这一帧的歌词页录进模糊层（只在展开稳态度使用，
+                        // 此时 scale/translation 都是终态，录下来的坐标与屏幕一致）。
+                        if (showSheet) {
+                            backdropLayer.record { this@drawWithContent.drawContent() }
+                        }
                         val b = morph.cardBounds
                         if (b != null) {
                             val pp = morph.progress.value
@@ -392,6 +408,8 @@ fun LyricsMorphOverlay(vm: MainViewModel, morph: LyricsMorphState, interactive: 
                 onDelete = { vm.deleteLyrics() },
                 onDeleteFuriganaCache = { vm.deleteFuriganaCache() },
                 onDeleteTranslationCache = { vm.deleteTranslationCache() },
+                backdrop = backdropLayer,
+                backdropOrigin = backdropOrigin,
             )
         }
     }

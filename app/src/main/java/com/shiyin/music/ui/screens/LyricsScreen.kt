@@ -68,6 +68,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -1829,6 +1832,10 @@ internal fun LyricsAdjustSheet(
     // v1.3.x 需求6:两个缓存清理入口(紧接「保存在本地」下一行)。
     onDeleteFuriganaCache: () -> Unit,
     onDeleteTranslationCache: () -> Unit,
+    /** 磨砂玻璃：歌词页内容录成的图层（由 LyricsMorphOverlay 每帧录制）。 */
+    backdrop: androidx.compose.ui.graphics.layer.GraphicsLayer? = null,
+    /** 该图层在窗口坐标系里的原点（面板绘制时平移回去）。 */
+    backdropOrigin: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero,
 ) {
     // ── 配色：恢复到本轮需求之前的原始设计 ──
     // 出处：`git show HEAD:app/.../LyricsScreen.kt` 的 LyricsAdjustSheet（v5.2 #76 定稿）
@@ -1996,13 +2003,16 @@ internal fun LyricsAdjustSheet(
                     val outline = androidx.compose.ui.graphics.Path().apply {
                         when (LyricsSheetBump) {
                             SheetBump.RoundedTriangle -> {
-                                // 只夹中心：三角整体必须落在"圆角外的直边上"，否则肩部
-                                // 会被圆角吃掉、观感歪斜（原实现的"∩"成因）。
+                                // 凸起中心必须对准按钮：只夹"脚不出面板"，不再要求整只三角
+                                // 落在圆角外的直边上——按钮离右边缘本来就比 11dp 近，
+                                // 硬夹的话凸起会永远左偏（实测偏 14dp）。
                                 val lo = r + triHalf + 2.dp.toPx()
-                                val hi = (w - r - triHalf - 2.dp.toPx()).coerceAtLeast(lo)
+                                val hi = (w - triHalf - 2.dp.toPx()).coerceAtLeast(lo)
                                 val cx = triCxInPanel.coerceIn(lo, hi)
                                 val footL = cx - triHalf
                                 val footR = cx + triHalf
+                                val arcRight = androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, w, 2 * r)
+                                val straightEnd = w - r
                                 moveTo(r, 0f)
                                 lineTo(footL, 0f)
                                 // 圆角三角：左右肩各一段三次贝塞尔，尖端平滑不过分尖锐。
@@ -2011,20 +2021,37 @@ internal fun LyricsAdjustSheet(
                                     cx - triHalf * 0.30f, -triProtrude,
                                     cx, -triProtrude,
                                 )
-                                cubicTo(
-                                    cx + triHalf * 0.30f, -triProtrude,
-                                    cx + triHalf * 0.55f, -triProtrude * 0.55f,
-                                    footR, 0f,
-                                )
-                                lineTo(w - r, 0f)
+                                if (footR <= straightEnd) {
+                                    cubicTo(
+                                        cx + triHalf * 0.30f, -triProtrude,
+                                        cx + triHalf * 0.55f, -triProtrude * 0.55f,
+                                        footR, 0f,
+                                    )
+                                    lineTo(straightEnd, 0f)
+                                    arcTo(arcRight, -90f, 90f, false)
+                                } else {
+                                    // 右肩越过直边 ⇒ 直接收进右上圆角，沿圆弧走完剩余部分，
+                                    // 保证仍是一条闭合路径（半透明只叠一层）。
+                                    val dx = (footR - straightEnd).coerceAtMost(r * 0.999f)
+                                    val phiDeg = Math.toDegrees(
+                                        kotlin.math.asin((dx / r).toDouble()),
+                                    ).toFloat()
+                                    val ey = r - kotlin.math.sqrt((r * r - dx * dx).coerceAtLeast(0f))
+                                    cubicTo(
+                                        cx + triHalf * 0.30f, -triProtrude,
+                                        cx + triHalf * 0.55f, -triProtrude * 0.55f,
+                                        footR, ey,
+                                    )
+                                    arcTo(arcRight, -90f + phiDeg, 90f - phiDeg, false)
+                                }
                             }
                             SheetBump.None -> {
                                 // 方案 B：无突起，统一圆角面板。
                                 moveTo(r, 0f)
                                 lineTo(w - r, 0f)
+                                arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, w, 2 * r), -90f, 90f, false)
                             }
                         }
-                        arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, w, 2 * r), -90f, 90f, false)
                         lineTo(w, h - r)
                         arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, w, h), 0f, 90f, false)
                         lineTo(r, h)
@@ -2053,13 +2080,24 @@ internal fun LyricsAdjustSheet(
                         }
                     }
 
-                    // ── 本体：深色半透明（毛玻璃）+ 细腻边缘高光 ──
-                    // 2026-11-12 决定：**不做面板内局部模糊**。
-                    // 试过"把面板之下那片页面录进 GraphicsLayer、模糊后裁进面板路径"，
-                    // 实测只覆盖到面板上半截（下半截透出清晰笔画），换显式 record 尺寸、
-                    // 改逐帧重录都没解决。与其交半成品，直接回到 v1.4.0 的观感：
-                    // 半透明深色面板叠在**清晰**页面上 —— 能看见歌词透上来，不是实心黑。
-                    drawPath(outline, panelBg)
+                    // ── 本体：磨砂玻璃（面板背后真模糊）+ 细腻边缘高光 ──
+                    // 2026-11-12 曾判定"面板内局部模糊做不出来"（录层后只糊到上半截）；
+                    // 2026-11-16 按预览重做：LyricsMorphOverlay 把歌词页录进 GraphicsLayer，
+                    // 这里把它模糊后**裁剪进面板轮廓**再叠面板底色 —— 面板内磨砂、面板外清晰。
+                    // API<31 没有 BlurEffect ⇒ 退化为半透明面板（预览注明的降级行为）。
+                    if (backdrop != null && android.os.Build.VERSION.SDK_INT >= 31) {
+                        val radius = 20.dp.toPx()
+                        backdrop.renderEffect = androidx.compose.ui.graphics.BlurEffect(
+                            radius, radius, androidx.compose.ui.graphics.TileMode.Clamp,
+                        )
+                        clipPath(outline) {
+                            translate(left = -backdropOrigin.x, top = -backdropOrigin.y) {
+                                drawLayer(backdrop)
+                            }
+                        }
+                    }
+                    drawPath(outline, if (backdrop != null && android.os.Build.VERSION.SDK_INT >= 31)
+                        Color.Black.copy(alpha = 0.55f) else panelBg)
                     drawPath(
                         outline,
                         Color.White.copy(alpha = 0.12f),
