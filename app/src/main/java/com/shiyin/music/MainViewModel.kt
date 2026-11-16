@@ -231,6 +231,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *  fresh install or a DataStore wipe, flips true on the first scan exit. */
     var firstScanDone by mutableStateOf(false); private set
     var recentIds by mutableStateOf<List<Long>>(emptyList()); private set
+    /**
+     * 首页「最近播放」的**展示顺序快照**（2026-11-16 用户反馈）。
+     * 用户停留在首页时播放会让 [recentIds] 实时重排，退专辑页回来时封面飞行体
+     * 会飞向"新位置"，观感扭曲。这里只在**用户主动点底部「首页」标签**时刷新；
+     * 首次有数据时也接收一次（否则冷启动首页永远空着）。
+     */
+    var homeRecentIds by mutableStateOf<List<Long>>(emptyList()); private set
+
+    fun refreshHomeRecentOrder() {
+        homeRecentIds = recentIds
+    }
     var deepseekApiKey by mutableStateOf(""); private set
     /** v1.2.2 Agent: Tavily 联网搜索 key。 */
     var tavilyApiKey by mutableStateOf(""); private set
@@ -2593,6 +2604,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 onboarded = s.onboarded
                 firstScanDone = s.firstScanDone
                 recentIds = s.recentIds
+                // 首页顺序快照：首次有数据时接收一次；历史被清空时跟着清，
+                // 其余情况不跟——见 [homeRecentIds] 的注释。
+                if (homeRecentIds.isEmpty() || s.recentIds.isEmpty()) {
+                    homeRecentIds = s.recentIds
+                }
                 // v22: 检查更新状态（最近一次检查结果 + 已忽略版本）
                 updateState = s.updateState
                 deepseekApiKey = s.deepseekApiKey

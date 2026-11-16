@@ -1763,6 +1763,9 @@ private fun BottomNav(vm: MainViewModel) {
                             }
                             // v1.2.0 #6 修复：从歌手/专辑等下钻页点底部导航应回该 tab 根，
                             // 不能只切 tab（artistKey/albumKey 仍在 → 歌手页不退 → "没反应"）。
+                            // 2026-11-16：点「首页」= 重排一次「最近播放」；停留首页期间的
+                            // 播放不再实时重排（否则退出专辑页时封面飞向新位置）。
+                            if (tab == Tab.Home) vm.refreshHomeRecentOrder()
                             vm.tab = tab
                             vm.settingsOpen = false
                             // v1.3.3 返回恢复:用户主动切 tab → 作废记录的下钻来源 tab,

@@ -375,7 +375,9 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
         val recentEntries = run {
             // v22: 用 vm.trackById —— 「完整专辑」容器曲目不在 lib() 里（只进 libById），
             // 用 lib() 映射会让专辑播放从首页「最近播放」里消失。
-            vm.recentIds.mapNotNull { vm.trackById(it) }
+            // 2026-11-16：用 homeRecentIds（快照）而非 recentIds —— 停留首页期间播放
+            // 不实时重排，避免退出专辑页时封面飞向新位置。
+            vm.homeRecentIds.mapNotNull { vm.trackById(it) }
         }
         // 2026-10-22 用户："冷启动时首页是 空 → 无封面模块 → 有封面模块，有点卡顿；
         // 想一进首页就是加载完成的界面"。
