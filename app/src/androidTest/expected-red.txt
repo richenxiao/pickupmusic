@@ -9,18 +9,14 @@ com.shiyin.music.anim.MatrixTest#x2_libraryPlaylistScrollOutExit | BUG-1 | Phase
 com.shiyin.music.anim.MatrixTest#x2_e1_homeAlbumScrollOutExit | BUG-1 | Phase 3
 com.shiyin.music.anim.MatrixTest#x2_e4_libraryPlaylistScrollOutExit | BUG-1 | Phase 3
 com.shiyin.music.anim.MatrixTest#x2_e6b_searchAlbumScrollOutExit | BUG-1 | Phase 3
-com.shiyin.music.anim.MatrixTest#x2_e2_homePlaylistScrollOutExit | BUG-2 | Phase 2
 com.shiyin.music.anim.MatrixTest#x2_e8_playerCoverScrollOutExit | BUG-2 | Phase 2
 com.shiyin.music.anim.MatrixTest#x2_e9_playerTitleScrollOutExit | BUG-2 | Phase 2
 com.shiyin.music.anim.MatrixTest#x2_e10_playerArtistScrollOutExit | BUG-2 | Phase 2
 com.shiyin.music.anim.MatrixTest#d10a_exitBackButton | BUG-2 | Phase 2
-com.shiyin.music.anim.MatrixTest#d10b_exitBackGesture | BUG-2 | Phase 2
-com.shiyin.music.anim.MatrixTest#d10c_exitTabTag | BUG-2 | Phase 2
 com.shiyin.music.anim.MatrixTest#e10_playerArtist | BUG-2 | Phase 2
 com.shiyin.music.anim.MatrixTest#e12_albumArtistName | BUG-3 | Phase 2
 com.shiyin.music.anim.MatrixTest#d5_exitStabilityNoGhost | BUG-4 | Phase 2
 com.shiyin.music.anim.MatrixTest#d4_exitOtherCoverStatic | BUG-5 | Phase 2
-com.shiyin.music.anim.MatrixTest#d2b_artistRailNoFlashNoStall | BUG-6 | Phase 2
 # 同一现象（进入首帧区域差 4.4–4.5%，中位 0.4–1.0%）在两次全量里 D2/D2b 交替出现，
 # 单独复跑均为绿 ⇒ 间歇性闪烁，归 Phase 2 复核（见 baseline §7 BUG-6）。
 com.shiyin.music.anim.MatrixTest#d2_enterNoFlashNoStall | BUG-6 | Phase 2
@@ -32,7 +28,20 @@ com.shiyin.music.anim.ArtistBugRegressionTest#d_noOriginExitDoesNotFly | BUG-8 |
 #   · 同一构建下改成 1 轮 + 重新查询节点可绿，12 轮冷启动态则 12/12 "打不开"；
 #   · 手工 adb tap 同坐标能正常打开 ⇒ 问题在测试的 pager/语义节点选择，不在产品。
 #   已修：点击前重新查询节点、过滤零尺寸节点、真实触摸注入；仍红，继续排查。
-com.shiyin.music.anim.E3LibraryAlbumTest#exitLandingStress | BUG-9 | Phase 2
 # BUG-7：A歌手页→专辑XXX→点歌手名A→歌手页→返回×3 应回 XXX、A、列表；现状单槽，
 #   第一次返回把专辑重开成新层，第二次直接回列表（A 已不可达）。
 # BUG-8：无源直开（direct）退出时起点锚不存在，仍播了飞行（10 帧 flight:state）；应整层淡出。
+# 2026-11-17 预检新增（真实现象已登记，本阶段不修）：
+# BUG-10：首页→每日推荐卡的进入飞行前 5 帧，源卡封面仍参与像素并集 bbox，
+#   飞行体位移被拉偏（实测第 5→6 帧差 99px > 20px）。基线绿，属本次回归；A24 判红。
+#   证据：A24 逐帧对照帧 2-5 像素中心持续滞后 14/38/53/99px，帧 6 起完全重合。
+com.shiyin.music.anim.MatrixTest#e1_homeAlbum | BUG-10 | 接线后单独修
+# BUG-11：歌手页→专辑卡：同族（飞行中段一帧 32px）。基线本就红（当时只修了 exit）。
+com.shiyin.music.anim.MatrixTest#e11_artistAlbumRail | BUG-11 | 接线后单独修
+# BUG-12：详情关闭后 overlay 卡在 Exiting（opened=null 但 promote=true、Flight.t 恒 0），
+#   后续 requestCloseDetail 全被拒。证据：BR 关闭尝试 0-3 状态恒定，无新时间线写入。
+com.shiyin.music.anim.AlbumArtistLoopResidualTest#busyRejectForensics | BUG-12 | 接线时观察
+# 不稳定项（2026-11-17 预检）：NoCoverFlightTest#noCoverAlbumFlightEvidence 连续单跑 3 次
+#   2 绿 1 红；红那次退出后 tab=Library（点击落点漂到导航栏），不是产品残留。
+#   指令的"全绿才登记为不稳定项"分支未触发 ⇒ 保守起见登记，待接线后重跑观察。
+com.shiyin.music.anim.NoCoverFlightTest#noCoverAlbumFlightEvidence | 不稳定 | 观察

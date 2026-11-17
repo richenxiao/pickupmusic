@@ -1,4 +1,4 @@
-<#
+﻿<#
   动画/详情转场测试分批 runner（Phase 0 安全网）
 
   为什么必须分批：MatrixTest 37 例在同一个 instrumentation 进程里跑会崩溃
@@ -214,7 +214,10 @@ foreach ($t in $tests) {
         "-s", $Device, "shell", "am", "instrument", "-w", "-e", "class", $id, $runner
     ) -RedirectStandardOutput $rawFile -NoNewWindow -PassThru
     # 看门狗：raw 已含最终结论且连续 3 秒不再增长 → 认为测试结束，主动杀掉卡住的 adb 客户端。
-    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    # 长循环用例结构上就超过默认 180s（实测 19s/轮×20、29s/轮×40），这里固化更大的时限，
+    # 让全量能完整跑完，而不是把"本来就慢"当成红。
+    $limit = if ($id -match 'AlbumArtistLoopResidualTest#(albumArtistRealtimeLoop|albumArtistTortureLoop)') { 1800 } else { $TimeoutSec }
+    $deadline = (Get-Date).AddSeconds($limit)
     $lastLen = -1; $stable = 0; $completed = $false
     while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 1000
@@ -243,6 +246,7 @@ foreach ($t in $tests) {
     Remove-Variable log -ErrorAction SilentlyContinue
 
     $r = Get-Verdict -Id $id -TimedOut $timedOut -Sec $sw.Elapsed.TotalSeconds
+    if ($null -ne $r -and $timedOut) { $r.Note = "timeout>${limit}s" }
     if ($null -eq $r) {
         # raw 没有结论行（被杀/半途断）：按超时口径记录，保证 -Resume 也能覆盖。
         $r = [pscustomobject]@{ Id = $id; Status = "超时"; Sec = [math]::Round($sw.Elapsed.TotalSeconds, 1); Key = ""; Note = "no verdict in raw" }
