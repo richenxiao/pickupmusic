@@ -313,6 +313,11 @@ class MatrixTest {
             prevFrame = cur
             Thread.sleep(300)
         }
+        // 2026-11-17 全量：两帧稳定不等于封面解码完成 —— 首帧到"连续两帧相同"可能只隔
+        // 300ms，异步解码的封面（实测「雨爱」卡片）仍留在占位字，退出末帧却已是真图，
+        // A9 把这块算成 3.56% 残留（差异区正是该卡）。稳定性判完之后再等 1.5s 重新取基准。
+        Thread.sleep(1500)
+        rec.step(2)
         val settleBase = rec.frames.size - 1
         println("MATRIX[$tag] 暖场稳定=$stable 帧数=${rec.frames.size}")
         prep?.invoke(rec)
