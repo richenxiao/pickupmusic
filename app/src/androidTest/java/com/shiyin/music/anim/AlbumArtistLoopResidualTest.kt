@@ -268,6 +268,9 @@ class AlbumArtistLoopResidualTest {
                 println("LOOPv4 红@iter$iter：归位失败 opened=${v.openedDetail?.type}")
             }
 
+            // 落定后还要等返回的颜色动画（名字灰→橙，约 d=600ms）走完再取证：
+            // 本用例要抓的是**残留**，不是"返回动画还没播完"。
+            frames(40)
             val nodes = rule.onAllNodesWithText(albumTitle, useUnmergedTree = true).fetchSemanticsNodes()
             if (baseline < 0) baseline = nodes.size
             val bmp = inst.uiAutomation.takeScreenshot()
@@ -278,7 +281,7 @@ class AlbumArtistLoopResidualTest {
             if (baselineHash == null) baselineHash = h
             val extra = nodes.size - baseline
             val hashDiff = h != baselineHash
-            println("LOOPv4 iter=$iter 节点数=${nodes.size}(多$extra) 哈希${if (hashDiff) "**不同**" else "同"} opened=${v.openedDetail?.type}")
+            println("LOOPv4 iter=$iter 节点数=${nodes.size}(多$extra) 哈希${if (hashDiff) "**不同**" else "同"} opened=${v.openedDetail?.type} colorProgress=${v.detailArtistColorProgress}")
             if ((extra > 0 || hashDiff) && bad == 0) {
                 bad = iter
                 nodes.forEachIndexed { i, nd ->

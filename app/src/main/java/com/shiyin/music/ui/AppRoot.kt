@@ -4523,6 +4523,29 @@ private fun DetailOverlayHost(
             .collect { vm.detailArtistColorProgress = it }
     }
 
+    // 兜底：详情已落定却还是灰。进入/升位那条颜色动画绑定在"飞行起飞"上
+    // （snapshotFlow { Flight.key == target && Flight.t > 0 }），一旦这次打开没起播
+    // （打断后归位、锚点缺失）或升位转换被宿主漏掉，colorProgress 会停在 0 ——
+    // 专辑页歌手名就永久灰着（用户 2026-11-17 真机复现：连按返回回到专辑页名字不是橙色）。
+    // 落定态统一补回 1；退出中（open==null）不碰。
+    LaunchedEffect(open?.flightKey, phase, vm.detailPromoteBehind) {
+        if (open != null &&
+            phase == com.shiyin.music.ui.OverlayPhase.Idle &&
+            !vm.detailPromoteBehind
+        ) {
+            if (colorProgress.value < 0.999f) {
+                colorProgress.animateTo(
+                    1f,
+                    tween(Motion.FlightMs, easing = Motion.Standard),
+                )
+            }
+            // 同步兜底：openDetailInternal 会把 VM 侧进度归 0；若本地 Animatable 本来
+            // 已是 1（上一轮升位没灰过），上面的 animateTo 是空操作、snapshotFlow 也不会
+            // 再发值 ⇒ VM 永远停在 0，专辑页歌手名就一直是灰的。落定态强制对齐一次。
+            vm.detailArtistColorProgress = colorProgress.value
+        }
+    }
+
     // 同步退出：open 变 null 的那一帧就切到 Exiting 并藏详情文字。
     // 走 LaunchedEffect 的话本帧仍是"进入完成态"（真实标题 alpha=1、背景全亮），
     // 下一帧才变 —— 观感是退出第一帧内容闪一下再消失（X1/X2）。
