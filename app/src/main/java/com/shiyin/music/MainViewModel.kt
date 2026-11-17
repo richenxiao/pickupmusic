@@ -1214,6 +1214,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * "下一次打开"消费掉，正是 D9 回归（切页后同一张打不开）的成因。
      */
     fun discardOtherDetails(keep: Tab) {
+        // 切标签清空所有栈（阶段二定稿）。
+        detailNav.switchTab(keep)
         val others = detailByTab.filterKeys { it != keep }
         if (others.isEmpty()) return
         com.shiyin.music.ui.Diag.d("FlyDebug", "discardOthers keep=$keep others=${others.keys}")
@@ -1557,13 +1559,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 于是返回专辑页时目标名字一直是灰、提升时再播一遍灰→橙（用户真机录屏 A4①）。
         if (behind == null) detailArtistColorProgress = 0f
         setFlightKey(flightKey)
-        openedDetail = com.shiyin.music.ui.DetailRef(
+        val ref = com.shiyin.music.ui.DetailRef(
             type, id, flightKey, sourceTab, startWidthPx, startRadiusDp,
             coverTrackId, manualCover, artistFlies, manualNoSheet,
             startCornerTRDp = startCornerTRDp,
             startCornerBRDp = startCornerBRDp,
             restoreScroll = restoreScroll,
         )
+        // 阶段二（2026-11-17）：把每一层记进纯 Kotlin 详情栈（每个标签一条）。
+        // 对首页/搜索/音乐库这些"页面上无详情时点卡"的入口，这只是一笔记账，行为不变；
+        // K 规则（同一实体最多 2 层）由 DetailController 统一裁决。
+        detailNav.setTab(sourceTab)
+        detailNav.open(ref, originKey = flightKey)
+        openedDetail = ref
     }
 
     /**
@@ -1826,6 +1834,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         preparePlayerArtistExitAnchor()
+        // 阶段二：返回 = 详情栈弹一层（每层保留实体键/滚动/起点锚点）。
+        detailNav.closeTop()
         if (detailBehind != null) {
             promoteBehind()
             return

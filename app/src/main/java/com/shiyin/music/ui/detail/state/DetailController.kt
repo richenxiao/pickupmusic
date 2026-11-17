@@ -208,6 +208,12 @@ class DetailController(
         return true
     }
 
+    /** 只切换"当前 tab"，**保留**各页已有的栈（阶段二接线用；切标签清空走 [switchTab]）。 */
+    fun setTab(tab: Tab) {
+        if (s.tab == tab) return
+        s = s.copy(tab = tab)
+    }
+
     /** 切 tab：**清空所有页的栈**（修可疑④），不播退出动画；飞行中的转场作废。 */
     fun switchTab(tab: Tab) {
         if (s.tab == tab && s.stacks.isEmpty()) return
