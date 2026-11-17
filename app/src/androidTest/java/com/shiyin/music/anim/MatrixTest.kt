@@ -782,19 +782,48 @@ class MatrixTest {
     }
 
     // ── E8/E9 播放页封面/标题 → 专辑 ─────────────────────────────
+    /**
+     * 预热播放页封面位图。播放页封面是 `rememberAlbumArt` 异步解码的，位图没到之前
+     * `if (art != null)` 分支不组合 ⇒ `playerCoverRectScreen` 永远 null ⇒ 手写飞行层
+     * 拿不到起点（E8/E9/D1b 的 A1/A21 "0 样本"）。2026-11-17 预检定性为**用例时序**，
+     * 不是产品缺陷：真实用户进播放页后封面早已解码完。
+     */
+    private fun warmPlayerCover(v: MainViewModel, tid: Long) {
+        v.trackById(tid)?.let { t ->
+            kotlinx.coroutines.runBlocking { com.shiyin.music.ui.components.ArtCache.load(ctx, t, 1024) }
+        }
+    }
+
     private fun playerToAlbum(tag: String, focus: Boolean) {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
-        val tid = m.trackIds.first()
-        rule.runOnUiThread { v.play(tid) }
+        // 必须播**夹具专辑**的曲目：Fixtures 只给这张专辑写了本地封面覆盖，
+        // 其它曲目可能压根没有位图 ⇒ 手写飞行层拿不到 manualBmp（A1 0 样本）。
+        val fixtureTrackId = v.tracksRaw.firstOrNull { it.albumId == m.albumId }?.id ?: m.trackIds.first()
+        rule.runOnUiThread { v.play(fixtureTrackId) }
         rule.waitForIdle()
-        val key = m.albumKey
+        // 起播可能被"拆分曲目合并"换了代表 id（player.currentId ≠ 请求 id）——
+        // 手写飞行必须对准**真正在播的那首**，否则封面位图取不到（A1 0 样本，实测）。
+        val tid = v.player.currentId ?: m.trackIds.first()
+        val key = v.trackById(tid)?.let {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId)
+        } ?: m.albumKey
+        warmPlayerCover(v, tid)
         val rec = MotionRecorder(rule, out, tag, mainView = { rule.activity.window.decorView })
         rec.begin()
         // 播放页有无限帧循环（进度条），waitForIdle 会超时；冻结时钟后手动推帧让 sheet 进场。
         rule.runOnUiThread { v.playerOpen = true }
         rec.step(45)
-        println("$tag playerCoverRect=${v.playerCoverRectScreen}")
+        var waitRect = 0
+        while (waitRect < 60 && v.playerCoverRectScreen == null) { rec.step(1); waitRect++ }
+        println(
+            "$tag waitRect=$waitRect playerCoverRect=${v.playerCoverRectScreen} curId=${v.player.currentId} " +
+                "trackFound=${v.trackById(v.player.currentId) != null} open=${v.playerOpen} " +
+                "tracks=${v.tracksRaw.size} titleNodes=" +
+                runCatching {
+                    rule.onAllNodesWithText(v.trackById(v.player.currentId)?.title ?: "?").fetchSemanticsNodes().size
+                }.getOrDefault(-1),
+        )
         val enterEnd = enter(v, rec) {
             rule.runOnUiThread { v.startPlayerCoverFlight(tid, key, focusTrack = focus) }
         }
@@ -1101,14 +1130,20 @@ class MatrixTest {
     fun d1b_playerReenter() {
         val v = boot()
         val m = Fixtures.seed(ctx, v)
-        val tid = m.trackIds.first()
-        val key = m.albumKey
-        rule.runOnUiThread { v.play(tid) }
+        val fixtureTrackId = v.tracksRaw.firstOrNull { it.albumId == m.albumId }?.id ?: m.trackIds.first()
+        rule.runOnUiThread { v.play(fixtureTrackId) }
         rule.waitForIdle()
+        val tid = v.player.currentId ?: fixtureTrackId
+        val key = v.trackById(tid)?.let {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId)
+        } ?: m.albumKey
+        warmPlayerCover(v, tid)
         val rec = MotionRecorder(rule, out, "D1b", mainView = { rule.activity.window.decorView })
         rec.begin()
         rule.runOnUiThread { v.playerOpen = true }
         rec.step(45)
+        var waitRect2 = 0
+        while (waitRect2 < 60 && v.playerCoverRectScreen == null) { rec.step(1); waitRect2++ }
         fun enter() {
             rule.runOnUiThread { v.startPlayerCoverFlight(tid, key, focusTrack = false) }
             rec.step(2)
