@@ -38,6 +38,11 @@ data class ArtistNameAnchor(
     val lineHeightSp: Float? = null,
     val maxLines: Int = 1,
     val availWidthPx: Float = rect.width,
+    /**
+     * 这一端真实文字节点的完整样式（`TextLayoutResult.layoutInput.style`）。
+     * null = 未知，飞行体退回 `body()`。见 [TextAnchor.style] 的说明（2026-11-17 落地跳变）。
+     */
+    val style: androidx.compose.ui.text.TextStyle? = null,
 )
 
 /** 锚点角色。 */
@@ -98,8 +103,11 @@ fun ArtistNameFlyer(
     // 细体层用**源端真实样式**（专辑页/播放页的歌手名都是显式 body() = Figtree），
     // 粗体层用详情页大字那套（Material3 Text 参数合并到 LocalTextStyle）。两端各用
     // 自己的字族，落地交接才不会换字体。
-    val srcStyle = com.shiyin.music.ui.components.body(dst.fontSizeSp, src.weight, Color.Black)
-    val dstStyle = themed
+    // 两端用**各自真实文字节点**的样式（fontFamily/字距等全带上，2026-11-17 落地跳变修复）：
+    // 起点端是列表/专辑页那行小字，终点端是歌手页大字（它没显式 fontFamily ⇒ 主题默认字体）。
+    // 拿不到真实样式时才退回旧口径（body() / LocalTextStyle）。
+    val srcStyle = src.style ?: com.shiyin.music.ui.components.body(dst.fontSizeSp, src.weight, Color.Black)
+    val dstStyle = dst.style ?: themed
     val light = remember(measurer, text, dst.fontSizeSp, dst.lineHeightSp, maxLines, availW, src.weight) {
         layoutFor(src.weight, srcStyle)
     }
@@ -129,9 +137,10 @@ fun ArtistNameFlyer(
                 AnnotatedString(text),
                 // 源端真实样式：行高若源端没显式指定，这里也**不能**补一个近似值
                 // （补 1.1× 会让节点内基线偏移，交接帧字形边缘 AA 不一致）。
-                style = com.shiyin.music.ui.components.body(
+                // 2026-11-17：整份样式取自源端真实文字节点（fontFamily 等不再手搓）。
+                style = (src.style ?: com.shiyin.music.ui.components.body(
                     src.fontSizeSp, src.weight, src.color,
-                ).let {
+                )).copy(fontSize = src.fontSizeSp.sp, color = src.color).let {
                     if (src.lineHeightSp != null) it.copy(lineHeight = src.lineHeightSp.sp) else it
                 },
                 softWrap = false,
@@ -179,16 +188,26 @@ fun ArtistNameFlyer(
         ) {
             androidx.compose.material3.Text(
                 AnnotatedString(text),
-                // 与歌手页真实大字用**完全相同的参数组合**（不传 style，只传参数），
-                // 让 Material3 走同一条 LocalTextStyle 合并路径。
-                color = dst.color,
-                fontWeight = dst.weight,
-                fontSize = dst.fontSizeSp.sp,
-                lineHeight = (dst.lineHeightSp ?: dst.fontSizeSp * 1.1f).sp,
+                // 与歌手页真实大字用**完全相同的样式**（2026-11-17：直接取该节点
+                // layoutInput.style —— 它没有显式 fontFamily，是主题默认字体；
+                // 以前这里只传参数、由 Material3 合并 LocalTextStyle，飞行体却用 Figtree
+                // 排版，落地那一帧整块换字体）。
+                style = dst.style?.copy(
+                    fontSize = dst.fontSizeSp.sp,
+                    fontWeight = dst.weight,
+                    color = dst.color,
+                    lineHeight = (dst.lineHeightSp ?: dst.fontSizeSp * 1.1f).sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                ) ?: androidx.compose.ui.text.TextStyle(
+                    color = dst.color,
+                    fontWeight = dst.weight,
+                    fontSize = dst.fontSizeSp.sp,
+                    lineHeight = (dst.lineHeightSp ?: dst.fontSizeSp * 1.1f).sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                ),
                 softWrap = true,
                 maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
             )
         }
         if (AnimProbe.enabled) {

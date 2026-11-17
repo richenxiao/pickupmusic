@@ -979,11 +979,16 @@ private fun MixedListRow(
             }
         }
         Column(Modifier.weight(1f)) {
+            // 2026-11-17：源端真实样式（见 TextAnchor.style）。
+            val libRowStyle = androidx.compose.runtime.remember(item.title) {
+                androidx.compose.runtime.mutableStateOf<androidx.compose.ui.text.TextStyle?>(null)
+            }
             Text(
                 item.title,
                 style = body(15f, FontWeight.SemiBold, c.text),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { libRowStyle.value = it.layoutInput.style },
                 modifier = Modifier
                     .then(
                         if (participates) Modifier
@@ -994,7 +999,10 @@ private fun MixedListRow(
                     // 文字飞行体第一帧即出现（见 MainViewModel.srcTitleAnchors）。
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
-                        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 15f)
+                        val a = com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 15f,
+                            style = libRowStyle.value,
+                        )
                         if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
                     },
             )
@@ -1136,11 +1144,16 @@ private fun MixedGridCell(
             }
         }
         Column {
+            // 2026-11-17：源端真实样式（见 TextAnchor.style）。
+            val libRowStyle2 = androidx.compose.runtime.remember(item.title) {
+                androidx.compose.runtime.mutableStateOf<androidx.compose.ui.text.TextStyle?>(null)
+            }
             Text(
                 item.title,
                 style = body(13.5f, FontWeight.SemiBold, c.text),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { libRowStyle2.value = it.layoutInput.style },
                 modifier = Modifier
                     .then(
                         if (participates) Modifier
@@ -1149,7 +1162,10 @@ private fun MixedGridCell(
                     )
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
-                        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 13.5f)
+                        val a = com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 13.5f,
+                            style = libRowStyle2.value,
+                        )
                         if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
                     },
             )
@@ -2167,6 +2183,8 @@ internal fun AlbumDetail(
                                 lineHeightSp = null,
                                 maxLines = 1,
                                 availWidthPx = artistAvailWidth,
+                                // 2026-11-17：这一端真实样式（body = Figtree Medium）。
+                                style = artistLayout[0]?.layoutInput?.style,
                             )
                             vm.putArtistNameAnchor(
                                 n, com.shiyin.music.ui.ArtistRole.Album, anchor, anchorOwner,
@@ -3431,6 +3449,11 @@ internal fun ArtistDetail(
             if (overlay?.pageActive != false) {
             // 2026-11：长名终态允许 2–3 行（文字飞行按真实换行分段）；短名仍是一行。
             val artistTitleLc = remember { intArrayOf(0) }
+            // 2026-11-17：这一端真实文字的完整样式（fontFamily 等）。歌手页大字没有显式
+            // fontFamily（主题默认字体），飞行体若仍按 Figtree 画，落地那一帧整块换字。
+            val artistHeroStyle = remember {
+                androidx.compose.runtime.mutableStateOf<androidx.compose.ui.text.TextStyle?>(null)
+            }
             val artistTitleAvailW = with(density) { (screenW - 28.dp.toPx()) }
             val artistTitleLineHeightSp = expandedFontSize * 1.1f
             val artistTitleBounds = remember { floatArrayOf(0f, 0f, 0f, 0f) }
@@ -3509,6 +3532,7 @@ internal fun ArtistDetail(
                                     lineHeightSp = artistTitleLineHeightSp,
                                     maxLines = 3,
                                     availWidthPx = artistTitleAvailW,
+                                    style = artistHeroStyle.value,
                                 ),
                                 heroAnchorOwner,
                             )
@@ -3518,6 +3542,7 @@ internal fun ArtistDetail(
                                     lineHeightSp = artistTitleLineHeightSp,
                                     maxLines = 3,
                                     availWidthPx = artistTitleAvailW,
+                                    style = artistHeroStyle.value,
                                 )
                             )
                         }
@@ -3554,7 +3579,7 @@ internal fun ArtistDetail(
                         scaleX = s
                         scaleY = s
                     },
-                onTextLayout = { artistTitleLc[0] = it.lineCount },
+                onTextLayout = { artistTitleLc[0] = it.lineCount; artistHeroStyle.value = it.layoutInput.style },
             )
             }
         }

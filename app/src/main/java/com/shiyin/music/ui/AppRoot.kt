@@ -4910,6 +4910,15 @@ private fun DetailOverlayHost(
         current.type == com.shiyin.music.ui.DetailType.Artist &&
             current.flightKey.startsWith("player-artist-") ->
             current.flightKey.removePrefix("player-artist-")
+        // 2026-11-17：搜索/音乐库的歌手入口也走同一套名字飞行引擎。
+        // 它们此前落到 TextFlyer（Figtree 手搓样式），而歌手页大字没有显式 fontFamily
+        // （主题默认字体）——落地那一帧字族整块切换（用户报"M 中间尖不接地"）。
+        current.type == com.shiyin.music.ui.DetailType.Artist &&
+            current.flightKey.startsWith("search-top-artist-") ->
+            current.flightKey.removePrefix("search-top-artist-")
+        current.type == com.shiyin.music.ui.DetailType.Artist &&
+            current.flightKey.startsWith("lib-") ->
+            current.flightKey.removePrefix("lib-")
         else -> null
     }
     val artistFlightSrcRole = when {
@@ -4938,8 +4947,28 @@ private fun DetailOverlayHost(
     val artistNameDstAnchor = artistFlightName?.let {
         vm.artistNameAnchor(it, com.shiyin.music.ui.ArtistRole.Hero)
     }?.takeIf { anchorOnScreen(it.rect) }
+    // 2026-11-17：搜索/音乐库入口没有「实体+角色」锚点，用两端真实文字节点的 TextAnchor
+    // 现场合成一对 —— 样式（fontFamily/字重/颜色）全来自节点，交给同一个名字飞行引擎。
+    fun synthArtistAnchor(
+        a: com.shiyin.music.ui.TextAnchor?,
+        fallbackColor: androidx.compose.ui.graphics.Color,
+    ): com.shiyin.music.ui.ArtistNameAnchor? = a?.let {
+        com.shiyin.music.ui.ArtistNameAnchor(
+            rect = androidx.compose.ui.geometry.Rect(it.x, it.y, it.x + it.width, it.y + it.height),
+            fontSizeSp = it.fontSizeSp,
+            color = it.style?.color ?: fallbackColor,
+            weight = it.style?.fontWeight ?: androidx.compose.ui.text.font.FontWeight.SemiBold,
+            lineHeightSp = it.lineHeightSp,
+            maxLines = it.maxLines,
+            availWidthPx = it.availWidthPx,
+            style = it.style,
+        )
+    }
+    val artistNameSrcFinal = artistNameSrcAnchor ?: synthArtistAnchor(srcTitleAnchor, c.text)
+    val artistNameDstFinal = artistNameDstAnchor ?: synthArtistAnchor(tgtTitle, c.text)
     val isArtistNameFlight = artistFlightName != null &&
-        artistNameSrcAnchor != null && artistNameDstAnchor != null
+        artistNameSrcFinal != null && anchorOnScreen(artistNameSrcFinal.rect) &&
+        artistNameDstFinal != null && anchorOnScreen(artistNameDstFinal.rect)
     // 2026-11-15（保留既有行为）：详情页封面滚出视野后退出，只飞封面；专辑名/歌手名
     // 起点已不在屏内 ⇒ 不飞（否则会从屏外某个陈旧矩形飞回来）。进入方向不受影响
     // （源就是刚点的卡片，必在屏内）。
@@ -6005,8 +6034,8 @@ private fun DetailOverlayHost(
             }
             Box(flyerLayer) {
                 com.shiyin.music.ui.ArtistNameFlyer(
-                    src = artistNameSrcAnchor!!,
-                    dst = artistNameDstAnchor!!,
+                    src = artistNameSrcFinal!!,
+                    dst = artistNameDstFinal!!,
                     text = artistFlightName ?: "",
                     progress = com.shiyin.music.ui.Flight.geometryP,
                     origin = hostOriginRoot,

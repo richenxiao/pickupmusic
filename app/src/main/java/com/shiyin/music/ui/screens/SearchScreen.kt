@@ -209,11 +209,17 @@ fun SearchScreen(
                                         }
                                 }
                             }
-                            Text(
+                            // 2026-11-17：源端真实样式（fontFamily/字重/颜色）。歌手名飞行体两端各按真
+                                // 实节点排版，落地帧不再换字体（见 TextAnchor.style）。
+                                val topArtistStyle = androidx.compose.runtime.remember(artistMatch) {
+                                    androidx.compose.runtime.mutableStateOf<androidx.compose.ui.text.TextStyle?>(null)
+                                }
+                                Text(
                                 artistAnnotated,
                                 style = body(15f, FontWeight.Bold, c.text),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { topArtistStyle.value = it.layoutInput.style },
                                 modifier = Modifier
                                     .then(
                                         if (topArtistParticipates) Modifier.graphicsLayer {
@@ -225,6 +231,7 @@ fun SearchScreen(
                                         val b = coords.boundsInRoot()
                                         val a = com.shiyin.music.ui.TextAnchor(
                                             b.left, b.top, b.width, b.height, 15f,
+                                            style = topArtistStyle.value,
                                         )
                                         if (vm.srcTitleAnchors[topArtistFlight] != a) {
                                             vm.srcTitleAnchors[topArtistFlight] = a

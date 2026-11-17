@@ -146,6 +146,15 @@ data class TextAnchor(
     val maxLines: Int = 1,
     /** 终态真实排版可用宽度（px，不是文字自身宽度）。 */
     val availWidthPx: Float = width,
+    /**
+     * 这一端真实文字节点的**完整样式**（`TextLayoutResult.layoutInput.style`）。
+     *
+     * 飞行体以前一律用 `body()`（Figtree）手搓样式绘图，而详情端有些大字没有显式
+     * fontFamily（走主题默认字体）——落地那一帧字族整块切换（用户 2026-11-17 报：
+     * 飞行中的 M「中间尖不接地」，落地立刻变成另一种 M）。有了这个字段，飞行体两端
+     * 各按真实字族排版，交接帧不再换字体。null = 未知，飞行体退回 `body()`。
+     */
+    val style: androidx.compose.ui.text.TextStyle? = null,
 )
 
 /** 歌单详情在覆盖层模式下的参数；标题飞行 + 封面共享，其余元素错开。 */
