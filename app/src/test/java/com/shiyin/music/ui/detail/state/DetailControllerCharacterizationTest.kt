@@ -294,4 +294,134 @@ class DetailControllerCharacterizationTest {
         val direct = originOf(DetailRef(DetailType.Album, "a", "direct-album-a", Tab.Library))
         assertTrue(direct is FlightOrigin.None)
     }
+
+    // ── 2026-11-17 阶段二：出现次数上限 K（默认 2；K=3 同样要过）───────
+
+    private fun DetailController.keys() = state.stack.map { it.ref.flightKey }
+
+    /** K=2：A→歌手1→A，返回依次 歌手1 → A → 空。 */
+    @Test
+    fun k2_enterArtistBackReturnsArtistThenAlbum() {
+        val c = DetailController(Tab.Home)
+        c.open(A); c.settled()
+        c.open(NAME); c.settled()
+        c.open(A); c.settled()
+        assertEquals(listOf("lib-album:A", "la-NAME", "lib-album:A"), c.keys())
+
+        assertTrue(c.closeTop()); c.settled()
+        assertEquals("la-NAME", c.openedDetail?.flightKey)
+        assertTrue(c.closeTop()); c.settled()
+        assertEquals("lib-album:A", c.openedDetail?.flightKey)
+        assertTrue(c.closeTop()); c.settled()
+        assertNull("最后一层弹完应回根页", c.openedDetail)
+    }
+
+    /** K=2：交替进 A/歌手1/B，第三次点歌手1 时回到最近的歌手1，不新增层。 */
+    @Test
+    fun k2_alternatingSequenceRewindsToLastOccurrence() {
+        val c = DetailController(Tab.Home)
+        val steps = ArrayList<List<String>>()
+        fun nav(r: DetailRef) { c.open(r); c.settled(); steps += c.keys() }
+
+        nav(A)
+        nav(NAME)
+        nav(A)
+        nav(NAME)
+        nav(B)
+        nav(NAME)   // 歌手1 已 2 次 → 回到最近的歌手1（丢弃其上的 B）
+        nav(B)
+        nav(NAME)   // 再次回到最近的歌手1
+        assertEquals(
+            listOf(
+                listOf("lib-album:A"),
+                listOf("lib-album:A", "la-NAME"),
+                listOf("lib-album:A", "la-NAME", "lib-album:A"),
+                listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME"),
+                listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME", "artist-album-B"),
+                listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME"),
+                listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME", "artist-album-B"),
+                listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME"),
+            ),
+            steps,
+        )
+    }
+
+    /** 栈顶重复忽略；回到已有层时恢复该层保存的滚动位置；超过 20 层丢最底层；切 tab 清空。 */
+    @Test
+    fun k2_topRepeatScrollDepthAndTabSwitch() {
+        val c = DetailController(Tab.Home)
+        c.open(A); c.settled()
+        assertFalse("栈顶重复应忽略", c.open(A))
+        assertEquals(1, c.state.stack.size)
+
+        c.updateTopScroll(1234)
+        c.open(NAME); c.settled()       // [A, N]
+        c.open(A); c.settled()          // [A, N, A]（A 第 2 次）
+        c.open(NAME); c.settled()       // [A, N, A, N]（N 第 2 次，未达上限仍压栈）
+        c.open(B); c.settled()          // [A, N, A, N, B]
+        c.open(NAME); c.settled()       // N 已出现 2 次 → 回到最近的 N，其上的 B 丢弃
+        assertEquals(listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME"), c.keys())
+
+        // 深度上限与切标签用一条干净的栈验证（上面那条栈已有 4 层，混在一起算不清）。
+        val d = DetailController(Tab.Home)
+        repeat(DetailController.MAX_DEPTH) { i ->
+            d.open(ref(DetailType.Album, "album:$i")); d.settled()
+        }
+        assertEquals(DetailController.MAX_DEPTH, d.state.stack.size)
+        d.open(ref(DetailType.Album, "album:overflow")); d.settled()
+        assertEquals(DetailController.MAX_DEPTH, d.state.stack.size)
+        assertEquals("超上限应丢最底层", "album:1", d.state.stack.first().ref.flightKey)
+
+        d.switchTab(Tab.Library)
+        assertTrue("切 tab 清空所有栈", d.state.stacks.values.all { it.isEmpty() })
+        assertNull(d.openedDetail)
+    }
+
+    /** 回到已有层时恢复它保存的滚动位置。 */
+    @Test
+    fun k2_returnRestoresScroll() {
+        val c = DetailController(Tab.Home)
+        c.open(A); c.settled()
+        c.updateTopScroll(888)
+        c.open(NAME); c.settled()
+        c.open(A); c.settled()          // A 第二次压栈（滚动从 0 开始）
+        c.updateTopScroll(99)
+        assertEquals(99, c.state.openedScroll)
+        c.open(NAME); c.settled()       // 歌手1 已达上限 → 回到最近的歌手1
+        assertEquals("回到已有层用的是该层自己的滚动值", 0, c.state.openedScroll)
+    }
+
+    /** 从播放页进入：按**当前标签**的栈 navigate。 */
+    @Test
+    fun k2_playerEntryUsesCurrentTabStack() {
+        val c = DetailController(Tab.Home)
+        c.open(A); c.settled()
+        c.switchTab(Tab.Library)
+        assertNull("切标签后当前页栈为空", c.openedDetail)
+        c.open(ref(DetailType.Artist, "player-artist-NAME")); c.settled()
+        assertEquals(listOf("player-artist-NAME"), c.state.stack.map { it.ref.flightKey })
+        assertTrue("只写当前标签的栈", c.state.stacks.getValue(Tab.Library).isNotEmpty())
+    }
+
+    /** K=3：同名实体允许出现 3 次，第 4 次才回跳（同一个规则，只换常量）。 */
+    @Test
+    fun k3_sameRuleWithHigherLimit() {
+        val c = DetailController(Tab.Home, maxOccurrences = 3)
+        c.open(A); c.settled()
+        c.open(NAME); c.settled()
+        c.open(A); c.settled()
+        c.open(NAME); c.settled()
+        c.open(A); c.settled()          // [A,N,A,N,A]
+        c.open(NAME); c.settled()       // N 第 3 次（未达 3）→ 压栈
+        assertEquals(
+            listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME", "lib-album:A", "la-NAME"),
+            c.keys(),
+        )
+        c.open(B); c.settled()          // 其上加 B
+        c.open(NAME); c.settled()       // N 已出现 3 次 → 回到最近的 N，丢弃 B
+        assertEquals(
+            listOf("lib-album:A", "la-NAME", "lib-album:A", "la-NAME", "lib-album:A", "la-NAME"),
+            c.keys(),
+        )
+    }
 }

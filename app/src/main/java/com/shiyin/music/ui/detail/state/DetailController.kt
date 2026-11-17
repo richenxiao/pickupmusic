@@ -26,6 +26,13 @@ class DetailController(
     private val onChange: ((State) -> Unit)? = null,
     /** busy 是否在命令受理的同一笔更新里置位。默认 false = 沿用现有 UI 时序。 */
     private val busyOnAccept: Boolean = false,
+    /**
+     * 同一实体在栈里允许出现的次数上限 K（用户 2026-11-17 定稿）。
+     *
+     * 再点第 K 次时**不再压栈**，而是回到它最近一次出现的那一层，并丢弃其上所有层。
+     * 默认 2；JVM 用例对 K=2 和 K=3 都要通过（所以这里是参数，不是写死的分支）。
+     */
+    private val maxOccurrences: Int = MAX_OCCURRENCES,
 ) {
 
     /** 与 AppRoot 三相位对应；Exiting = 返回已受理、等 onFlightSettled。 */
@@ -152,8 +159,22 @@ class DetailController(
         direct: Boolean = false,
     ): Boolean {
         if (s.busy) return false
-        if (!direct && s.stack.lastOrNull()?.ref?.flightKey == target.flightKey) return false
         val old = if (direct) emptyList() else s.stack
+        // 规则 1：栈顶就是它 → 忽略（防双击）。
+        if (old.lastOrNull()?.ref?.flightKey == target.flightKey) return false
+        // 规则 2：同一实体已出现 K 次 → 回到最近一次出现的那一层，丢弃其上所有层，不新增层。
+        val occurrences = old.count { it.ref.flightKey == target.flightKey }
+        if (occurrences >= maxOccurrences) {
+            val at = old.indexOfLast { it.ref.flightKey == target.flightKey }
+            s = s.copy(
+                stacks = s.stacks + (s.tab to old.take(at + 1)),
+                transition = Transition.Idle,
+                exitingKey = null,
+                exitFadeOnly = false,
+            )
+            return true
+        }
+        // 规则 3：未达 K → 压栈；超过 20 层丢最底层（保险）。
         val pushed = (old + Entry(target, originKey))
             .let { if (it.size > MAX_DEPTH) it.drop(it.size - MAX_DEPTH) else it }
         s = s.copy(
@@ -207,5 +228,7 @@ class DetailController(
     companion object {
         /** 栈深度上限：超过时丢弃最底层（用户 2026-11-14 裁决：3 → 20）。 */
         const val MAX_DEPTH = 20
+        /** 同一实体允许出现的次数上限（用户 2026-11-17 定稿）。 */
+        const val MAX_OCCURRENCES = 2
     }
 }

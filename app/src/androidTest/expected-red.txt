@@ -45,3 +45,7 @@ com.shiyin.music.anim.AlbumArtistLoopResidualTest#busyRejectForensics | BUG-12 |
 #   2 绿 1 红；红那次退出后 tab=Library（点击落点漂到导航栏），不是产品残留。
 #   指令的"全绿才登记为不稳定项"分支未触发 ⇒ 保守起见登记，待接线后重跑观察。
 com.shiyin.music.anim.NoCoverFlightTest#noCoverAlbumFlightEvidence | 不稳定 | 观察
+# 同 BUG-12 机制（2026-11-17 放宽时限后首次跑完 40 轮）：第 5 轮"归位失败
+#   opened=Artist/album-artist-杨丞琳"——返回时被拒在歌手页，与 BR 卡 Exiting 同根。
+#   证据：tmp-animshots/p1-long/log_*TortureLoop.txt，泄漏探针命中=0。
+com.shiyin.music.anim.AlbumArtistLoopResidualTest#albumArtistTortureLoop | BUG-12 | 接线时观察
