@@ -303,10 +303,14 @@ class ArtistBugRegressionTest {
             rule.runOnUiThread { v.requestCloseDetail() }
             runCatching { rule.waitUntil(15_000) { v.detailBusy } }
             rule.waitUntil(15_000) { !v.detailBusy }
+            // 升位写回 setDetail 后要再走一次重组，宿主才看到"新前台"。
+            rule.waitForIdle()
             seen += v.openedDetail?.flightKey
         }
-        println("BUG-C 返回序列=$seen（期望 [${m.albumKey}, la-${artist}, null]）")
-        val ok = seen == listOf(m.albumKey, "la-$artist", null)
+        // 歌手页里点开的专辑层 key 带 `artist-album-` 前缀（openAlbumFromArtistFlight）。
+        val albumLayerKey = "artist-album-${m.albumKey}"
+        println("BUG-C 返回序列=$seen（期望 [$albumLayerKey, la-${artist}, null]）")
+        val ok = seen == listOf(albumLayerKey, "la-$artist", null)
         println("BUG-C ${if (ok) "绿" else "红: 栈被压成单槽"}")
     }
 

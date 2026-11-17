@@ -89,6 +89,10 @@ class DetailNavCharacterizationTest {
         val actual = snap(v)
         if (!ok) fails++
         println("NAV $cmd ⇒ $actual${if (ok) "" else "  红:期望 $expect"}")
+        // 升位是退出协程末尾写 setDetail 的：状态已对上时宿主还没重组，
+        // 紧接着发下一条返回会让它拿到"open 没变过"的旧组合而跳过退出协程。
+        // 真机上两帧之间一定发生重组；测试里显式泵一帧。
+        runCatching { rule.waitForIdle() }
     }
 
     /** 飞行中的瞬间状态：**手动泵帧**直到 busy=true 再拍快照。
@@ -425,9 +429,12 @@ class DetailNavCharacterizationTest {
         rule.runOnUiThread { v.requestCloseDetail() }
         step(v, "返回(提升歌手)", "opened=Artist[album-artist-NAME] behind=- below=- promote=false returnTo=- busy=false")
 
-        // 单槽返回：此时 behind/returnTo 都已清空 —— 再返回直接回列表，A 已不在栈里。
+        // 阶段二（2026-11-17）裁决：返回一律走详情栈 —— 歌手层下面是音乐库专辑 A，
+        // 再按返回提升 A（旧单槽模型这里直接回列表，A 不可达，即 BUG-7）。
         rule.runOnUiThread { v.requestCloseDetail() }
-        step(v, "再返回(A 已不可达)", closed)
+        step(v, "再返回(提升专辑 A)", "opened=Album[lib-album:A] behind=- below=- promote=false returnTo=- busy=false")
+        rule.runOnUiThread { v.requestCloseDetail() }
+        step(v, "返回(回列表)", closed)
 
         // 无上限：从被提升的歌手页继续压新专辑，链条可以无限长。
         val artist = m.artists.firstOrNull() ?: "Dirty Moss"
@@ -436,10 +443,7 @@ class DetailNavCharacterizationTest {
         rule.runOnUiThread { v.openAlbumFromArtistFlight(other, 56f, 28f) }
         step(v, "歌手→专辑(再压一层)", "opened=Album[artist-album-$otherSym] behind=Artist[la2-NAME] below=- promote=false returnTo=Artist[la2-NAME] busy=false")
 
-        // ── 可疑行为（只记录，不修）：returnTo 残留 + 无源直开 ⇒ 关闭时把上一层重开一遍 ──
-        // A→歌手 时 returnTo=A；随后 openAlbumDetailDirect(D) 把 behind 清成 null 但
-        // **不动 returnTo**；关闭 D 时 behind==null、returnTo!=null ⇒ requestCloseDetail
-        // 走 returnTo 分支把 A 重新打开（"返回没反应/按一下却回到别的页"家族的机制）。
+        // 返回依次弹栈：B → 歌手 la2 → 列表（la2 是直开，栈里只有它一层）。
         rule.runOnUiThread { v.requestCloseDetail() }
         step(v, "返回(提升歌手)", "opened=Artist[la2-NAME] behind=- below=- promote=false returnTo=- busy=false")
         rule.runOnUiThread { v.requestCloseDetail() }
@@ -454,9 +458,18 @@ class DetailNavCharacterizationTest {
             v, "无源直开 D（returnTo 仍指 A）",
             "opened=Album[direct-album-$otherSym] behind=- below=- promote=false returnTo=Album[lib-album:A] busy=false",
         )
+
+        // ── 无源直开：返回只认详情栈（不再走 returnTo 把旧层重开一遍）──
+        // 旧单槽模型里 returnTo 残留会在关闭 D 时把 A 重新打开（"按一下却回到别的页"家族）。
+        // 阶段二后栈里仍记着下层：D 弹掉后依次回到歌手页、专辑 A。
         rule.runOnUiThread { v.requestCloseDetail() }
         step(
-            v, "关闭 D ⇒ 重开 A（returnTo 分支）",
+            v, "关闭 D ⇒ 回到下层歌手",
+            "opened=Artist[album-artist-NAME] behind=- below=- promote=false returnTo=- busy=false",
+        )
+        rule.runOnUiThread { v.requestCloseDetail() }
+        step(
+            v, "再返回(提升专辑 A)",
             "opened=Album[lib-album:A] behind=- below=- promote=false returnTo=- busy=false",
         )
         rule.runOnUiThread { v.requestCloseDetail() }

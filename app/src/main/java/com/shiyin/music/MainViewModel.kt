@@ -1216,6 +1216,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun discardOtherDetails(keep: Tab) {
         // 切标签清空所有栈（阶段二定稿）。
         detailNav.switchTab(keep)
+        // BUG-7：单槽返回字段也跟着清 —— 否则在新标签开的详情上按返回，
+        // 会把切换前那层"升位"回来（栈已空，只有旧字段还记着它）。
+        detailBehind = null
+        detailReturnTo = null
+        detailStackBelow = null
+        detailPromoteBehind = false
         val others = detailByTab.filterKeys { it != keep }
         if (others.isEmpty()) return
         com.shiyin.music.ui.Diag.d("FlyDebug", "discardOthers keep=$keep others=${others.keys}")
@@ -1569,7 +1575,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 阶段二（2026-11-17）：把每一层记进纯 Kotlin 详情栈（每个标签一条）。
         // 对首页/搜索/音乐库这些"页面上无详情时点卡"的入口，这只是一笔记账，行为不变；
         // K 规则（同一实体最多 2 层）由 DetailController 统一裁决。
-        detailNav.setTab(sourceTab)
+        // BUG-7：栈必须挂在**宿主页**（当前 tab，openedDetail 就是按它存的）上，
+        // 不是 sourceTab —— "歌手页→专辑"这条入口写死 sourceTab=Library，从首页进来时
+        // 会把层记到音乐库的空栈里，返回时弹错栈、随后落回旧单槽字段导致第二次返回全关。
+        detailNav.setTab(tab)
         detailNav.open(ref, originKey = flightKey)
         openedDetail = ref
     }
@@ -1836,6 +1845,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         preparePlayerArtistExitAnchor()
         // 阶段二：返回 = 详情栈弹一层（每层保留实体键/滚动/起点锚点）。
         detailNav.closeTop()
+        // BUG-7：栈里还有下层时，返回目的地一律以**详情栈**为准。
+        // 旧返回路径只读 detailBehind/detailReturnTo 这两个单槽字段：升位一次后
+        // detailBehind 被 UI 清掉、detailReturnTo 也被 promoteBehind 清掉，下层信息只剩
+        // 栈里那一份 ⇒ 第二次返回就落到"关闭全部"。这里把下层写回单槽再走升位，
+        // 动画路径（退出层飞走、下层原地抬回前台）保持不变。
+        val below = detailNavState.value?.opened
+        if (below != null) {
+            traceNav("promoteBelow=${below.flightKey.take(24)}")
+            detailBehind = below
+            detailReturnTo = null
+            promoteBehind()
+            return
+        }
         if (detailBehind != null) {
             promoteBehind()
             return
