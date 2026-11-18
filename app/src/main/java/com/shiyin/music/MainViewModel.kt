@@ -161,7 +161,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var splitTracks by mutableStateOf<List<com.shiyin.music.data.db.SplitTrackEntity>>(emptyList()); private set
     /** 源文件 id → 该文件的拆分曲目（含草稿行）。 */
     private var splitTracksBySource: Map<Long, List<com.shiyin.music.data.db.SplitTrackEntity>> = emptyMap()
-    /** 拆分内容变化由赋值点 bump [libVerSplits] 反映（见该字段说明），不再需要按内容 hash。 */
 
     // ── v22: 拆分录入编辑器状态（专辑页 → ⋮ → 专辑整轨拆分为单曲）────────────
     /** 正在编辑的整轨文件 mediaId；null = 编辑器未打开。 */
@@ -2768,14 +2767,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        viewModelScope.launch { dao.aliasFlow().collect { l -> aliases = l.associate { it.fromName to it.toName }; libVerAliases++ } }
-        viewModelScope.launch { dao.ignoredFlow().collect { l -> ignored = l.map { it.path }.toSet(); libVerIgnored++ } }
+        viewModelScope.launch { dao.aliasFlow().collect { l -> aliases = l.associate { it.fromName to it.toName } } }
+        viewModelScope.launch { dao.ignoredFlow().collect { l -> ignored = l.map { it.path }.toSet() } }
         viewModelScope.launch {
             dao.orderFlow().collect { l ->
                 orders = l.associate { e -> e.albumKey to e.orderedIds.split(",").mapNotNull { it.toLongOrNull() } }
             }
         }
-        viewModelScope.launch { dao.trashFlow().collect { trashMirror = it; libVerTrash++ } }
+        viewModelScope.launch { dao.trashFlow().collect { trashMirror = it } }
         viewModelScope.launch { dao.playlistsFlow().collect { playlists = it } }
         viewModelScope.launch {
             dao.playlistTracksFlow().collect { l ->
@@ -2787,20 +2786,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dao.playCountFlow().collect { l -> playCounts = l.associate { it.mediaId to it.count } } }
         // v22: 专辑级计数单独一条 flow（kind='album'），与单曲口径物理隔离。
         viewModelScope.launch { dao.albumPlayCountFlow().collect { l -> albumPlayCounts = l.associate { it.mediaId to it.count } } }
-        viewModelScope.launch { dao.albumOverrideFlow().collect { l -> albumOverrides = l.associateBy { it.mediaId }; libVerAlbumOv++ } }
-        viewModelScope.launch { dao.albumInfoOverrideFlow().collect { l -> albumInfoOverrides = l.associateBy { it.albumId }; libVerAlbumInfoOv++ } }
-        viewModelScope.launch { dao.trackInfoOverrideFlow().collect { l -> trackInfoOverrides = l.associateBy { it.mediaId }; libVerTrackInfoOv++ } }
-        viewModelScope.launch { dao.trackAlbumMoveFlow().collect { l -> trackAlbumMoves = l.associate { it.mediaId to it.albumId }; libVerAlbumMoves++ } }
-        // v22: 专辑整轨拆分为单曲 —— 方案 + 拆分曲目。两者都进 libSignature()（经
-        // libVerSplits 修订号），拆分内容一变 lib() 缓存立即失效（否则拆完专辑界面"没反应"）。
+        viewModelScope.launch { dao.albumOverrideFlow().collect { l -> albumOverrides = l.associateBy { it.mediaId } } }
+        viewModelScope.launch { dao.albumInfoOverrideFlow().collect { l -> albumInfoOverrides = l.associateBy { it.albumId } } }
+        viewModelScope.launch { dao.trackInfoOverrideFlow().collect { l -> trackInfoOverrides = l.associateBy { it.mediaId } } }
+        viewModelScope.launch { dao.trackAlbumMoveFlow().collect { l -> trackAlbumMoves = l.associate { it.mediaId to it.albumId } } }
+        // v22: 专辑整轨拆分为单曲 —— 方案 + 拆分曲目。lib() 的输入表里记的是这两份
+        // 集合的对象引用（见 libInputsChanged 上方说明），拆分内容一变缓存立即失效。
         viewModelScope.launch {
-            dao.albumSplitFlow().collect { l -> albumSplits = l.associateBy { it.sourceMediaId }; libVerSplits++ }
+            dao.albumSplitFlow().collect { l -> albumSplits = l.associateBy { it.sourceMediaId } }
         }
         viewModelScope.launch {
             dao.splitTrackFlow().collect { l ->
                 splitTracks = l
                 splitTracksBySource = l.groupBy { it.sourceMediaId }
-                libVerSplits++
             }
         }
         // v1.3.3b: 歌手页专辑手动排序 + 专辑日期缓存(一次性读全表——歌手/专辑数有限)
@@ -3070,32 +3068,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** v22: 未做拆分展开的可见物理曲目（文件夹视图用 —— 拆分只是软件层面的划分，
      *  不改变文件性质，所以文件夹里整轨文件仍是 1 条）。与 libCache 同签名同寿命。 */
     private var physicalCache: List<Track> = emptyList()
-    private var libSig: String = ""
 
     /**
-     * 库派生输入的"修订号"集合。任一输入（曲库原始列表、忽略/回收站、别名、
-     * 各类覆盖、迁移、拆分方案）变化时由赋值点 +1。libSignature() 只拼这几个
-     * Int —— 旧实现每次调用都对所有 override map 排序 + hashCode，主线程每帧
-     * 白跑几十次排序（大库实测占了列表重组的大头）。
+     * 库派生输入的引用快照（见 [com.shiyin.music.data.LibInputs]）。
      *
-     * ⚠️ 新增/修改库派生输入时：① 在这里加一个版本字段；② 在**每一个**给该
-     *    输入赋值的语句旁 +1（漏一个 = 缓存不失效 = 界面不刷新）；③ 把它拼进
-     *    [libSignature]。Flow 冷启重放也会触发 +1，多 bump 无害，漏 bump 致命。
+     * 各输入都是整体替换的不可变集合，所以"引用换了" ⇔ "输入可能变了"：O(1)、
+     * 不可能漏失效。新增库派生输入时，把它加进 [libInputs] 与 LibInputs 即可
+     * （并确保它继续整体替换、不原地修改）。
      */
-    private var libVerTracks = 0
-    private var libVerIgnored = 0
-    private var libVerTrash = 0
-    private var libVerAliases = 0
-    private var libVerAlbumOv = 0
-    private var libVerAlbumInfoOv = 0
-    private var libVerTrackInfoOv = 0
-    private var libVerAlbumMoves = 0
-    private var libVerSplits = 0
+    private val libRefCache = com.shiyin.music.data.LibRefCache<List<Track>>()
+    private val sortedSongsRefCache = com.shiyin.music.data.SortedRefCache<List<Track>>()
 
-    private fun libSignature(): String =
-        "${tracksRaw.size}|${tracksRaw.firstOrNull()?.id ?: -1L}|" +
-        "$libVerTracks|$libVerIgnored|$libVerTrash|$libVerAliases|" +
-        "$libVerAlbumOv|$libVerAlbumInfoOv|$libVerTrackInfoOv|$libVerAlbumMoves|$libVerSplits"
+    private fun libInputs(): com.shiyin.music.data.LibInputs = com.shiyin.music.data.LibInputs(
+        tracks = tracksRaw,
+        ignored = ignored,
+        trash = trashMirror,
+        aliases = aliases,
+        albumOverrides = albumOverrides,
+        albumInfoOverrides = albumInfoOverrides,
+        trackInfoOverrides = trackInfoOverrides,
+        albumMoves = trackAlbumMoves,
+        albumSplits = albumSplits,
+        splitTracks = splitTracks,
+        splitBySource = splitTracksBySource,
+    )
 
     // ── v22: 拆分展开 ────────────────────────────────────────────────────────
 
@@ -3193,10 +3189,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Visible library: not trashed, not in an ignored folder, alias + split artist + album override applied.
-     *  v22: 已被拆分的整轨文件在这里被替换成 N 首拆分单曲（物理文件不再单独出现）。 */
+     *  v22: 已被拆分的整轨文件在这里被替换成 N 首拆分单曲（物理文件不再单独出现）。
+     *
+     *  命中缓存的判据是**输入对象的引用**（见 [libInputs]）：任一输入换了对象就重算，
+     *  没换则原样返回上一次的结果（O(1)）。 */
     fun lib(): List<Track> {
-        val sig = libSignature()
-        if (sig == libSig) return libCache
+        return libRefCache.getOrCompute(libInputs(), ::buildLib)
+    }
+
+    private fun buildLib(): List<Track> {
         val trash = trashIds
         val splits = resolveSplitPlans()
         // 迁移专辑改名修复（真机实测：单曲迁进正式专辑后，库里专辑格显示成
@@ -3229,7 +3230,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         libCache = expanded.map(::applyDisplayOverrides)
         physicalCache = physical.map(::applyDisplayOverrides)
-        libSig = sig
         libRev++
         // trackById reads this map; rebuild alongside lib() so it stays in sync
         // and lookups stay O(1) (player-screen open, mini-player, queue sheet).
@@ -3680,35 +3680,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // v4: tracks which albumIds are already known so we can detect new arrivals
     private var knownAlbumIds: MutableSet<Long> = mutableSetOf()
 
-    private var sortedSongsCache: List<Track> = emptyList()
-    private var sortedSongsKey: String = ""
-
     fun sortedSongs(): List<Track> {
         val l = lib()
-        // 曲库内容(libSig)或排序方向没变就直接复用——否则每次重组/无关状态变化
-        // 都会对全库重跑一遍 collator 排序（千级曲目下是毫秒级主线程开销）。
-        val key = "$libSig|$libSortAz"
-        if (key == sortedSongsKey) return sortedSongsCache
-        val out = if (libSortAz) l.sortedWith(compareBy(collator) { it.title }) else l.sortedByDescending { it.dateAdded }
-        sortedSongsCache = out
-        sortedSongsKey = key
-        return out
+        // 曲库内容没变（lib() 会返回同一个列表对象）或排序方向没变就直接复用——
+        // 否则每次重组/无关状态变化都会对全库重跑一遍 collator 排序（千级曲目下是
+        // 毫秒级主线程开销）。
+        val az = libSortAz
+        return sortedSongsRefCache.getOrCompute(l, az) {
+            if (az) l.sortedWith(compareBy(collator) { it.title }) else l.sortedByDescending { it.dateAdded }
+        }
     }
 
     private var albumsCache: Map<String, List<Track>> = emptyMap()
-    private var albumsSig: String = ""
+    private var albumsBase: List<Track>? = null
 
     fun albumsMap(): Map<String, List<Track>> {
-        // v5.2 #79d: 先调 lib() 把 libSig 刷新到当前值,再做缓存判定。
-        // 否则 trackAlbumMoves/albumOverrides 改了之后,这里读到的 libSig 还是上次
-        // lib() 留下的旧签名,会与 albumsSig 相等直接返回旧缓存——新建专辑不出现。
-        // (lib() 命中缓存时 O(1;且其内部 libSignature() 会读 trackAlbumMoves
-        //  这个 mutableStateOf,从而让消费 albumsMap 的 Composable 能感知变化重组。)
-        lib()
-        val sig = libSig
-        if (sig == albumsSig) return albumsCache
+        // lib() 在输入没变时返回同一个列表对象；引用一变才需要重建分组。
+        // (lib() 内部会读各输入的 mutableStateOf，从而让消费 albumsMap 的
+        //  Composable 能感知变化重组。)
+        val l = lib()
+        if (l === albumsBase) return albumsCache
         val m = LinkedHashMap<String, MutableList<Track>>()
-        for (t in lib()) {
+        for (t in l) {
             if (t.album == NO_ALBUM) continue
             m.getOrPut(albumKeyOf(t.album, t.artist, t.albumId)) { mutableListOf() }.add(t)
         }
@@ -3719,27 +3712,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         albumsCache = m.mapValues { (_, ts) ->
             com.shiyin.music.data.normalize.AlbumDedupe.dedupeSameFile(ts)
         }
-        albumsSig = sig
+        albumsBase = l
         return albumsCache
     }
 
     private var artistsCache: Map<String, List<Track>> = emptyMap()
-    private var artistsSig: String = ""
+    private var artistsBase: List<Track>? = null
 
     fun artistsMap(): Map<String, List<Track>> {
-        // v5.2 #79d: 同 albumsMap——先刷新 libSig,避免迁移/改名后返回旧缓存。
-        lib()
-        val sig = libSig
-        if (sig == artistsSig) return artistsCache
+        // 同 albumsMap：lib() 的返回对象没变就复用旧分组。
+        val l = lib()
+        if (l === artistsBase) return artistsCache
         val m = LinkedHashMap<String, MutableList<Track>>()
-        for (t in lib()) {
+        for (t in l) {
             val artists = com.shiyin.music.data.MediaScanner.splitArtists(t.artist)
             for (a in artists) {
                 m.getOrPut(a) { mutableListOf() }.add(t)
             }
         }
         artistsCache = m
-        artistsSig = sig
+        artistsBase = l
         return artistsCache
     }
 
@@ -3985,7 +3977,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val moves = trackAlbumMoves.toMutableMap()
         for (id in selected) { moves[id] = albumId }
         trackAlbumMoves = moves
-        libVerAlbumMoves++
         viewModelScope.launch(Dispatchers.IO) {
             for (id in selected) {
                 dao.upsertTrackAlbumMove(
@@ -4032,9 +4023,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         albumOverrides = overrides
         trackAlbumMoves = moves
         albumInfoOverrides = infos
-        libVerAlbumOv++
-        libVerAlbumMoves++
-        libVerAlbumInfoOv++
         viewModelScope.launch(Dispatchers.IO) {
             for (id in selected) {
                 dao.upsertAlbumOverride(AlbumOverrideEntity(id, name, artist))
@@ -6001,7 +5989,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun adoptScanResult(result: List<Track>) {
         tracksRaw = result
-        libVerTracks++
         knownFolders = result.map { it.folder }.toSet()
         // v1.2.0 阶段二：全量 scan 后落盘 tracksRaw + 签名，供下次冷启动增量复用
         runCatching {
@@ -6062,7 +6049,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 trackCache.write(r); trackCache.writeSignature(newSig); r
             }
             tracksRaw = result
-            libVerTracks++
             knownFolders = result.map { it.folder }.toSet()
             ensureArtistEntities(result)
             detectNewAlbums(result)
@@ -6528,10 +6514,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (albumId <= 0) return
         // v4.3: 乐观更新内存 map 让 UI 立即 recompose——不等 Room Flow 异步 emit，
         // 否则用户点完迁移、关掉弹层、看到的还是旧归类(须退回首页才刷新，体验割裂)。
-        // Flow emit 后会再次赋值 trackAlbumMoves，幂等，无重复副作用。libSig 含
-        // libVerAlbumMoves 修订号，乐观赋值即触发 lib()/albumsMap() 失效重算。
+        // Flow emit 后会再次赋值 trackAlbumMoves，幂等，无重复副作用。lib() 按
+        // 输入**对象引用**判定缓存是否失效，乐观赋值(新 map)即触发重算。
         trackAlbumMoves = trackAlbumMoves + (mediaId to albumId)
-        libVerAlbumMoves++
         viewModelScope.launch(Dispatchers.IO) {
             dao.upsertTrackAlbumMove(
                 com.shiyin.music.data.db.TrackAlbumMoveEntity(mediaId, albumId, System.currentTimeMillis())
@@ -6576,7 +6561,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 回主线程更新 state
             kotlinx.coroutines.withContext(Dispatchers.Main) {
                 albumInfoOverrides = albumInfoOverrides.toMutableMap().also { it[albumId] = entity }
-                libVerAlbumInfoOv++
             }
         }
         com.shiyin.music.ui.components.ArtCache.invalidateAlbum(getApplication<android.app.Application>(), albumId)
@@ -6618,7 +6602,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 updatedAt = now,
             )
             trackInfoOverrides = trackInfoOverrides.toMutableMap().also { it[t.id] = entity }
-            libVerTrackInfoOv++
             viewModelScope.launch(Dispatchers.IO) { try { dao.upsertTrackInfoOverride(entity) } catch (_: Exception) { } }
         }
         showToast("已更新 ${tracks.size} 首的歌手", null)
@@ -6795,7 +6778,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // v5.2 #75: state 更新在主线程做(不在 Dispatchers.IO 里)——Compose snapshot
         // 系统从后台线程写 state 不保证立刻触发 recompose。DB 写留在 IO,state 写回主线程。
         trackInfoOverrides = trackInfoOverrides.toMutableMap().also { it[mediaId] = entity }
-        libVerTrackInfoOv++
         viewModelScope.launch(Dispatchers.IO) {
             dao.upsertTrackInfoOverride(entity)
         }
@@ -6926,7 +6908,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         for ((k, v) in updated.toMap()) if (v == from) updated[k] = to
         updated[from] = to
         aliases = updated  // sync update so the next merge in a batch sees this
-        libVerAliases++
         viewModelScope.launch(Dispatchers.IO) {
             dao.upsertAliases(updated.map { (f, t) -> ArtistAliasEntity(f, t) })
         }
@@ -6946,7 +6927,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ── folders ────────────────────────────────────────────────────────────
     fun ignoreFolder(path: String) {
         ignored = ignored + path // optimistic; the Room flow re-emits the same set
-        libVerIgnored++
         viewModelScope.launch(Dispatchers.IO) { dao.addIgnored(IgnoredFolderEntity(path)) }
         val cur = player.currentId
         if (cur != null && tracksRaw.firstOrNull { it.id == cur }?.folder == path) {
@@ -7028,7 +7008,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val removed = op.ids.toSet()
                 val cur = player.currentId
                 tracksRaw = tracksRaw.filter { it.id !in removed }
-                libVerTracks++
                 if (cur != null && cur in removed) {
                     player.stopAndClear()
                     playerOpen = false
@@ -7355,7 +7334,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun featureArtistCount(): Int =
         (com.shiyin.music.data.artist.ArtistRole.featureOnlyArtists(lib()) - _visibleFeatureArtists.value).size
 
-    /** v1.5.0 A62：切换后需要让歌手栏缓存失效，故清 artistsSig。 */
+    /** v1.5.0 A62：歌手栏的过滤在 [libraryArtistEntries] 里按开关现算，
+     *  artistsMap() 本身不依赖这个开关，无需让它的缓存失效。 */
     fun setHideFeatureArtists(v: Boolean) {
         _hideFeatureArtists.value = v
         // 定稿："打开了，所有跟着打开" —— 总开关**打开时清空放行名单**，
@@ -7364,7 +7344,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _visibleFeatureArtists.value = emptySet()
             viewModelScope.launch { settingsStore.setVisibleFeatureArtists(emptySet()) }
         }
-        artistsSig = ""
         viewModelScope.launch { settingsStore.setHideFeatureArtists(v) }
     }
 
