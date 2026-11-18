@@ -1,6 +1,10 @@
 package com.shiyin.music.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -235,6 +239,21 @@ fun LyricsScreen(
             else (hasKana && vm.furiganaDefaultOn),
         )
     }
+    // 2026-11-18 用户："kuromoji 词典（振假名包）没下载/被删除时，在歌词本点振假名按钮
+    // 应该有错误提醒"——没有词典分词就没有读法，开关不能点亮：
+    // 震动一下 + 按钮上方浮出一条提示，开关保持关闭（底盘只做一次缩入回退）。
+    val kanaPackSnap by vm.kuromojiPack.state.collectAsState()
+    val furiganaPackReady =
+        kanaPackSnap.state == com.shiyin.music.data.kuromoji.KuromojiPackManager.State.Installed
+    var kanaDenied by remember { mutableStateOf(false) }
+    LaunchedEffect(kanaDenied) {
+        if (kanaDenied) {
+            kotlinx.coroutines.delay(2600)
+            kanaDenied = false
+        }
+    }
+    val kanaDenyPulse = remember { Animatable(0f) }
+    val haptics = LocalHapticFeedback.current
     // V1.1: 跑准确率流水线（Song Override>纠错表>JMdict>Kuromoji>No Reading）。
     // key 含 furiganaRevision，保存/删除 Song Override 后 bump 即重算该曲。
     val segmentsByLine by produceState<List<List<RubySegment>>?>(initialValue = null, ly, vm.furiganaRevision) {
@@ -1179,8 +1198,11 @@ fun LyricsScreen(
         // Order per v4.3 spec: progress bar on top, time row hugging it just
         // below (not at the very bottom), play/pause centered between the time
         // row and the screen bottom.
+        // 提示气泡要浮在**进度条上方**且不占布局（用户 2026-11-18 指定位置）：
+        // 整条底栏包一层 Box，气泡对齐 Box 顶边再上移。
+        Box(Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 4.dp)) {
         Column(
-            Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1301,6 +1323,7 @@ fun LyricsScreen(
                     // 状态指示,用户验证过满意,保留)。
                     // v1.5.0:涟漪仍否，但**补上缩放压暗反馈**（定稿 要求）。
                     val kanaSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val kanaScope = rememberCoroutineScope()
                     Box(
                         Modifier
                             .size(kanaSlot)
@@ -1311,13 +1334,34 @@ fun LyricsScreen(
                                 interactionSource = kanaSrc,
                                 indication = null,
                             ) {
-                                furiganaOn = !furiganaOn
-                                vm.rememberFuriganaChoice(track.id, furiganaOn)
+                                // 词典包不在：不点亮开关，震动 + 上方提示；底盘只做一次
+                                // 「缩着、半透明、退回」的尝试，绝不铺满（用户 2026-11-18）。
+                                if (!furiganaPackReady) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.Reject)
+                                    kanaDenied = true
+                                    kanaScope.launch {
+                                        kanaDenyPulse.snapTo(1f)
+                                        kanaDenyPulse.animateTo(0f, tween(260))
+                                    }
+                                } else {
+                                    furiganaOn = !furiganaOn
+                                    vm.rememberFuriganaChoice(track.id, furiganaOn)
+                                }
                             } else Modifier)
                             // 描述挂在**可点节点**上（不是字形上），TalkBack 只念一次。
                             .semantics { contentDescription = "振假名" },
                         contentAlignment = Alignment.Center,
                     ) {
+                        if (kanaDenyPulse.value > 0.01f) {
+                            Box(
+                                Modifier.size(kanaSlot).graphicsLayer {
+                                    val p = kanaDenyPulse.value
+                                    alpha = 0.45f * p
+                                    val sc = 0.85f - 0.30f * p
+                                    scaleX = sc; scaleY = sc
+                                }.clip(CircleShape).background(artFg),
+                            )
+                        }
                         // 字形改为自带矢量（Noto Sans CJK JP Black 轮廓，见
                         // res/drawable/ic_furigana_a.xml）。原实现是 Text，而所用字体
                         // Figtree 无 CJK 覆盖 ⇒ 实际由系统 fallback 字体渲染，字面与字重
@@ -1489,6 +1533,25 @@ fun LyricsScreen(
             }
             // breathing room so the play button sits above the bottom edge.
             Spacer(Modifier.height(4.dp))
+        }
+            // 提示气泡：进度条上方、不占布局、2.6s 自动收起。
+            androidx.compose.animation.AnimatedVisibility(
+                visible = kanaDenied,
+                modifier = Modifier.align(Alignment.TopCenter).offset(y = (-34).dp),
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(200)),
+            ) {
+                Text(
+                    "需在【设置-歌词本-振假名管理】中下载安装后开启",
+                    style = body(11f, FontWeight.SemiBold, safeBg),
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(artFg.copy(alpha = 0.94f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
         }
         }
     }
