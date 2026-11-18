@@ -42,6 +42,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
@@ -126,6 +127,14 @@ object ArtCache {
     internal const val PALETTE_VERSION = "v9"
     private val colorCache = HashMap<Long, Pair<Int, Int>>()
     private val colorPending = HashSet<Long>()
+    /**
+     * 取色失效代际：换封面 / 清缓存时 +1。
+     *
+     * 提取是异步的（PaletteExtractor 在 IO 线程跑）。若提取期间封面被换掉，
+     * 这份基于**旧封面**的结果写回 colorCache 会把旧颜色钉死（之后没人再算）。
+     * 提取完成时比对代际，变了就丢弃结果。
+     */
+    private var paletteEpoch = 0
 
     private fun bucket(px: Int): Int = when {
         px <= 160 -> 160
@@ -383,22 +392,26 @@ object ArtCache {
     private suspend fun ensureColors(context: Context, track: Track, bmp: Bitmap) {
         val albumId = track.albumId
         if (albumId <= 0) return // no stable key for cover-free tracks
+        val epochAtStart: Int
         synchronized(this@ArtCache) {
             if (albumId in colorCache || albumId in colorPending) {
                 android.util.Log.d("PaletteTrace", "ensureColors albumId=$albumId SKIP inCache=${albumId in colorCache} inPending=${albumId in colorPending}")
                 return
             }
             colorPending.add(albumId)
+            epochAtStart = paletteEpoch
         }
         val pair = withContext(extractDispatcher) {
             com.shiyin.music.data.colors.PaletteExtractor.extract(bmp)
         }
         android.util.Log.d("PaletteTrace", "ensureColors albumId=$albumId extracted bg=${pair?.let { Integer.toHexString(it.bgArgb) } ?: "null"} fg=${pair?.let { Integer.toHexString(it.fgArgb) } ?: "null"}")
-        synchronized(this@ArtCache) {
+        val stale = synchronized(this@ArtCache) {
             colorPending.remove(albumId)
-            if (pair != null) colorCache[albumId] = pair.bgArgb to pair.fgArgb
+            val changed = epochAtStart != paletteEpoch
+            if (pair != null && !changed) colorCache[albumId] = pair.bgArgb to pair.fgArgb
+            changed
         }
-        if (pair != null) paletteRevision++
+        if (pair != null && !stale) paletteRevision++
         // Persist asynchronously — never block the cover path on a DB write.
         // tag source with PALETTE_VERSION so primeColors can distinguish
         // new-algorithm colors from old ones without a schema migration.
@@ -406,7 +419,7 @@ object ArtCache {
         // url/fetchedAt/releaseDate（旧 upsertAlbumArtCache(REPLACE) 每次取色都
         // 把 iTunes 封面 URL 与发行日期一并清空）。source 必须升到 v5，否则
         // primeColors 不装载该行、每次冷启都重算。
-        if (pair != null) {
+        if (pair != null && !stale) {
             kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
                 try {
                     val db = com.shiyin.music.data.db.AppDatabase.get(context).dao()
@@ -426,6 +439,11 @@ object ArtCache {
     fun colorFor(albumId: Long): Pair<Int, Int>? =
         if (albumId > 0) synchronized(colorCache) { colorCache[albumId] } else null
 
+    /** 该专辑是否还有取色在跑。rememberCoverPalette 用它区分"颜色马上就好"（等
+     *  paletteRevision 重启）与"这张封面根本取不到色"（回落兜底色）。 */
+    fun isPalettePending(albumId: Long): Boolean =
+        if (albumId > 0) synchronized(this) { albumId in colorPending } else false
+
     /** v4.3: drop every cached bitmap + color for [albumId] so the next load
      *  picks up a freshly edited cover (or freshly edited album name → new
      *  iTunes match). Call after a cover change or album-info edit + rematch. */
@@ -437,11 +455,17 @@ object ArtCache {
             for (k in keys) cache.remove(k)
             misses.remove(artId)
             synchronized(colorCache) { colorCache.remove(albumId) }
+            // 正在跑的提取基于旧封面，作废；并允许下一次加载立刻重新提取。
+            colorPending.remove(albumId)
+            paletteEpoch++
         }
         // 2026-10-22：缓存清了还必须让**正在显示**的封面重新取图。取封面的
         // produceState 把 coverRevision 放进 key —— 只清缓存不 bump 的话
         // composition 不重跑，页面会继续显示旧位图（真机报障"换封面没反应"）。
+        // paletteRevision 同理：rememberCoverPalette 据此重启，读不到缓存时回落到底色，
+        // 颜色不能停在旧值。
         coverRevision++
+        paletteRevision++
     }
 
     /**
@@ -457,7 +481,7 @@ object ArtCache {
      * 重组取新色，替代旧的 50ms×30 轮询（每首歌切换/开页都白跑一个协程）。
      * 颜色变化时 UI 必须立刻反映，所以它是 snapshot state（后台线程写也安全）。
      */
-    var paletteRevision by mutableStateOf(0)
+    var paletteRevision by mutableIntStateOf(0)
         private set
 
     /**
@@ -516,9 +540,13 @@ object ArtCache {
             misses.clear()
             colorCache.clear()
             colorPending.clear()
+            // 正在跑的提取基于旧封面，作废。
+            paletteEpoch++
         }
         diskCache.clear(context)
         coverRevision++
+        // 颜色也一起失效：正在显示的颜色必须回落到底色，不能停在旧值。
+        paletteRevision++
     }
 
     /**
@@ -1042,19 +1070,36 @@ fun rememberCoverPalette(track: Track?): Pair<Color, Color> {
     // produceState 只在首次（缓存未就绪）时触发一次封面加载来驱动取色，
     // 颜色就绪由 paletteRevision 变化自然重启本块并读出新值。
     val context = LocalContext.current
+    // 上一次跑这个 producer 时的曲目 id。用来区分两种"缓存未命中"：
+    //  · 同一首歌（颜色刚被 invalidateAlbum / clearAll 清掉）⇒ 必须回落底色；
+    //  · 刚切到另一首歌且它还没取过色 ⇒ **不能**回落底色（先闪一下兜底色、
+    //    再渐变到真实色 = 播放页背景洗一下）。保留上一帧颜色，等新色就绪后由
+    //    播放页的 animateColorAsState(320ms) 平滑过渡。
+    val lastTrackId = remember { longArrayOf(Long.MIN_VALUE) }
     val state = produceState<Pair<Color, Color>>(initial, track.id, ArtCache.paletteRevision) {
         val pair = ArtCache.colorFor(track.albumId)
         if (pair != null) {
             value = Color(pair.first) to Color(pair.second)
+            lastTrackId[0] = track.id
             return@produceState
         }
-        // 缓存未就绪：触发一次封面加载（若已缓存则同步返回，不重复解码），
-        // ensureColors 提取完后 paletteRevision +1 会重启本块读出新色。
-        // 这里不轮询——若该曲目根本没有可提取的封面（miss/无图），保持 fallback。
+        // 同曲目失效，或这首歌本来就没有稳定专辑键（永远只有兜底色）⇒ 回落。
+        if (track.albumId <= 0 || lastTrackId[0] == track.id) value = fallback
+        // 触发一次封面加载（若已缓存则同步返回，不重复解码），ensureColors 提取完后
+        // paletteRevision +1 会重启本块读出新色。
+        // 这里不轮询——若该曲目根本没有可提取的封面（miss/无图），保持当前值。
         if (track.albumId > 0) {
             ArtCache.load(context, track, 384)
-            ArtCache.colorFor(track.albumId)?.let { value = Color(it.first) to Color(it.second) }
+            val got = ArtCache.colorFor(track.albumId)
+            when {
+                got != null -> value = Color(got.first) to Color(got.second)
+                // load 返回且没有提取在跑 ⇒ 这张封面确定取不到色（无图 / 解码失败 / 已作废）：
+                // 回落兜底色，别把上一首的颜色一直挂着。
+                !ArtCache.isPalettePending(track.albumId) -> value = fallback
+                // 提取还在跑（同 key 有别的持有者）：保留当前色，等 paletteRevision 重启。
+            }
         }
+        lastTrackId[0] = track.id
     }
     return state.value
 }
