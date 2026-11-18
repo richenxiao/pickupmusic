@@ -1760,31 +1760,24 @@ private fun LyricsBookScreen(vm: MainViewModel, scrollStates: MutableMap<String,
                 trailing = { OIcon(Lucide.ChevronRight, 16.dp, c.n400) },
                 onClick = { vm.navFilesTo(FilesView.LyricsSources) },
             )
-            // 2026-11-17 用户："振假名管理和默认开启振假名 LOGO 都一样……做一点区分"，
-            // 随后又驳回 BookText（"跟振假名一点关系都体现不出来"）。
-            // ⇒ 直接画一个微型振假名符号：小「あ」注在「安」上面 —— 就是 ruby 的样子。
+            // 2026-11-18 用户指定图标：齿轮中的「あ」（齿轮=管理/设置，あ=振假名本体）。
+            // 原微型 ruby 字形（小「あ」注在「安」上）用户两轮都觉得不够直白。
             SettingsRowScaffold(
                 title = "振假名管理",
                 leading = {
-                    Column(
-                        Modifier.size(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            "あ",
-                            style = body(7.5f, FontWeight.Bold, c.n500).copy(
-                                lineHeight = 7.5.sp,
-                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                ),
-                            ),
+                    // 齿轮 19dp（与其它行图标同尺寸）+ 圆心假名，同色即一体。
+                    // 矢量不支持 <text>，假名必须叠一个 Text：字形才会跟着系统 CJK 字体。
+                    Box(Modifier.size(19.dp), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.Icon(
+                            painter = painterResource(com.shiyin.music.R.drawable.ic_furigana_manage),
+                            contentDescription = null,
+                            tint = c.n700,
+                            modifier = Modifier.size(19.dp),
                         )
                         Text(
-                            "安",
-                            style = body(12.5f, FontWeight.ExtraBold, c.n700).copy(
-                                lineHeight = 12.5.sp,
+                            "ア",
+                            style = body(6.5f, FontWeight.Bold, c.n700).copy(
+                                lineHeight = 6.5.sp,
                                 lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
                                     alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
                                     trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,

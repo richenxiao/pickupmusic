@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2026-11-18 用户提供：齿轮中的「ア」（furigana_settings_icon.svg）。
+     齿轮+内圈描边走矢量；中间的假名由 SettingRow 里叠一个 Text 画（矢量不支持 <text>，
+     而假名字形必须跟随系统 CJK 字体）——两笔同色（行内图标色 n700），视觉上是一个整体。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M9.85,2.7h4.3l0.48,2.05c0.55,0.17 1.07,0.39 1.55,0.65l1.88,-0.93 3.04,3.04,-0.93,1.88c0.26,0.48 0.48,1 0.65,1.55l2.05,0.48v4.3l-2.05,0.48a7.9,7.9 0 0,1 -0.65,1.55l0.93,1.88 -3.04,3.04 -1.88,-0.93a7.9,7.9 0 0,1 -1.55,0.65l-0.48,2.05h-4.3l-0.48,-2.05a7.9,7.9 0 0,1 -1.55,-0.65l-1.88,0.93L2.9,19.63l0.93,-1.88a7.9,7.9 0 0,1 -0.65,-1.55l-2.05,-0.48v-4.3l2.05,-0.48c0.17,-0.55 0.39,-1.07 0.65,-1.55L2.9,7.51l3.04,-3.04 1.88,0.93c0.48,-0.26 1,-0.48 1.55,-0.65l0.48,-2.05z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M17.55,12a5.55,5.55 0 1,1 -11.1,0a5.55,5.55 0 1,1 11.1,0z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.55" />
+</vector>
