@@ -757,7 +757,10 @@ fun PlayerScreen(vm: MainViewModel) {
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(c.surface)
-                    .clickable { vm.playerOpen = false; vm.sleepMenu = false },
+                    // 2026-11-18 用户：恢复「左上角按钮 → 快速渐进退出」。直接置
+                    // playerOpen=false 是瞬没（几版前丢的）；requestPlayerExit 走覆盖层
+                    // 自己的 220ms 下滑 + 淡出——比下拉手势更干脆，两条入口本来就是分开的。
+                    .clickable { vm.requestPlayerExit() },
                 contentAlignment = Alignment.Center,
             ) { OIcon(Lucide.ChevronDown, 19.dp, c.text) }
             Text(

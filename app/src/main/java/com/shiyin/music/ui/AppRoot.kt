@@ -613,7 +613,16 @@ fun AppRoot(vm: MainViewModel) {
                                     }
                                     val grabZone = 150.dp.toPx()
                                     awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        // 2026-11-18（用户：播放页下拉退出做不了了）：
+                                        // **必须走 Initial 段**。Main 段是子先父后，播放页内容
+                                        // 根节点是 verticalScroll —— 它把纵向拖动全消费掉，
+                                        // 这里等拿到时 ch.isConsumed 已经是 true，手势直接退出。
+                                        // Initial 段父先子后，抓取区内先手接管，滚动容器再也收不到。
+                                        // 单击（未过 slop）不消费，顶栏两颗按钮照常可点。
+                                        val down = awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Initial,
+                                        )
                                         if (down.position.y > grabZone) return@awaitEachGesture
                                         val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
                                         vt.addPosition(down.uptimeMillis, down.position)
@@ -621,7 +630,7 @@ fun AppRoot(vm: MainViewModel) {
                                         var acc = 0f
                                         var started = false
                                         while (true) {
-                                            val ev = awaitPointerEvent()
+                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
                                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                             vt.addPosition(ch.uptimeMillis, ch.position)
                                             val d = ch.position.y - y
@@ -636,7 +645,6 @@ fun AppRoot(vm: MainViewModel) {
                                                 }
                                                 continue
                                             }
-                                            if (ch.isConsumed) break // 子元素接管
                                             ch.consume()
                                             val h = size.height.coerceAtLeast(1)
                                             scope2.launch {
