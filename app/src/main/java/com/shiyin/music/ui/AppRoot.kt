@@ -4995,6 +4995,9 @@ private fun DetailOverlayHost(
     val isArtistNameFlight = artistFlightName != null &&
         artistNameSrcFinal != null && anchorOnScreen(artistNameSrcFinal.rect) &&
         artistNameDstFinal != null && anchorOnScreen(artistNameDstFinal.rect)
+    // 3b 开关：本轮只有「专辑页 → 歌手页」启用单层飞行体 + 新的两页交叠时序；
+    // 播放页 / 搜索 / 音乐库三个入口继续走旧路径，验收后再逐个切换。
+    val newAlbumArtistFlight = current.flightKey.startsWith("album-artist-")
     // 2026-11-15（保留既有行为）：详情页封面滚出视野后退出，只飞封面；专辑名/歌手名
     // 起点已不在屏内 ⇒ 不飞（否则会从屏外某个陈旧矩形飞回来）。进入方向不受影响
     // （源就是刚点的卡片，必在屏内）。
@@ -5416,10 +5419,23 @@ private fun DetailOverlayHost(
                                 (com.shiyin.music.ui.Flight.t < 1f ||
                                     (showTitleFlyer && phase != com.shiyin.music.ui.OverlayPhase.Idle)) &&
                                 (promoteTarget != null ||
-                                    (vm.detailStackBelow != null && artistNameFlyerDrawnKey == current.flightKey))
+                                    (vm.detailStackBelow != null &&
+                                        // 3b：飞行体组合出来的**同一帧**就隐藏起点文字 ——
+                                        // 它在 p=0 用源端真样式画在源矩形上，与起点逐像素重合，
+                                        // 不会出现空一帧。旧路径仍等飞行体首帧画完再藏。
+                                        ((newAlbumArtistFlight &&
+                                            phase != com.shiyin.music.ui.OverlayPhase.Idle &&
+                                            showTitleFlyer) ||
+                                            artistNameFlyerDrawnKey == current.flightKey)))
                             ) artistFlightName else null,
                             coverTrackId = belowDetail.coverTrackId,
                             pageActive = false,
+                            // 3b（专辑→歌手）：专辑页上除飞行体外的全部元素（大标题、
+                            // 播放键、曲目、封面）在前 25% 淡完 —— 早于歌手页写真开始
+                            // 淡入（15%），任何一帧都不会"大标题 + 写真"同时 >30%。
+                            // 其余入口（含提升返回）保持 1f。
+                            contentAlpha = if (newAlbumArtistFlight && vm.detailStackBelow != null)
+                                1f - com.shiyin.music.ui.Flight.sub(0f, 0.25f) else 1f,
                             // 这一层"本来就在下面"，要么被目标页盖着、要么正被露出来：
                             // 第一帧就必须不透明原尺寸，不能播 appear 淡入（否则透出 tab 页）。
                             instantAppear = true,
@@ -5511,9 +5527,26 @@ private fun DetailOverlayHost(
         // 一旦不参与（压栈/提升），专辑页的透明区域就会直接透出下层歌手页的写真
         // （实测退出 f=8 奶油占比单帧 −0.235）——这正是用户报的"闪白"。
         val pageAlphaNow: Float = when {
-            vm.detailStackBelow != null -> com.shiyin.music.ui.Flight.sub(0f, 0.65f)
+            // 3b（专辑→歌手）：歌手页写真/背景在 15%~60% 之间淡入（旧路径 0~65%）。
+            // 与下层专辑内容"25% 前淡完"配合，交叠窗口内两页都接近不可见。
+            vm.detailStackBelow != null ->
+                if (newAlbumArtistFlight) com.shiyin.music.ui.Flight.sub(0.15f, 0.45f)
+                else com.shiyin.music.ui.Flight.sub(0f, 0.65f)
             promotingExit -> 1f - com.shiyin.music.ui.Flight.sub(0f, 0.55f)
             else -> 1f
+        }
+        if (com.shiyin.music.ui.AnimProbe.enabled) {
+            // 3b 证据：两页交叠窗口的真实 alpha（专辑内容 / 歌手页整页）。
+            com.shiyin.music.ui.AnimProbe.record(
+                "3b:pages",
+                mapOf(
+                    "albumA" to if (vm.detailStackBelow != null && newAlbumArtistFlight)
+                        1f - com.shiyin.music.ui.Flight.sub(0f, 0.25f) else 1f,
+                    "artistA" to pageAlphaNow,
+                    "p" to com.shiyin.music.ui.Flight.geometryP,
+                    "t" to com.shiyin.music.ui.Flight.t,
+                ),
+            )
         }
         if (com.shiyin.music.ui.AnimProbe.enabled) {
             com.shiyin.music.ui.AnimProbe.record(
@@ -6066,6 +6099,8 @@ private fun DetailOverlayHost(
                     progress = com.shiyin.music.ui.Flight.geometryP,
                     origin = hostOriginRoot,
                     onFirstDraw = { artistNameFlyerDrawnKey = current.flightKey },
+                    // 3b：只有「专辑页→歌手页」走单层（其余入口仍是两层字重交叉）。
+                    singleLayer = newAlbumArtistFlight,
                 )
             }
         } else if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&

@@ -61,8 +61,10 @@ object ArtistRole {
  *  1. **只排版一次**：按终态（目标字号 + 目标可用宽度 + 目标行数）分别量一次细体、粗体
  *     两层 TextLayoutResult，动画期间不再测量、不再走 Compose 排版，只在 Canvas 上
  *     `drawText` + 变换。
- *  2. 几何按两锚点矩形插值，每层各自缩放到当前矩形（宽度对齐）；字重由细体→粗体按同一
- *     进度交叉淡入淡出（alpha 1-p / p），颜色按 p 线性插值。
+ *  2. 几何按两锚点矩形插值，每层各自缩放到当前矩形（宽度对齐）；颜色按 p 线性插值。
+ *     **旧路径**：细体→粗体按同一进度交叉淡入淡出（alpha 1-p / p）。
+ *     **单层路径**（[singleLayer]，3b 专辑页→歌手页）：任何一帧只有一层字、字重在中点
+ *     一次性切换，不做交叉 —— 飞行期间不存在"两份字"叠影。
  *  3. p=1 时粗体层 scale=1、alpha=1、颜色=终点真实色、排版=终点真实排版 ⇒ 与目标页稳态
  *     逐像素一致，交接同帧完成。
  *  4. 进入/退出共用：调用方始终传「源（列表侧）→ 目标（详情侧）」与 [Flight.geometryP]，
@@ -77,6 +79,14 @@ fun ArtistNameFlyer(
     origin: Offset,
     probeKey: String = "text:title",
     onFirstDraw: () -> Unit = {},
+    /**
+     * 单层模式（3b：专辑页 → 歌手页）：整段只画**一层字**，不做字重交叉淡化。
+     *
+     * 两端仍分别用源端/落点端的真实字重（0 进度与起点逐像素一致、1 进度与落点一致）；
+     * 字重只在几何中点一次性切换，任何一帧都不存在"两份字"叠影。字号/位置/颜色
+     * 仍随进度连续插值。false = 旧路径（其余三个入口），行为完全不变。
+     */
+    singleLayer: Boolean = false,
 ) {
     if (text.isEmpty() || dst.rect.width <= 0f || dst.rect.height <= 0f) return
     val measurer = rememberTextMeasurer()
@@ -247,6 +257,10 @@ fun ArtistNameFlyer(
     val h = src.rect.height + (dst.rect.height - src.rect.height) * p
     val color = androidx.compose.ui.graphics.lerp(src.color, dst.color, p)
     val scaleNow = (h / heavy.size.height.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
+    // 单层模式（3b）：同一时刻只有一层 alpha=1、另一层 0 —— 不做交叉，
+    // 字重在中点一次性切换；任何一帧都只有一份字。旧路径：1-p / p 交叉。
+    val lightA = if (singleLayer) { if (p < 0.5f) 1f else 0f } else 1f - p
+    val heavyA = if (singleLayer) 1f - lightA else p
 
     if (AnimProbe.enabled) {
         AnimProbe.record(
@@ -255,7 +269,7 @@ fun ArtistNameFlyer(
                 "p" to p,
                 "left" to left, "top" to top, "w" to w, "h" to h,
                 "s" to scaleNow,
-                "lightA" to (1f - p), "heavyA" to p,
+                "lightA" to lightA, "heavyA" to heavyA,
                 "lightW" to light.size.width.toFloat(), "heavyW" to heavy.size.width.toFloat(),
             ),
         )
@@ -284,9 +298,11 @@ fun ArtistNameFlyer(
                 )
             }
         }
-        // 细体（源字重）→ 粗体（详情字重），同一个 p 交叉淡入淡出；宽度各自由缩放对齐。
-        layer(light, 1f - pNow, snap = pNow <= 0.001f)
-        layer(heavy, pNow, snap = pNow >= 0.995f)
+        // 细体（源字重）→ 粗体（详情字重）。
+        // 旧路径：两层按同一 p 交叉淡入淡出（飞行中短暂"两份字"）。
+        // 新路径（单层）：alphas 恒为 (1,0)/(0,1) —— 任何一帧只有一份字。
+        layer(light, lightA, snap = pNow <= 0.001f)
+        layer(heavy, heavyA, snap = pNow >= 0.995f)
 
         // 探针口径与旧文字飞行体（text:title）兼容：
         //  x/y = 首行块左上的宿主坐标；sx = 有效字号比；exRoot/eyRoot/tw/th 供 A11 交接比对。
