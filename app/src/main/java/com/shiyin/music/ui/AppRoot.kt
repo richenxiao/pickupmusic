@@ -4941,7 +4941,10 @@ private fun DetailOverlayHost(
             current.flightKey.removePrefix("search-top-artist-")
         current.type == com.shiyin.music.ui.DetailType.Artist &&
             current.flightKey.startsWith("lib-") ->
-            current.flightKey.removePrefix("lib-")
+            // lib- 飞行键是库条目 key（"lib-artist:<名字>"），剥完只剩条目 key，
+            // 飞行体会把 "artist:未知艺术家" 整串画出来（用户报"飞行中显示变量"）。
+            // 直接用实体 id——它就是真实歌手名。
+            current.id
         else -> null
     }
     val artistFlightSrcRole = when {

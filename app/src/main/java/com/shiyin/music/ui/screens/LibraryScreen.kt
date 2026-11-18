@@ -3637,9 +3637,13 @@ private fun ArtistActionBar(vm: MainViewModel, name: String, tracks: List<Track>
         ) { OIcon(Lucide.Shuffle, 22.dp, c.accent) }
         // 主播放键: 实心圆形强调色(放大,视觉主按钮,最右); shadow 悬浮立体感(胶布贴)
         // v1.3.2: 走 playArtist(歌手全集队列),不是全局 play(全库队列)
+        // 2026-11-17 用户报障:起播曲应为**热度最高**的那首,而不是列表第一首(最近录入)。
         Box(
             Modifier.size(52.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(c.accent)
-                .clickable { tracks.firstOrNull()?.let { vm.playArtist(name, it.id) } },
+                .clickable {
+                    val hottest = tracks.maxByOrNull { vm.heatCountFor(it.id) }
+                    hottest?.let { vm.playArtist(name, it.id) }
+                },
             contentAlignment = Alignment.Center,
         ) { OIcon(Lucide.Play, 24.dp, c.bg) }
     }
