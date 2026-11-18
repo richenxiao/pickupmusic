@@ -33,16 +33,38 @@ class KaraokeModelStore(private val dir: File) {
 
     fun fileOf(model: MdxModel): File = File(dir, model.assetName)
 
+    /** 校验标记：下载/首次校验通过后写入，内容为官方 sha256。 */
+    private fun markerOf(model: MdxModel): File = File(dir, model.assetName + ".verified")
+
     /** 已装 = 文件在、且**字节数对得上**（大小不符说明是半截文件）。 */
     fun isInstalled(model: MdxModel): Boolean {
         val f = fileOf(model)
         return f.isFile && f.length() == model.sizeBytes
     }
 
-    /** 有点文件但不是我们要的大小 —— 显示成"损坏，可重下"。 */
+    /** 文件在但尺寸不对 = 半截/损坏。 */
     fun isBroken(model: MdxModel): Boolean {
         val f = fileOf(model)
         return f.isFile && f.length() != model.sizeBytes
+    }
+
+    /**
+     * 完整校验：尺寸 + sha256。首次对无标记的已有文件会实际哈希并补写标记；
+     * 不通过时删除标记，供上层显示“损坏，可重下”。
+     */
+    fun isVerified(model: MdxModel): Boolean {
+        if (!isInstalled(model)) return false
+        val marker = markerOf(model)
+        if (marker.isFile && runCatching { marker.readText().trim() }.getOrNull()
+                .equals(model.sha256, ignoreCase = true)
+        ) return true
+        val ok = verifySha256(fileOf(model), model.sha256)
+        if (ok) writeMarker(model) else marker.delete()
+        return ok
+    }
+
+    private fun writeMarker(model: MdxModel) {
+        runCatching { markerOf(model).writeText(model.sha256) }
     }
 
     fun installedBytes(): Long {
@@ -52,31 +74,16 @@ class KaraokeModelStore(private val dir: File) {
         return n
     }
 
-    /** 内置模型：从 APK 资产解包到仓库目录（幂等）。 */
-    fun installBundled(context: Context, model: MdxModel): Boolean {
-        if (isInstalled(model)) return true
-        if (!model.bundled) return false
-        return runCatching {
-            dir.mkdirs()
-            val dst = fileOf(model)
-            val tmp = File(dir, model.assetName + ".tmp")
-            context.assets.open(model.assetName).use { input ->
-                tmp.outputStream().buffered(1 shl 16).use { input.copyTo(it) }
-            }
-            if (dst.exists()) dst.delete()
-            check(tmp.renameTo(dst)) { "模型重命名失败" }
-            true
-        }.getOrDefault(false)
-    }
-
     /**
-     * 确保模型可用（内置的走解包，外部的必须已下载）。失败返回 null ——
-     * 调用方负责给用户一句人话，而不是把异常抛到播放链路里。
+     * 确保模型可用：只认安装目录里 **尺寸 + sha256 都通过** 的文件。
+     * 失败返回 null —— 调用方负责给用户一句人话，而不是把异常抛到播放链路里。
      */
-    fun ensure(context: Context, model: MdxModel): File? {
-        if (isInstalled(model)) return fileOf(model)
-        if (model.bundled) installBundled(context, model)
-        return if (isInstalled(model)) fileOf(model) else null
+    fun ensure(model: MdxModel): File? {
+        if (!isVerified(model)) {
+            markerOf(model).delete()
+            return null
+        }
+        return fileOf(model)
     }
 
     /**
@@ -87,6 +94,7 @@ class KaraokeModelStore(private val dir: File) {
      * 幂等：文件本来就不在也返回 true（调用方不必区分）。
      */
     fun delete(model: MdxModel): Boolean {
+        markerOf(model).delete()
         val f = fileOf(model)
         return if (f.isFile) f.delete() else true
     }
@@ -132,6 +140,7 @@ class KaraokeModelStore(private val dir: File) {
                     errors += "$host：落盘失败"
                     continue
                 }
+                writeMarker(model)
                 return@withContext true to "已下载 ${model.displayName}"
             } catch (t: Throwable) {
                 errors += "$host：${t.javaClass.simpleName}"

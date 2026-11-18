@@ -44,7 +44,8 @@ android {
     // 该目录不存在则 APK 不含模型，探针会提示「模型未打包」。
     sourceSets {
         getByName("main") {
-            assets.srcDir("../.karaoke/bundled")
+            // v1.6.0: 伴唱模型全部改为应用内按需下载，APK 不再内置 UVR_MDXNET_9482.onnx。
+            // 旧的 `assets.srcDir("../.karaoke/bundled")` 已移除；模型安装到 filesDir 后再加载。
         }
     }
     androidResources {
@@ -129,6 +130,9 @@ android {
                 "META-INF/*.txt",
                 "META-INF/LICENSE",
                 "META-INF/NOTICE",
+                // v1.6.0: Kuromoji 词表改为应用内按需下载，APK 不再携带 IPADIC .bin。
+                // class 仍保留（加载逻辑与 Token 类型），只排除词典数据文件。
+                "com/atilika/kuromoji/ipadic/*.bin",
             )
         }
     }

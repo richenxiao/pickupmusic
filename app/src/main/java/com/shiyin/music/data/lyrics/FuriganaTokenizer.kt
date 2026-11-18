@@ -1,7 +1,5 @@
 package com.shiyin.music.data.lyrics
 
-import com.atilika.kuromoji.ipadic.Token
-import com.atilika.kuromoji.ipadic.Tokenizer
 import com.shiyin.music.data.furigana.ContextResolver
 import com.shiyin.music.data.furigana.LyricsReadingOverrides
 import com.shiyin.music.data.furigana.ReadingDictionary
@@ -20,18 +18,24 @@ interface FuriganaEngine {
 data class FuriganaToken(val surface: String, val reading: String?, val isKnown: Boolean)
 
 /**
- * Kuromoji IPADIC engine 实现（纯 Java、无网络、词表内置，APK +14MB）。
- * 冷启动 ~0.45s（lazy 单例），首次调用阻塞 → 必须在协程后台线程触发。
+ * Kuromoji IPADIC engine 实现。
+ *
+ * v1.6.0 起词表不再打进 APK：统一走 [com.shiyin.music.data.kuromoji.KuromojiEngineProvider]
+ * 提供的外置词典实例。词典未安装/正在删除/加载失败时返回 null，调用方继续走
+ * “几何分段 + evidence + Override”的降级链路，不得直接构造默认 `Tokenizer()`。
  */
 object KuromojiEngine : FuriganaEngine {
-    private val tokenizer: Tokenizer by lazy { Tokenizer() }
     override fun tokenize(text: String): List<FuriganaToken>? {
-        val tokens = try { tokenizer.tokenize(text) } catch (t: Throwable) { return null }
-        return tokens.map { Token -> FuriganaToken(Token.surface, Token.reading, Token.isKnown) }
-            .filter { it.surface.isNotEmpty() }
-            .also { ts ->
-                if (ts.joinToString("") { it.surface } != text) return null
-            }
+        val engine = com.shiyin.music.data.kuromoji.KuromojiEngineProvider.engine ?: return null
+        return engine.withTokenizer { tokenizer ->
+            runCatching {
+                val tokens = tokenizer.tokenize(text)
+                val mapped = tokens
+                    .map { FuriganaToken(it.surface, it.reading, it.isKnown) }
+                    .filter { it.surface.isNotEmpty() }
+                if (mapped.joinToString("") { it.surface } != text) null else mapped
+            }.getOrNull()
+        }
     }
 }
 
@@ -53,8 +57,6 @@ object KuromojiEngine : FuriganaEngine {
  * 仍用于 Kuromoji 单 token fallback（美しい→美/うつく+しい）。
  */
 object FuriganaTokenizer {
-
-    private val engine: FuriganaEngine = KuromojiEngine
 
     /** V1 兼容：纯 Kuromoji（无 override / evidence / JMdict）。供旧测试与无网络降级使用。 */
     fun toSegments(line: String): List<RubySegment> =
@@ -79,9 +81,15 @@ object FuriganaTokenizer {
         externalEvidence: Map<Int, Pair<Int, String>>?,
         correction: LyricsReadingOverrides?,
         jmdict: ReadingDictionary?,
+        /** null = 词典未安装（只走几何分段 + evidence + Override）；测试可注入假引擎。 */
+        engine: FuriganaEngine? = KuromojiEngine,
     ): List<RubySegment> {
         if (line.isBlank()) return listOf(RubySegment(line, null, 0))
-        val tokens = engine.tokenize(line) ?: return listOf(RubySegment(line, null, 0))
+        val tokens = engine?.tokenize(line)
+        if (tokens == null) {
+            // 词典缺失不是终止条件：先按汉字/非汉字边界做几何分段，后面照常套 evidence/Override。
+            return finishSegments(line, geometricSegments(line), externalEvidence, lineOverrides)
+        }
         val out = ArrayList<RubySegment>(tokens.size + 4)
         // token 在原文中的起始偏移（tokens surface 拼接==原文，故累加即可）
         val tokenStart = IntArray(tokens.size)
@@ -157,13 +165,39 @@ object FuriganaTokenizer {
             }
             i += consumed
         }
+        return finishSegments(line, out, externalEvidence, lineOverrides)
+    }
+
+    /** 无词典时的几何分段：按汉字/非汉字连续段切，只保证 surface/offset，reading 全 null。 */
+    private fun geometricSegments(line: String): List<RubySegment> {
+        val out = ArrayList<RubySegment>(line.length)
+        var i = 0
+        while (i < line.length) {
+            val kan = isKanji(line[i])
+            var j = i
+            while (j < line.length && isKanji(line[j]) == kan) j++
+            out.add(RubySegment(line.substring(i, j), null, i))
+            i = j
+        }
+        return out
+    }
+
+    /**
+     * 应用外部 evidence 与 Song Override（与是否有本地词典无关）。
+     * 顺序：evidence 先、Override 后（Override 优先级最高，覆盖 evidence）。
+     */
+    private fun finishSegments(
+        line: String,
+        segments: List<RubySegment>,
+        externalEvidence: Map<Int, Pair<Int, String>>?,
+        lineOverrides: Map<Int, String>?,
+    ): List<RubySegment> {
+        val out = ArrayList(segments)
         // 外部 evidence（按出现位置，优先级 2）：UtaTen 等带假名歌词站对齐的 occurrence
         // 读法。在 base（JMdict/ContextResolver/Kuromoji）之后、Occurrence Override 之前替换。
         // ⚠️ 外部 source 常给逐字 run（音@0→おん, 楽@1→がく），而本流水线段是合并词
         // （音楽 一段）。故不能只查段起点的单个 run——要按段范围 [start, start+length)
         // 收集并拼接覆盖该段的 run，且仅当 run 精确铺满该段时才采用（否则跳过，安全不错位）。
-        // 例：音楽段[0,2) → 音@0(1,おん)+楽@1(1,がく) 铺满 → おんがく；真実段[0,2) →
-        // 真実@0(2,しんじつ) 精确 → しんじつ；真段[0,1) 被真実@0(2,..) 越界 → 不采用。
         if (externalEvidence != null && externalEvidence.isNotEmpty()) {
             for (idx in out.indices) {
                 val seg = out[idx]

@@ -50,7 +50,7 @@ import java.util.Locale
 
 enum class Tab { Home, Search, Library }
 enum class ObStage { Perm, Scan, Done }
-enum class FilesView { Root, Clean, Trash, Folders, FolderContent, Ignored, Devices, About, Merges, ImageSources, ArtistManage, HiddenArtists, LyricsBook, LyricsSources, CloudBackup, PlaySettings, KaraokeSettings, Equalizer, Logs, DataManage, FilesManage, Artists }
+enum class FilesView { Root, Clean, Trash, Folders, FolderContent, Ignored, Devices, About, Merges, ImageSources, ArtistManage, HiddenArtists, LyricsBook, LyricsSources, CloudBackup, PlaySettings, KaraokeSettings, Equalizer, Logs, DataManage, FilesManage, Artists, FuriganaManage }
 enum class LyState { Idle, Searching, Failed }
 enum class LyricsKind { Embedded, Sidecar, Online, Imported }
 
@@ -442,6 +442,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ── 设置 · 播放 · 伴唱页（2026-10-17 需求要求"正式版"）──────────────────────
+    /**
+     * v1.6.0：Kuromoji 外置词典的唯一状态写者。
+     * 应用启动即创建（启动对账/校验需要在任何分词请求之前完成）。
+     */
+    val kuromojiPack = com.shiyin.music.data.kuromoji.KuromojiPackManager(app)
+
     private val karaokeModelStore by lazy {
         com.shiyin.music.data.karaoke.KaraokeModelStore(getApplication())
     }
@@ -493,8 +499,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (purged > 0) appendProbeLog("[缓存] 清理了 $purged 个旧引擎版本的变体目录")
         val store = karaokeModelStore
         val all = com.shiyin.music.data.karaoke.MdxModel.values()
-        karaokeModelsInstalled = all.filter { store.isInstalled(it) }.map { it.id }.toSet()
+        val installedNow = all.filter { store.isInstalled(it) }.map { it.id }.toSet()
+        karaokeModelsInstalled = installedNow
         karaokeModelsBroken = all.filter { store.isBroken(it) }.map { it.id }.toSet()
+        // v1.6.0：安装判定不再只看“文件在/尺寸对”——后台补一次 sha256 校验。
+        // 有 .verified 标记时 isVerified 只读标记；无标记（旧安装/外部拷贝）才真正哈希一次。
+        viewModelScope.launch {
+            val unverified = withContext(Dispatchers.IO) {
+                all.filter { store.isInstalled(it) && !store.isVerified(it) }
+                    .map { it.id }.toSet()
+            }
+            // 尺寸不符也是损坏；与“未通过 sha256”取并集，别把尺寸损坏的条目洗掉。
+            val broken = unverified + all.filter { store.isBroken(it) }.map { it.id }
+            karaokeModelsBroken = broken
+            karaokeModelsInstalled = installedNow - broken
+        }
         stemCacheBytes = stemCache.usageBytes()
         viewModelScope.launch {
             val (m, cnt, mb) = settingsStore.stemRetention()
@@ -657,6 +676,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             karaokeMixIndex = 1
             return
         }
+        // v1.6.0：模型不再随 APK 内置；未安装时在入口给明确提示，而不是等分离协程抛异常。
+        val model = com.shiyin.music.data.karaoke.MdxModel.byId(karaokeModelId)
+        if (!karaokeModelStore.isInstalled(model)) {
+            showToast("伴唱模型未安装（${model.displayName}）—— 到「设置 · 播放 · 伴唱」下载后再用", null)
+            karaokeMixIndex = 1
+            return
+        }
         karaokePendingMode = target
         val track = t ?: return
         // A75：**缓存已就绪就直接切档**，不再起分离（也就不会再解码整首 / 重建 ONNX 会话）。
@@ -728,7 +754,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (gen == karaokeSeparationGen) karaokeJob = h else h.job.cancel()
             } catch (e: Throwable) {
                 if (gen != karaokeSeparationGen) return@launch
-                karaokeStatus = "分离失败：${e.javaClass.simpleName}"
+                karaokeStatus = if (e is IllegalStateException && !e.message.isNullOrBlank()) {
+                    e.message!!
+                } else {
+                    "分离失败：${e.javaClass.simpleName}"
+                }
                 karaokeState = com.shiyin.music.ui.components.KaraokeButtonState.Idle
                 karaokeMixIndex = 1
             }

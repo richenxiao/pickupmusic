@@ -216,10 +216,11 @@ object KaraokeStemRunner {
     internal fun ensureModelFile(context: Context, model: MdxModel): File {
         // 模型统一由 KaraokeModelStore 管（`filesDir/karaoke-models/`，不是 cacheDir ——
         // cacheDir 会被系统清掉，几十 MB 的模型被清就得让用户重下）。
+        // v1.6.0：只接受“尺寸 + sha256 都通过”的安装目录文件，APK assets 不再提供模型。
         val store = com.shiyin.music.data.karaoke.KaraokeModelStore(context)
-        return store.ensure(context, model)
+        return store.ensure(model)
             ?: throw IllegalStateException(
-                "这个模型还没下载（${model.displayName}）—— 到「设置 · 播放 · 伴唱」里下载后再用",
+                "伴唱模型未安装或文件损坏（${model.displayName}）—— 到「设置 · 播放 · 伴唱」下载/重新下载后再用",
             )
     }
 

@@ -36,12 +36,14 @@ class FuriganaPipelineTest {
         lineOverrides: Map<Int, String> = emptyMap(),
         externalEvidence: Map<Int, Pair<Int, String>> = emptyMap(),
         jmdict: ReadingDictionary? = fakeJmdict,
+        engine: FuriganaEngine? = JvmKuromojiEngine,
     ): List<RubySegment> = FuriganaTokenizer.toSegments(
         line,
         lineOverrides = lineOverrides,
         externalEvidence = externalEvidence,
         correction = LyricsReadingOverrides,
         jmdict = jmdict,
+        engine = engine,
     )
 
     private fun readingOf(segs: List<RubySegment>, surface: String): String? =
@@ -263,5 +265,41 @@ class FuriganaPipelineTest {
         val s = segs("掛ける", jmdict = null)
         assertEquals("か", readingOf(s, "掛"))
         assertEquals(null, readingOf(s, "ける"))
+    }
+
+    // ── v1.6.0 外置词典：引擎缺失时仍须走完 evidence / Override ──
+    @Test
+    fun 无词典_几何分段仍拼接原文() {
+        val s = segs("音楽を聴く", engine = null, jmdict = null)
+        assertEquals("音楽を聴く", s.joinToString("") { it.surface })
+        assertTrue("无词典时不应凭猜测注音", s.all { it.reading == null })
+    }
+
+    @Test
+    fun 无词典_外部evidence照常生效() {
+        // 几何段：音楽@0、を@2、聴@3、く@4 —— evidence 按位置覆盖汉字段
+        val s = segs(
+            "音楽を聴く", engine = null, jmdict = null,
+            externalEvidence = mapOf(0 to (2 to "おんがく"), 3 to (1 to "き")),
+        )
+        assertEquals("おんがく", readingOf(s, "音楽"))
+        assertEquals("き", readingOf(s, "聴"))
+    }
+
+    @Test
+    fun 无词典_SongOverride优先于外部evidence() {
+        val s = segs(
+            "音楽を聴く", engine = null, jmdict = null,
+            externalEvidence = mapOf(0 to (2 to "おんがく")),
+            lineOverrides = mapOf(0 to "オンガク"),
+        )
+        assertEquals("オンガク", readingOf(s, "音楽"))
+    }
+
+    @Test
+    fun 无词典_override不被earlyExit绕过() {
+        // 回归：旧实现在 tokenize 返回 null 时直接返回几何段，Override 永远套不上。
+        val s = segs("二人で歩く", engine = null, jmdict = null, lineOverrides = mapOf(0 to "ふたり"))
+        assertEquals("ふたり", readingOf(s, "二人"))
     }
 }

@@ -10,8 +10,8 @@ enum class MdxModel(
     val displayName: String,
     val assetName: String,
     /**
-     * 是否**打进当前 APK**（A57 拍板：只有 9482 = 29.7MB 进包；另两个各 ~67MB 超线，
-     * 走"未内置"提示，等下载入口单独做）。
+     * 兼容字段：v1.6.0 起所有伴唱模型都不再打进 APK，一律按需下载，故恒为 false。
+     * 保留字段只为已存设置/旧调用方编译兼容；不要再用它判断“能不能用”。
      *
      * ⚠️ 2026-10-15 真机报障「默认好像是 hq3」——**功能上一直是 9482**，误导来自 demo 标签，
      * 所以这里把"能不能用"变成**数据**而不是文案，UI 直接照 [bundled] 置灰未内置项。
@@ -47,7 +47,7 @@ enum class MdxModel(
     // ⚠️ 名字里**不再带「（默认·人声模型）」这类后缀** —— 铭牌已经写了"人声/伴奏"、"默认"，
     //    再写一遍就是牛皮癣（定稿 明确要求去掉）。
     M9482(
-        "mdx_9482", "9482", "UVR_MDXNET_9482.onnx", bundled = true,
+        "mdx_9482", "9482", "UVR_MDXNET_9482.onnx", bundled = false,
         nFft = 6144, hop = 1024, dimF = 2048, dimT = 256,
         predictsInstrumental = false, compensate = 1.035f,
         sizeBytes = 29_704_436L,

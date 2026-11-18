@@ -12,7 +12,10 @@ import org.junit.Test
 class FuriganaTokenizerTest {
 
     private fun dump(line: String) {
-        val segs = FuriganaTokenizer.toSegments(line)
+        val segs = FuriganaTokenizer.toSegments(
+            line, lineOverrides = null, externalEvidence = null,
+            correction = null, jmdict = null, engine = JvmKuromojiEngine,
+        )
         val joined = segs.joinToString("") { it.surface }
         val ok = joined == line
         println("\n=== \"$line\"  (拼接${if (ok) "OK" else "失配!"}) ===")

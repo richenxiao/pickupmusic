@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,8 @@ import com.shiyin.music.MainViewModel
 import com.shiyin.music.data.Track
 import com.shiyin.music.data.formatDuration
 import com.shiyin.music.data.formatSizeMb
+import com.shiyin.music.data.kuromoji.KuromojiPack
+import com.shiyin.music.data.kuromoji.KuromojiPackManager
 import com.shiyin.music.ui.components.EqBars
 import com.shiyin.music.ui.components.DialogAction
 import com.shiyin.music.ui.components.DialogActionsRow
@@ -117,6 +120,7 @@ fun SettingsHost(
         FilesView.ArtistManage -> ArtistManageScreen(vm, scrollStates)
         FilesView.HiddenArtists -> HiddenArtistsScreen(vm, scrollStates)
         FilesView.LyricsBook -> LyricsBookScreen(vm, scrollStates)
+        FilesView.FuriganaManage -> FuriganaManageScreen(vm, scrollStates)
         FilesView.LyricsSources -> LyricsSourcesScreen(vm, scrollStates)
         FilesView.CloudBackup -> CloudBackupScreen(vm, scrollStates)
         FilesView.PlaySettings -> PlaySettingsScreen(vm, scrollStates)
@@ -1756,14 +1760,43 @@ private fun LyricsBookScreen(vm: MainViewModel, scrollStates: MutableMap<String,
                 trailing = { OIcon(Lucide.ChevronRight, 16.dp, c.n400) },
                 onClick = { vm.navFilesTo(FilesView.LyricsSources) },
             )
-            // 2026-10-22 用户："图标改为平假名的 A，与歌词本按钮保持一致"
-            // ⇒ "ア"（片假名）→ "あ"（平假名，与歌词本那枚「あ」按钮同字）。
-            SettingRowGlyph(glyph = "あ", "日语歌默认开振假名", divider = true) {
-                OrganicSwitch(vm.furiganaDefaultOn) { vm.setFuriganaDefaultOn(!vm.furiganaDefaultOn) }
-            }
-            SettingRow(Lucide.BadgeCheck, "日语歌自动校验振假名", null, divider = true) {
-                OrganicSwitch(vm.furiganaAutoVerify) { vm.setFuriganaAutoVerify(!vm.furiganaAutoVerify) }
-            }
+            // 2026-11-17 用户："振假名管理和默认开启振假名 LOGO 都一样……做一点区分"，
+            // 随后又驳回 BookText（"跟振假名一点关系都体现不出来"）。
+            // ⇒ 直接画一个微型振假名符号：小「あ」注在「安」上面 —— 就是 ruby 的样子。
+            SettingsRowScaffold(
+                title = "振假名管理",
+                leading = {
+                    Column(
+                        Modifier.size(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            "あ",
+                            style = body(7.5f, FontWeight.Bold, c.n500).copy(
+                                lineHeight = 7.5.sp,
+                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                                ),
+                            ),
+                        )
+                        Text(
+                            "安",
+                            style = body(12.5f, FontWeight.ExtraBold, c.n700).copy(
+                                lineHeight = 12.5.sp,
+                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                                ),
+                            ),
+                        )
+                    }
+                },
+                divider = true,
+                trailing = { OIcon(Lucide.ChevronRight, 16.dp, c.n400) },
+                onClick = { vm.navFilesTo(FilesView.FuriganaManage) },
+            )
             // 歌词颜色三档:默认(跟随封面)/白色/黑色。
             // v1.3.x 设计打磨:文字 pill 换色样 swatch——选颜色的控件直接展示颜色
             // 本身(白=白圆、黑=黑圆、跟随封面=黑白双色对拼),选中态 accent 描边环。
@@ -1883,6 +1916,178 @@ private fun LyricsBookScreen(vm: MainViewModel, scrollStates: MutableMap<String,
         // 那是 spike 期的临时入口，正式版不该出现，已连文件一起删。
         // 分离/探针的**命令行驱动**（`karaoke-cmd`）不受影响，仍在 MainViewModel 里。
         Box(Modifier.height(114.dp))
+    }
+}
+
+// ── v1.6.0 振假名管理子页 ────────────────────────────────────────────────
+// 两个原有开关原样搬到本页顶部（key / 默认值 / 业务逻辑不变）。
+// 下方是 Kuromoji 词典包：它是**可选加速**——没装或删掉都照样能用（在线注音，
+// 断网就显示原文），所以下载不是必经步骤，页面上也不写教程式说明。
+@Composable
+private fun FuriganaManageScreen(vm: MainViewModel, scrollStates: MutableMap<String, ScrollState>) {
+    val c = LocalOrganic.current
+    val pack = vm.kuromojiPack
+    val snap by pack.state.collectAsState()
+    var pendingDelete by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollStateOf(scrollStates, "furiganamanage"))
+            .padding(horizontal = 20.dp)
+            .padding(top = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        SubPageHeader("振假名管理") { vm.navFilesBack() }
+
+        SectionLabel("歌词")
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .shadowSm(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(c.surface)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            SettingRowGlyph("あ", "日语歌默认开振假名", divider = false) {
+                OrganicSwitch(vm.furiganaDefaultOn) { vm.setFuriganaDefaultOn(!vm.furiganaDefaultOn) }
+            }
+            SettingRow(Lucide.BadgeCheck, "日语歌自动校验振假名", null, divider = false) {
+                OrganicSwitch(vm.furiganaAutoVerify) { vm.setFuriganaAutoVerify(!vm.furiganaAutoVerify) }
+            }
+        }
+
+        SectionLabel("词典")
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .shadowSm(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(c.surface)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            val status = when (snap.state) {
+                KuromojiPackManager.State.Absent -> "未安装"
+                KuromojiPackManager.State.Downloading -> "下载中 ${(snap.progress * 100).toInt()}%"
+                KuromojiPackManager.State.Verifying -> "校验中…"
+                KuromojiPackManager.State.Installed -> "已安装"
+                KuromojiPackManager.State.Failed -> if (snap.deleteFailed) "删除失败" else "下载失败"
+                KuromojiPackManager.State.Damaged -> "文件损坏"
+                KuromojiPackManager.State.Deleting -> "正在删除…"
+            }
+            val bad = snap.state == KuromojiPackManager.State.Failed ||
+                snap.state == KuromojiPackManager.State.Damaged
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Kuromoji 日语形态分析词典",
+                    style = body(14f, FontWeight.SemiBold, c.text),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    status,
+                    style = body(11.5f, FontWeight.Normal, if (bad) c.a700 else c.n500),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Text(
+                if (snap.state == KuromojiPackManager.State.Installed) {
+                    "安装占用 ${KuromojiPack.humanBytes(KuromojiPack.INSTALLED_BYTES)}"
+                } else {
+                    "下载包 ${KuromojiPack.humanBytes(KuromojiPack.DOWNLOAD_BYTES)}" +
+                        " · 安装后 ${KuromojiPack.humanBytes(KuromojiPack.INSTALLED_BYTES)}"
+                },
+                style = body(11f, FontWeight.Normal, c.n500),
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            if (snap.state == KuromojiPackManager.State.Downloading ||
+                snap.state == KuromojiPackManager.State.Verifying
+            ) {
+                if (snap.phase.isNotEmpty()) {
+                    Text(
+                        snap.phase,
+                        style = body(11f, FontWeight.Normal, c.n500),
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (snap.state == KuromojiPackManager.State.Downloading) {
+                    Box(
+                        Modifier
+                            .padding(top = 8.dp)
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(c.n100),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(snap.progress.coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(c.accent),
+                        )
+                    }
+                }
+            }
+            if (bad) {
+                snap.error?.let { msg ->
+                    Text(
+                        msg,
+                        style = body(11f, FontWeight.Normal, c.a700),
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (snap.state) {
+                    KuromojiPackManager.State.Absent ->
+                        KaraokeAction("下载", true) { pack.startDownload() }
+                    KuromojiPackManager.State.Downloading ->
+                        KaraokeAction("取消", true) { pack.cancelDownload() }
+                    KuromojiPackManager.State.Verifying,
+                    KuromojiPackManager.State.Deleting -> Unit
+                    KuromojiPackManager.State.Installed ->
+                        KaraokeAction("删除", true, danger = true) { pendingDelete = true }
+                    KuromojiPackManager.State.Failed ->
+                        if (snap.deleteFailed) {
+                            KaraokeAction("重试删除", true, danger = true) { pack.delete() }
+                        } else {
+                            KaraokeAction("重试", true) { pack.retry() }
+                        }
+                    KuromojiPackManager.State.Damaged -> {
+                        KaraokeAction("重新下载", true) { pack.startDownload() }
+                        KaraokeAction("删除", true, danger = true) { pendingDelete = true }
+                    }
+                }
+            }
+        }
+        Box(Modifier.height(114.dp))
+
+        if (pendingDelete) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingDelete = false },
+                containerColor = c.surface,
+                title = { Text("删除词典", style = body(15f, FontWeight.ExtraBold, c.text)) },
+                text = {
+                    Text(
+                        "将删除 Kuromoji 词典，释放 " +
+                            "${KuromojiPack.humanBytes(KuromojiPack.INSTALLED_BYTES)}。" +
+                            "删除后歌词注音改为在线获取；没有网络时直接显示原文。" +
+                            "以后需要可以再下载。",
+                        style = body(12.5f, FontWeight.Normal, c.n700).copy(lineHeight = 19.sp),
+                    )
+                },
+                confirmButton = {
+                    DialogActionsRow(
+                        listOf(
+                            DialogAction("取消") { pendingDelete = false },
+                            DialogAction("删除", emphasized = true) {
+                                pack.delete(); pendingDelete = false
+                            },
+                        ),
+                        emphasizedColor = DANGER_RED,
+                    )
+                },
+            )
+        }
     }
 }
 

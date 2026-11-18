@@ -74,6 +74,7 @@ object KaraokeCacheJob {
 
         // 缓存本来就全 → 立刻可用
         if (cache.findComplete(key, model.id, MODEL_VERSION) != null) {
+            runCatching { session.close() }
             onStatus("伴奏已就绪")
             onReady(dir)
             return@withContext Handle(key, dir, Job().apply { complete() })
@@ -86,39 +87,43 @@ object KaraokeCacheJob {
 
         val work = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
             var fired = false
-            onStatus("分离中…")
-            job.run(
-                key = key,
-                modelVersion = MODEL_VERSION,
-                provider = AudioDecoder.PcmFileReader(info),
-                modelFrames = modelFrames,
-                order = order,
-                onProgress = { p ->
-                    if (!fired) {
-                        // P0-B **切换门槛**：缓存**领先播放头**不足 N 秒就不切 ——
-                        // 声音继续是原曲、按钮继续转圈。宁可晚一点，也不要"切过去又漏人声"
-                        // （旧行为是"播放头那块一写好就切"，若播放头正好在那块 95% 处，
-                        //   领先只剩 0.29 秒，2.37 秒后才出下一块 ⇒ 中间欠载 ⇒ 退回原曲）。
-                        val lead = KaraokeChunkSchedule.leadSeconds(
-                            modelFrames = modelFrames,
-                            gen = gen,
-                            playModelFrame = playFrame(),
-                            has = { i -> cache.hasChunk(dir, i) },
-                        )
-                        if (lead >= KaraokeChunkSchedule.SWITCH_LEAD_SECONDS) {
-                            fired = true
-                            onReady(dir)
-                        } else if (p.chunkDone >= p.chunkTotal) {
-                            // 全曲算完仍不够领先（例如播放头已在末尾）—— 照旧就绪，别再空等
-                            fired = true
-                            onReady(dir)
-                        } else {
-                            onStatus("分离中 ${p.chunkDone}/${p.chunkTotal}（领先 ${"%.1f".format(lead)}s）")
+            try {
+                onStatus("分离中…")
+                job.run(
+                    key = key,
+                    modelVersion = MODEL_VERSION,
+                    provider = AudioDecoder.PcmFileReader(info),
+                    modelFrames = modelFrames,
+                    order = order,
+                    onProgress = { p ->
+                        if (!fired) {
+                            // P0-B **切换门槛**：缓存**领先播放头**不足 N 秒就不切 ——
+                            // 声音继续是原曲、按钮继续转圈。宁可晚一点，也不要"切过去又漏人声"
+                            // （旧行为是"播放头那块一写好就切"，若播放头正好在那块 95% 处，
+                            //   领先只剩 0.29 秒，2.37 秒后才出下一块 ⇒ 中间欠载 ⇒ 退回原曲）。
+                            val lead = KaraokeChunkSchedule.leadSeconds(
+                                modelFrames = modelFrames,
+                                gen = gen,
+                                playModelFrame = playFrame(),
+                                has = { i -> cache.hasChunk(dir, i) },
+                            )
+                            if (lead >= KaraokeChunkSchedule.SWITCH_LEAD_SECONDS) {
+                                fired = true
+                                onReady(dir)
+                            } else if (p.chunkDone >= p.chunkTotal) {
+                                // 全曲算完仍不够领先（例如播放头已在末尾）—— 照旧就绪，别再空等
+                                fired = true
+                                onReady(dir)
+                            } else {
+                                onStatus("分离中 ${p.chunkDone}/${p.chunkTotal}（领先 ${"%.1f".format(lead)}s）")
+                            }
                         }
-                    }
-                },
-            )
-            if (!fired) onReady(dir)
+                    },
+                )
+                if (!fired) onReady(dir)
+            } finally {
+                runCatching { session.close() }
+            }
         }
         Handle(key, dir, work)
     }
