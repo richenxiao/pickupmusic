@@ -50,6 +50,7 @@ internal class CoverDiskCache {
     fun write(ctx: android.content.Context, artUrl: String, bucket: Int, bytes: ByteArray) = synchronized(LOCK) {
         try {
             keyFile(dirOf(ctx), artUrl, bucket).writeBytes(bytes)
+            estBytes += bytes.size
             trimIfNeeded(ctx)
         } catch (_: Exception) { }
     }
@@ -108,6 +109,7 @@ internal class CoverDiskCache {
     private fun writeKey(ctx: android.content.Context, key: String, bucket: Int, bytes: ByteArray) = synchronized(LOCK) {
         try {
             File(dirOf(ctx), sha1("$key@$bucket") + ".bin").writeBytes(bytes)
+            estBytes += bytes.size
             trimIfNeeded(ctx)
         } catch (_: Exception) { }
     }
@@ -129,10 +131,18 @@ internal class CoverDiskCache {
         dirOf(ctx).listFiles()?.forEach { it.delete() }
     }
 
+    // 上次 trim 检查估算的总字节。write 是高频路径（每张封面/写真落盘都调），
+    // 旧实现每次都 listFiles + sumOf 全目录（几百文件 × stat）——累计大小用它做
+    // 轻量预判：离上限还远就跳过目录扫描，临近/超上限才真扫真清。
+    // 初始 0 → 进程第一次写必然全量校准一次；之后随写递增、随 trim 校准。
+    private var estBytes = 0L
+
     private fun trimIfNeeded(ctx: android.content.Context) {
+        if (estBytes in 1 until maxBytes) return  // 明确没到上限，跳过全目录扫描
         val d = dirOf(ctx)
         val files = d.listFiles()?.toMutableList() ?: return
         var total = files.sumOf { it.length() }
+        estBytes = total
         if (total <= maxBytes) return
         files.sortBy { it.lastModified() } // 旧→新
         val it = files.iterator()
@@ -141,6 +151,7 @@ internal class CoverDiskCache {
             val sz = f.length()
             if (f.delete()) total -= sz
         }
+        estBytes = total
     }
 
     companion object { private val LOCK = Any() }

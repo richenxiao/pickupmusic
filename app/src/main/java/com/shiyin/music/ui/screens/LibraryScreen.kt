@@ -485,9 +485,15 @@ private fun LibraryRoot(
 ) {
     val c = LocalOrganic.current
     val chip = vm.libChip
+    // 排序很贵（千级曲库每次重组都全量 collator 排序 + 再按固定位次排一遍）。
+    // lib() 本身有签名缓存，但 sortedSongs()/sortedBy 每次都新建排好的列表——
+    // 滚动重组、播放状态翻转、其他无关 mutableState 变化都会白跑两遍排序。
+    // 输入（曲库内容 libRev、排序方向、固定集合）不变就直接复用上次结果。
     val songsBase = if (chip == "songs") vm.sortedSongs() else emptyList()
     // v1.5.0 右滑固定：固定先行 + **先固定者在上**——与 buildLibItems 末尾同一条规则（[pinnedRank]）
-    val songs = songsBase.sortedBy { vm.pinnedRank("song:${it.id}") }
+    val songs = remember(songsBase, vm.pinnedLibItems) {
+        songsBase.sortedBy { vm.pinnedRank("song:${it.id}") }
+    }
     val items = if (chip == "songs") emptyList() else buildLibItems(vm)
 
     LazyColumn(

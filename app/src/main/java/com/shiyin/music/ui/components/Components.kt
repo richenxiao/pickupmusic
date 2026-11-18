@@ -398,6 +398,7 @@ object ArtCache {
             colorPending.remove(albumId)
             if (pair != null) colorCache[albumId] = pair.bgArgb to pair.fgArgb
         }
+        if (pair != null) paletteRevision++
         // Persist asynchronously — never block the cover path on a DB write.
         // tag source with PALETTE_VERSION so primeColors can distinguish
         // new-algorithm colors from old ones without a schema migration.
@@ -451,6 +452,15 @@ object ArtCache {
         private set
 
     /**
+     * 封面**取色**版本号。ensureColors/primeColors 写入 colorCache 后 +1；
+     * rememberCoverPalette 把它作为 produceState 的 key —— 颜色一就绪就触发
+     * 重组取新色，替代旧的 50ms×30 轮询（每首歌切换/开页都白跑一个协程）。
+     * 颜色变化时 UI 必须立刻反映，所以它是 snapshot state（后台线程写也安全）。
+     */
+    var paletteRevision by mutableStateOf(0)
+        private set
+
+    /**
      * name-keyed 专辑（无 albumId）改封面后的失效：这类曲目的内存/磁盘缓存都是
      * **曲目级**（artId = -trackId，见 fetchBmp 的 useTrackKey 判定），
      * 按专辑 id 清不到，必须按曲目逐条清。
@@ -494,6 +504,7 @@ object ArtCache {
                 }
             }
         }
+        if (loaded > 0) paletteRevision++
         android.util.Log.d("PaletteTrace", "primeColors rows=${rows.size} loaded=$loaded (source=:$PALETTE_VERSION) skipped=${rows.size - loaded} bySource=$skippedSources")
     }
 
@@ -778,8 +789,22 @@ object ArtCache {
      * bucket 不同 → 盘缓存未命中 → 还要联网，飞行期间拿不到位图。
      * 这里缓存"最近解码过的同一 URL 的位图"，详情首帧直接复用（低清也远好过空白），
      * 高清到达后再自然替换。
+     *
+     * 按**字节数**限容（不是按条目数）：候选图最大按 1024px 解码（≈4MB），24 条目
+     * 上限在极端下能堆 ~100MB；byte-bounded（32MB）则无论分辨率如何内存都有界。
      */
-    private val memCandidates = object : android.util.LruCache<String, Bitmap>(24) {}
+    private val memCandidates = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    /** 候选图下载共用一个 OkHttpClient：原实现每次下载都新建（独立连接池 +
+     *  dispatcher 线程，列表/写真墙滚动时每次联网都付一次 TLS 握手与线程开销）。 */
+    private val candidateHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
 
     /** 同步读内存缓存（主线程安全，零 IO）。 */
     fun peekCandidate(artUrl: String): Bitmap? = memCandidates.get(artUrl)
@@ -812,11 +837,7 @@ object ArtCache {
                         // Discogs CDN 可能检查 Referer，加匹配 discogs.com 的 Referer 绕过
                         .also { if (artUrl.contains("discogs.com")) it.header("Referer", "https://www.discogs.com/") }
                         .build()
-                    val client = okhttp3.OkHttpClient.Builder()
-                        .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                        .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                        .build()
-                    val resp = client.newCall(req).execute()
+                    val resp = candidateHttpClient.newCall(req).execute()
                     val bytes = resp.body?.bytes()
                     // v1.3.10: 非 2xx 不落盘也不解码。Discogs 的图片 URL 带签名会过期,
                     // 过期后返回 403 错误页;旧实现不校验状态码,把错误页当图片字节写进
@@ -967,6 +988,9 @@ fun rememberCandidateArt(artUrl: String?, sizeDp: Dp, onRemoteLoadFailed: (() ->
         artUrl?.takeIf { it.isNotBlank() }?.let { ArtCache.peekCandidate(it)?.asImageBitmap() }
     }
     val state = produceState<ImageBitmap?>(cached, artUrl) {
+        // 内存缓存命中时不再跑 loadCandidateBitmap（那条路会再读一次磁盘并重新解码
+        // 一遍位图才返回）——写真墙/候选列表滚动重组时同一 URL 反复解纯浪费。
+        if (cached != null) return@produceState
         val bmp = artUrl?.let { ArtCache.loadCandidateBitmap(context, it, px) }
         if (bmp != null) {
             value = bmp.asImageBitmap()
@@ -1013,27 +1037,24 @@ fun rememberCoverPalette(track: Track?): Pair<Color, Color> {
     val initial = if (cachedPair != null) {
         Color(cachedPair.first) to Color(cachedPair.second)
     } else fallback
-    // Snapshot the in-memory color cache. ArtCache.colorFor updates when a
-    // cover finishes loading, but reading here only re-composes when `track`
-    // changes — so we also subscribe to the art load via an effect that polls.
+    // 颜色缓存变化用 paletteRevision 驱动重组（ensureColors 提取完 +1），不再
+    // 起 50ms×30 的轮询协程——每首歌切换/开页都白跑 30 次 delay 循环。
+    // produceState 只在首次（缓存未就绪）时触发一次封面加载来驱动取色，
+    // 颜色就绪由 paletteRevision 变化自然重启本块并读出新值。
     val context = LocalContext.current
-    val state = produceState<Pair<Color, Color>>(initial, track.id) {
-        // Prime: load art at a small size to trigger extraction if needed.
-        ArtCache.load(context, track, 384)
-        // Poll the color cache briefly, since extraction lands asynchronously
-        // after the bitmap decode. Settle within ~1.5s.
-        var tries = 0
-        while (tries < 30) {
-            val pair = ArtCache.colorFor(track.albumId)
-            if (pair != null) {
-                value = Color(pair.first) to Color(pair.second)
-                android.util.Log.d("PaletteTrace", "rememberCoverPalette track=${track.id} albumId=${track.albumId} RESOLVED bg=${Integer.toHexString(pair.first)} fg=${Integer.toHexString(pair.second)}")
-                return@produceState
-            }
-            kotlinx.coroutines.delay(50)
-            tries++
+    val state = produceState<Pair<Color, Color>>(initial, track.id, ArtCache.paletteRevision) {
+        val pair = ArtCache.colorFor(track.albumId)
+        if (pair != null) {
+            value = Color(pair.first) to Color(pair.second)
+            return@produceState
         }
-        android.util.Log.d("PaletteTrace", "rememberCoverPalette track=${track.id} albumId=${track.albumId} UNRESOLVED after 30 tries → fallback")
+        // 缓存未就绪：触发一次封面加载（若已缓存则同步返回，不重复解码），
+        // ensureColors 提取完后 paletteRevision +1 会重启本块读出新色。
+        // 这里不轮询——若该曲目根本没有可提取的封面（miss/无图），保持 fallback。
+        if (track.albumId > 0) {
+            ArtCache.load(context, track, 384)
+            ArtCache.colorFor(track.albumId)?.let { value = Color(it.first) to Color(it.second) }
+        }
     }
     return state.value
 }
