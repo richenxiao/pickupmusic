@@ -1222,17 +1222,27 @@ internal fun PlaylistDetail(
     ) {
         // 顶栏:返回
         item {
-            Staggered(overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null) {
-                Box(
-                    if (overlay != null)
-                        with(sharedScope) {
-                            Modifier.renderInSharedTransitionScopeOverlay(
-                                zIndexInOverlay = 10f,
-                                // 同专辑页：播放页/歌词本盖上来时控制层留在页内，别钉在上面。
-                                renderInOverlay = { !vm.playerOpen && !vm.tabSwitching },
-                            )
-                        }
-                    else Modifier
+            // ！注册必须在**最外层**：`renderInSharedTransitionScopeOverlay` 把自身以下的
+            // 内容提到共享 overlay 里画，挂在它**外面**的 alpha 不会作用到那些像素。
+            // 此前 Staggered 在外、注册在里 ⇒ 探针一直在报 alpha=0，屏幕上返回键却
+            // 从没淡出过（用户 2026-11-18："切换到别的页面了，他还得等一会才消失"，
+            // 逐帧 PNG 实测 t=0.42 仍是满不透明）。专辑页一直是对的：注册在 Box 上、
+            // Staggered 在内容里。
+            Box(
+                if (overlay != null)
+                    with(sharedScope) {
+                        Modifier.renderInSharedTransitionScopeOverlay(
+                            zIndexInOverlay = 10f,
+                            // 同专辑页：播放页/歌词本盖上来时控制层留在页内，别钉在上面。
+                            renderInOverlay = { !vm.playerOpen && !vm.tabSwitching },
+                        )
+                    }
+                else Modifier
+            ) {
+                // 返回键：与专辑页同一口径 —— 退出时不参与反向错开、0.18d 淡完。
+                Staggered(
+                    overlay?.phase, index = 0, total = staggerTotal, enabled = overlay != null,
+                    exitDelayF = 0f, exitDurF = 0.18f,
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         BackButton {
@@ -2508,6 +2518,14 @@ internal fun AlbumDetail(
         ) {
             // P7：所属页不在前台时不组合控制层（共享 overlay 会把节点钉在屏幕上）。
             if (overlay?.pageActive != false) {
+            // 提升返回（歌手页 → 专辑 → 返回）时 phase=Idle，Staggered 不跑；
+            // 这一层必须在**注册之内**（Staggered 的内容），alpha 才会作用到 overlay 像素。
+            Box(Modifier.graphicsLayer {
+                alpha = overlay?.backAlpha ?: 1f
+                if (com.shiyin.music.ui.AnimProbe.enabled) {
+                    com.shiyin.music.ui.AnimProbe.record("album:back", mapOf("alpha" to alpha))
+                }
+            }) {
             BackButton {
                 if (overlay != null) {
                     overlay.onBack()
@@ -2516,6 +2534,7 @@ internal fun AlbumDetail(
                     vm.albumKey = null; vm.albumEdit = false
                     if (!vm.restoreTabIfDrillFullyClosed() && vm.artistKey == null) vm.clearArtistUiState()
                 }
+            }
             }
             }
         }
@@ -3392,12 +3411,23 @@ internal fun ArtistDetail(
                         )
                     } else Modifier
                 )
-                .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f },
+                // 返回键用**自己的**退出 alpha：它在共享 overlay 里，不随整页 0.9d 淡出，
+                // 否则歌手页已经让位、它还浮在下一层页面上（用户 2026-11-18）。
+                .graphicsLayer {
+                    alpha = overlay?.backAlpha ?: 1f
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "artist:back",
+                            mapOf("alpha" to alpha),
+                        )
+                    }
+                },
         ) {
             Staggered(
                 overlay?.phase, index = 0, total = minOf(4 + artistTracks.size, 12),
                 enabled = overlay != null,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
+                exitDelayF = 0f, exitDurF = 0.18f,
             ) {
             if (overlay?.pageActive != false) {
             Box(

@@ -100,6 +100,15 @@ internal data class ArtistOverlaySpec(
     val startRadiusDp: Float,
     /** 退出时整页（含背景）淡出到 0；写真在共享 overlay 里继续飞回。 */
     val contentAlpha: Float = 1f,
+    /**
+     * 控制层（左上角返回键）退出时的 alpha，与 [contentAlpha] 分开。
+     *
+     * 控制层在共享 overlay 里（z=10），整页淡出时它不在页面 Box 的 alpha 里 ——
+     * 挂在 contentAlpha 上就会在下一层页面已经露出来之后还浮在上面（用户 2026-11-18：
+     * "切换到别的页面了，他还得等一会才消失"）。返回键走**立即开始、0.18d 淡完**，
+     * 与专辑页接受过的修法一致（2026-11-10）。进入阶段由 Staggered 负责，这里恒为 1。
+     */
+    val backAlpha: Float = 1f,
     /** P7：所属底栏页是否在前台且切页动画已停。为 false 时控制层不提到共享
      *  overlay（否则会钉在屏幕上，不随页面平移）。 */
     val pageActive: Boolean = true,
@@ -214,6 +223,16 @@ internal data class AlbumOverlaySpec(
     val coverHidden: Boolean = false,
     /** 无起点退出：详情内容整体 alpha（与 scrim 同步），直接作用在 LazyColumn 上。 */
     val contentAlpha: Float = 1f,
+    /**
+     * 返回键自己的退出 alpha。**必须落在共享 overlay 注册之内**才有效（见
+     * ArtistOverlaySpec.backAlpha 的说明）：注册外面的 alpha 管不到被提上去的像素。
+     *
+     * 普通退出由 Staggered 的 Exiting 分支负责（exitDelayF=0/exitDurF=0.18），这里保持 1；
+     * **提升返回**（歌手页 → 点专辑卡 → 返回）时 phase 被强制成 Idle，Staggered 不动，
+     * 只能由这个字段驱动，否则返回键会满不透明地飘在歌手页上直到页面撤掉
+     * （用户 2026-11-18："歌手页打开专辑再退出，那个退出按钮还是退的很慢"）。
+     */
+    val backAlpha: Float = 1f,
     /** 详情列表正在滚动：共享元素不参与转场。 */
     val scrolling: Boolean = false,
     /** P7：所属底栏页是否在前台且切页已停。 */

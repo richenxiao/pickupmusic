@@ -5640,6 +5640,11 @@ private fun DetailOverlayHost(
                             detailCoverHiddenNow,
                         scrolling = vm.detailScrolling,
                         contentAlpha = if (noSourceExiting) wholeExitAlpha else 1f,
+                        // 提升返回（歌手页 → 专辑 → 返回）：phase 被强制成 Idle，
+                        // Staggered 不跑，返回键只能由这个 alpha 驱动（0.18d，与普通退出同口径）。
+                        // 否则它会满不透明地停在被露出来的歌手页上直到页面撤掉。
+                        backAlpha = if (promotingExit)
+                            1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f,
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
@@ -5698,6 +5703,10 @@ private fun DetailOverlayHost(
                         startWidthPx = current.startWidthPx,
                         startRadiusDp = current.startRadiusDp,
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
+                        // 返回键不跟整页 0.9d 走：它在共享 overlay 里，下一层页面已经露出
+                        // 之后还会浮在上面（用户 2026-11-18）。0.18d = 与专辑页同一条已验收口径。
+                        backAlpha = if (open == null)
+                            1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f,
                         pageActive = pageActive,
                         // 播放页/歌词本开着时，本页控制层（返回键/大字/操作栏）不能留在共享
                         // overlay 里——共享 overlay 在播放页之上，会把歌手页的按钮钉在
