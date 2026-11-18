@@ -1878,7 +1878,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val below = detailNavState.value?.opened
         if (below != null) {
             traceNav("promoteBelow=${below.flightKey.take(24)}")
-            detailBehind = below
+            // 栈里记的是该层**初次打开**时的引用（restoreScroll 恒为 false）。
+            // 直接拿它升位，歌手页会按"新开"重建列表 → 一帧跳回顶部（用户实测：
+            // 返回动画全程位置正确、动画结束那一帧跳顶）。升位 = 回到离开时那一眼，
+            // 滚动快照在点专辑卡时已写回 VM，这里补上恢复标记即可。
+            detailBehind = if (below.type == com.shiyin.music.ui.DetailType.Artist)
+                below.copy(restoreScroll = true) else below
             detailReturnTo = null
             promoteBehind()
             return
