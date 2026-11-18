@@ -4764,7 +4764,11 @@ private fun DetailOverlayHost(
             // 退出飞行同样需要源页在场（封面要飞回列表行）。先撤占位，并等一帧
             // 让音乐库页真正组合出列表行——否则目标和可见性在同一帧翻转，
             // 共享元素找不到目标，观感就是"内容淡出后封面瞬移回列表"。
-            if (vm.detailSurfaceByTab[tab] == true) {
+            // 提升返回（歌手页→专辑退场）**不撤占位**：封面的落点卡片就在下面那份歌手页里，
+            // 它一直在组合；撤占位只会让背后的音乐库整页重新组合（大列表，真机数百毫秒），
+            // 而这一层退场根本用不到它。用户 2026-11-18："歌手名、按钮全都不显示，过 1s 才
+            // 加载处理"——那 1s 里有一大半耗在这两帧等音乐库重新组合上。
+            if (vm.detailSurfaceByTab[tab] == true && !vm.detailPromoteBehind) {
                 vm.setDetailSurface(tab, false)
                 androidx.compose.runtime.withFrameNanos { }
                 androidx.compose.runtime.withFrameNanos { }
@@ -5475,7 +5479,13 @@ private fun DetailOverlayHost(
                                 startWidthPx = belowDetail.startWidthPx,
                                 startRadiusDp = belowDetail.startRadiusDp,
                                 contentAlpha = 1f,
-                                pageActive = false,
+                                // 提升返回（歌手页→专辑退场）期间必须把控件组合出来：专辑页
+                                // 0.55d（275ms）就淡完了，之后到翻页那一下之间露出的就是这一层
+                                // ——pageActive=false 时歌手名/操作栏/返回键全都不存在，
+                                // 用户 2026-11-18 截图"刚落地时歌手名、按钮全都不显示"。
+                                // 翻页时新实例按同一份滚动快照渲染（restoreScroll=true），
+                                // 内容接得上。压栈路径（detailStackBelow）仍是 false。
+                                pageActive = promoteTarget != null,
                                 hoist = false,
                                 onTitleAnchor = {},
                                 onBack = {},

@@ -3537,6 +3537,14 @@ internal fun ArtistDetail(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Start,
                 modifier = Modifier
+                    // 控件是否**真的组合出来**的探针：外层 Box 的探针（artist:btn/back）
+                    // 在 pageActive 门之外，底层那份页面上照样记 alpha=1，
+                    // 查"落地时名字/按钮不在"会假绿（实测踩过）。这一笔在大字里面。
+                    .graphicsLayer {
+                        if (com.shiyin.music.ui.AnimProbe.enabled) {
+                            com.shiyin.music.ui.AnimProbe.record("artist:titleOn", mapOf("on" to 1f))
+                        }
+                    }
                     .onGloballyPositioned { coords ->
                         val cx = coords.positionInWindow().x + coords.size.width / 2f
                         if (cx > 0f) titleExpandedCenterX = cx
