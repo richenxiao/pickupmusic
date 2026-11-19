@@ -1528,6 +1528,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 的稳定矩形（否则展开动画途中上报的是被位移到屏幕外的坐标）。
      */
     @Volatile var playerOverlayTranslateY: Float = 0f
+    /** 播放页内容是否滚在顶部（下拉退出闸门：只有顶部时向下拖才收起，见 AppRoot 手势）。 */
+    @Volatile var playerScrollAtTop: Boolean = true
 
     private fun openDetailInternal(
         type: com.shiyin.music.ui.DetailType,

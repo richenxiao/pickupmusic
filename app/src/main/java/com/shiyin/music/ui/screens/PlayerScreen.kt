@@ -162,6 +162,13 @@ fun PlayerScreen(vm: MainViewModel) {
     // to transition). Removed the outer scroll so only the inner content
     // Column scrolls — matching the v5.1 structure.
     val scrollState = rememberScrollState()
+    // 下拉退出闸门（2026-11-19）：起手位置不设上限，但只在内容还在顶部时接管向下拖动
+    // ——内容滚下来之后，向下拖是"往回滚"，不能被当成收起手势。
+    // 用普通 var（指针回调里读，不需要重组）。
+    androidx.compose.runtime.LaunchedEffect(scrollState) {
+        androidx.compose.runtime.snapshotFlow { scrollState.value <= 0 }
+            .collect { vm.playerScrollAtTop = it }
+    }
 
     // ⚠️ 2026-10-19 用户："播放页元素向上时候，顶部会对专辑元素**截断**……我希望两侧的按钮是
     // **固定的**，它的专辑元素在上面也能显示，而不是像现在有一个**界限**，过来就会遮蔽元素"。

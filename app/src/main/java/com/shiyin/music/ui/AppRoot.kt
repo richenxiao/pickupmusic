@@ -611,7 +611,10 @@ fun AppRoot(vm: MainViewModel) {
                                     if (vm.lyricsOn || vm.pMenuView != null || vm.sleepMenu) {
                                         return@pointerInput
                                     }
-                                    val grabZone = 150.dp.toPx()
+                                    // 2026-11-19：起手区从"顶部 150dp"放开到全屏 —— 用户实机上
+                                    // 的自然起手点常在封面中部/传输键一带，落在抓取区外就完全
+                                    // 没反应（"播放页无法下拉"）。改为闸门 = 内容滚在顶部：
+                                    // 只有顶部时向下拖才接管（滚下来之后向下拖是往回滚）。
                                     awaitEachGesture {
                                         // 2026-11-18（用户：播放页下拉退出做不了了）：
                                         // **必须走 Initial 段**。Main 段是子先父后，播放页内容
@@ -623,7 +626,7 @@ fun AppRoot(vm: MainViewModel) {
                                             requireUnconsumed = false,
                                             pass = PointerEventPass.Initial,
                                         )
-                                        if (down.position.y > grabZone) return@awaitEachGesture
+                                        if (!vm.playerScrollAtTop) return@awaitEachGesture
                                         val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
                                         vt.addPosition(down.uptimeMillis, down.position)
                                         var y = down.position.y
