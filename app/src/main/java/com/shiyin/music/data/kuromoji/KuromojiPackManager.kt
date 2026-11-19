@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.zip.ZipFile
 
 /** Kuromoji IPADIC 外置词典的配置与安装清单（版本/大小/哈希的唯一来源）。 */
@@ -91,6 +95,35 @@ class KuromojiPackManager(context: Context) {
     /** 下载开始前的状态；取消时立即恢复（IO 读阻塞最多要等读超时才抛取消）。 */
     @Volatile private var prevSnapshot: Snapshot? = null
 
+    /**
+     * 文件变动代数：startDownload/delete 递增；启动校验的结果只认同代，
+     * 避免"校验在飞、用户已开始重新下载"时旧校验覆盖新状态。
+     */
+    @Volatile private var opGen = 0L
+
+    /**
+     * 持久化排障日志（release 包非 debuggable，logcat 取不到）：
+     * 追加写到外部私有目录，用户可在 文件管理 Android/data/.../files/pack_logs/ 里读到。
+     * 只记状态迁移与关键事件，不含任何内容数据；超 64KB 截掉旧半段。
+     */
+    private val logFile: File? =
+        app.getExternalFilesDir("pack_logs")?.let { File(it, "kuromoji_pack.log") }
+
+    private fun packLog(msg: String) {
+        val f = logFile ?: return
+        scope.launch {
+            runCatching {
+                f.parentFile?.mkdirs()
+                if (f.isFile && f.length() > 64 * 1024) {
+                    val tail = f.readText().takeLast(32 * 1024)
+                    f.writeText(tail)
+                }
+                val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                f.appendText("$ts $msg\n")
+            }
+        }
+    }
+
     private val _state = MutableStateFlow(Snapshot())
     val state: StateFlow<Snapshot> = _state.asStateFlow()
 
@@ -106,6 +139,8 @@ class KuromojiPackManager(context: Context) {
         val cur = _state.value.state
         if (cur == State.Downloading || cur == State.Verifying || cur == State.Deleting) return
         if (!opLock.tryLock()) return
+        opGen++
+        packLog("startDownload gen=$opGen")
         val prev = _state.value
         prevSnapshot = prev
         job = scope.launch {
@@ -166,6 +201,8 @@ class KuromojiPackManager(context: Context) {
 
     fun delete() {
         if (_state.value.state == State.Deleting) return
+        opGen++
+        packLog("delete() called gen=$opGen from=${_state.value.state}")
         scope.launch {
             job?.cancelAndJoin()
             if (!opLock.tryLock()) opLock.lock()
@@ -210,6 +247,10 @@ class KuromojiPackManager(context: Context) {
         }.getOrNull()
         val savedError = prefs.getString("error", null)
         val savedDeleteFailed = prefs.getBoolean("delete_failed", false)
+        packLog(
+            "reconcile saved=$saved dir=${installDir.isDirectory} " +
+                "dirBytes=${PackFiles.dirBytes(installDir)} files=${installDir.list()?.size ?: -1}",
+        )
         when (saved) {
             State.Downloading -> setState(State.Failed, "上次下载未完成，可重试")
             State.Verifying -> if (installDir.isDirectory) verifyInstalled() else setState(
@@ -225,20 +266,44 @@ class KuromojiPackManager(context: Context) {
 
     private fun verifyInstalled() {
         setState(State.Verifying)
+        val gen = opGen
         scope.launch {
-            val ok = verifyFiles()
-            if (ok) setState(State.Installed) else setState(State.Damaged, "词典文件损坏，请重新下载")
+            // 启动校验与首屏 IO/解码并发，读失败可能是暂时抖动：
+            // IoError 一律隔 1s 复核一次，两次都读不上才视为不可用；哈希不符一次即损坏。
+            var vr = verifyFiles()
+            if (vr == VerifyResult.IoError) {
+                packLog("verify io-error, retry in 1s gen=$gen")
+                delay(1_000)
+                vr = verifyFiles()
+            }
+            if (gen != opGen) {
+                packLog("verify result discarded (gen $gen stale, now $opGen): $vr")
+                return@launch
+            }
+            packLog("verify result=$vr")
+            when (vr) {
+                VerifyResult.Ok -> setState(State.Installed)
+                VerifyResult.Corrupt -> setState(State.Damaged, "词典文件损坏，请重新下载")
+                VerifyResult.IoError -> setState(State.Damaged, "词典文件读取失败，请重新下载")
+            }
         }
     }
 
-    private fun verifyFiles(): Boolean {
-        if (!installDir.isDirectory) return false
+    private enum class VerifyResult { Ok, Corrupt, IoError }
+
+    private fun verifyFiles(): VerifyResult {
+        if (!installDir.isDirectory) return VerifyResult.Corrupt
         for (entry in KuromojiPack.DICTIONARY_FILES) {
             val f = File(installDir, entry.name)
-            if (!f.isFile || f.length() != entry.bytes) return false
-            if (!PackFiles.verifySha256(f, entry.sha256)) return false
+            if (!f.isFile || f.length() != entry.bytes) return VerifyResult.Corrupt
+            val got = PackFiles.sha256(f) ?: return VerifyResult.IoError
+            if (!got.equals(entry.sha256, ignoreCase = true)) return VerifyResult.Corrupt
         }
-        return PackFiles.dirBytes(installDir) == KuromojiPack.INSTALLED_BYTES
+        return if (PackFiles.dirBytes(installDir) == KuromojiPack.INSTALLED_BYTES) {
+            VerifyResult.Ok
+        } else {
+            VerifyResult.Corrupt
+        }
     }
 
     private suspend fun installFromJar(jar: File): Boolean = withContext(Dispatchers.IO) {
@@ -275,8 +340,18 @@ class KuromojiPackManager(context: Context) {
     }
 
     private fun onLoadFailed() {
-        if (_state.value.state == State.Installed) {
-            setState(State.Damaged, "词典加载失败，请重新下载")
+        if (_state.value.state != State.Installed) return
+        // 不轻信一次加载失败：内存压力等暂时因素也会导致 build 抛错。
+        // 只有文件完整性此刻也过不去，才认定损坏；文件完好则保持 Installed，下次用到再试。
+        packLog("engine load failed; re-verifying files")
+        scope.launch {
+            val vr = verifyFiles()
+            packLog("load-fail re-verify=$vr")
+            if (vr == VerifyResult.Ok && _state.value.state == State.Installed) {
+                setState(State.Installed)
+            } else if (_state.value.state == State.Installed) {
+                setState(State.Damaged, "词典加载失败，请重新下载")
+            }
         }
     }
 
@@ -296,5 +371,6 @@ class KuromojiPackManager(context: Context) {
                 .putBoolean("delete_failed", deleteFailed)
                 .apply()
         }
+        packLog("state -> $state${error?.let { " err=$it" } ?: ""}")
     }
 }
