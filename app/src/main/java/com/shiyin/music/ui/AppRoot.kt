@@ -751,7 +751,29 @@ fun AppRoot(vm: MainViewModel) {
                     ),
                     label = "bottomNavChrome",
                 )
-                Box(Modifier.graphicsLayer { alpha = navChromeAlpha }) {
+                Box(Modifier
+                    .graphicsLayer { alpha = navChromeAlpha }
+                    .testTag("nav.chrome")
+                    // 2026-11-19 P2 取证：底栏在窗口里的真实位置 + 所有可能影响它的开关。
+                    // 用户 2026-11-18："专辑页→点歌手名→返回后底栏与迷你条整体下移，
+                    // 手指上拉又能拉回来"——先逐帧记录，不猜。
+                    .onGloballyPositioned { coords ->
+                        if (com.shiyin.music.ui.AnimProbe.enabled) {
+                            com.shiyin.music.ui.AnimProbe.record(
+                                "nav:pos",
+                                mapOf(
+                                    "y" to coords.positionInWindow().y,
+                                    "h" to coords.size.height.toFloat(),
+                                    "chrome" to (if (playerChromeHidden) 1f else 0f),
+                                    "open" to (if (vm.playerOpen) 1f else 0f),
+                                    "coverHidden" to (if (vm.playerCoverHidden) 1f else 0f),
+                                    "fading" to (if (vm.playerFlightFading) 1f else 0f),
+                                    "promote" to (if (vm.detailPromoteBehind) 1f else 0f),
+                                ),
+                            )
+                        }
+                    }
+                ) {
                     if (!playerChromeHidden) BottomNav(vm)
                 }
             }
