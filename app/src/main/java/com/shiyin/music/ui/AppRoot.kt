@@ -5025,7 +5025,9 @@ private fun DetailOverlayHost(
     val detailHasCover = current.type == com.shiyin.music.ui.DetailType.Album ||
         current.type == com.shiyin.music.ui.DetailType.Playlist
     val detailCoverOnScreen = !detailHasCover || tgtCover == null || anchorOnScreen(tgtCover)
-    val tauNow = com.shiyin.music.ui.Flight.t.coerceIn(0f, 1f)
+    // （2026-11-19 掉帧优化删）tauNow / progress 不再在宿主组合期读 Flight：
+    // 这些值每帧都在写，宿主的任何组合期读都会让整页详情内容跟着每帧重组。
+    // 飞行体（ArtistNameFlyer / TextFlyer）在自己的作用域里读，宿主不再订阅。
     // 起点（卡片/列表行）宽度里**放得下多少字**：超出部分在起点根本看不见（卡片是单行
     // 省略号），因此那截（尾部）不由飞行体承担 —— 它是预览 HTML `splitFor` 的口径。
     val titlePrefixLen: Int = remember(flyerMeasurer, titleText, srcTitleAnchor) {
@@ -5267,7 +5269,9 @@ private fun DetailOverlayHost(
     // 两个宿主各画一份就会在卡片位置留一个静态副本（实测 E4 退出 112×112 残影）。
     val flyArmed = pageActive && flySrc != null && flyDst != null &&
         com.shiyin.music.ui.Flight.key == current.flightKey &&
-        com.shiyin.music.ui.Flight.t < 1f
+        // 读 running（布尔镜像）而不是 Flight.t：后者每帧都在写，组合期读会让整个
+        // 宿主（含整页内容）每帧重组 —— 歌手名飞行掉帧的头号来源。
+        com.shiyin.music.ui.Flight.running
     val flyHiding = flyArmed && (flyTiles.isNotEmpty() || favVectorArt || flyPlaceholder != null)
     // 飞行层接管时两端静态封面都藏起来：源卡片看 detailCoverHiddenKey，详情页看 coverHidden。
     androidx.compose.runtime.SideEffect {
@@ -5296,7 +5300,7 @@ private fun DetailOverlayHost(
         if (visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting && !noSourceExiting) {
             // 没武装封面飞行（本层没有起点矩形）时不要落地藏 —— 那会在大封面原位突然
             // 消失一下；整页淡出已足够交代。
-            flyHiding || (flySrc != null && com.shiyin.music.ui.Flight.t >= 1f)
+            flyHiding || (flySrc != null && !com.shiyin.music.ui.Flight.running)
         } else {
             flyArmed
         }
@@ -5398,6 +5402,21 @@ private fun DetailOverlayHost(
         // 2026-11-10 补：**提升返回**时目标层也要现在就组合出来。此前它要等退场结束才
         // 提升，而退场期间页面已经淡出 ⇒ 中间 2–3 帧露出来的是 tab 页
         // （用户报："过渡有乱切到其他页面的情况"，实测音乐库列表）。
+        // 2026-11-19 掉帧优化：逐帧 alpha 用稳定 λ（spec 里传 λ 而非 Float）。
+        // 宿主组合期不读统一时钟 ⇒ 下层面/返回键不随转场每帧重组。
+        val belowContentAlphaFn = androidx.compose.runtime.remember(newAlbumArtistFlight) {
+            {
+                if (newAlbumArtistFlight && vm.detailStackBelow != null)
+                    1f - com.shiyin.music.ui.Flight.sub(0f, 0.25f)
+                else 1f
+            }
+        }
+        val promotingBackAlphaFn = androidx.compose.runtime.remember(promotingExit) {
+            { if (promotingExit) 1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f }
+        }
+        val artistBackAlphaFn = androidx.compose.runtime.remember(open == null) {
+            { if (open == null) 1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f }
+        }
         val promoteTarget = if (open == null && vm.detailPromoteBehind) vm.detailBehind else null
         val belowDetail = vm.detailStackBelow ?: promoteTarget
         if (belowDetail != null && (vm.detailStackBelow != null || promoteTarget != null)) {
@@ -5431,7 +5450,7 @@ private fun DetailOverlayHost(
                                 com.shiyin.music.ui.Flight.key == current.flightKey &&
                                 // 飞行层画最后一帧（t=1 的终态字）时，真身仍保持透明 —— 否则
                                 // 落地帧"飞行字 + 真身"同帧双画（实测墨量 1.11×，一闪）。
-                                (com.shiyin.music.ui.Flight.t < 1f ||
+                                (com.shiyin.music.ui.Flight.running ||
                                     (showTitleFlyer && phase != com.shiyin.music.ui.OverlayPhase.Idle)) &&
                                 (promoteTarget != null ||
                                     (vm.detailStackBelow != null &&
@@ -5449,8 +5468,9 @@ private fun DetailOverlayHost(
                             // 播放键、曲目、封面）在前 25% 淡完 —— 早于歌手页写真开始
                             // 淡入（15%），任何一帧都不会"大标题 + 写真"同时 >30%。
                             // 其余入口（含提升返回）保持 1f。
-                            contentAlpha = if (newAlbumArtistFlight && vm.detailStackBelow != null)
-                                1f - com.shiyin.music.ui.Flight.sub(0f, 0.25f) else 1f,
+                            // 2026-11-19：逐帧值改走 contentAlphaFn（绘制期求值），
+                            // 不再每帧在宿主组合期读时钟、把整页专辑重组合。
+                            contentAlphaFn = belowContentAlphaFn,
                             // 这一层"本来就在下面"，要么被目标页盖着、要么正被露出来：
                             // 第一帧就必须不透明原尺寸，不能播 appear 淡入（否则透出 tab 页）。
                             instantAppear = true,
@@ -5547,7 +5567,10 @@ private fun DetailOverlayHost(
         // 且必须压在下层详情之上、内容之下。此前底色由独立的奶油 scrim 承担，scrim
         // 一旦不参与（压栈/提升），专辑页的透明区域就会直接透出下层歌手页的写真
         // （实测退出 f=8 奶油占比单帧 −0.235）——这正是用户报的"闪白"。
-        val pageAlphaNow: Float = when {
+        // 2026-11-19 掉帧优化：页面整页 alpha 改在 graphicsLayer 块内求值。
+        // 组合期读 Flight 会让宿主（含整页详情）每帧重组 —— 这正是歌手名飞行
+        // 掉帧的主因。绘制期读只失效这一层，页面内容不参与重组。
+        fun pageAlphaCalc(): Float = when {
             // 3b（专辑→歌手）：歌手页写真/背景在 15%~60% 之间淡入（旧路径 0~65%）。
             // 与下层专辑内容"25% 前淡完"配合，交叠窗口内两页都接近不可见。
             vm.detailStackBelow != null ->
@@ -5563,7 +5586,7 @@ private fun DetailOverlayHost(
                 mapOf(
                     "albumA" to if (vm.detailStackBelow != null && newAlbumArtistFlight)
                         1f - com.shiyin.music.ui.Flight.sub(0f, 0.25f) else 1f,
-                    "artistA" to pageAlphaNow,
+                    "artistA" to pageAlphaCalc(),
                     "p" to com.shiyin.music.ui.Flight.geometryP,
                     "t" to com.shiyin.music.ui.Flight.t,
                 ),
@@ -5576,7 +5599,7 @@ private fun DetailOverlayHost(
                     "phase" to phase.ordinal.toFloat(),
                     "shown" to (if (shown != null) 1f else 0f),
                     "surface" to (if (vm.detailSurfaceByTab[tab] == true) 1f else 0f),
-                    "pageA" to pageAlphaNow,
+                    "pageA" to pageAlphaCalc(),
                     "scrim" to scrimNow(),
                     "t" to com.shiyin.music.ui.Flight.t,
                 ),
@@ -5585,10 +5608,11 @@ private fun DetailOverlayHost(
         // 载体奶油底**只服务压栈/提升**这两条"两页叠着"的路径；普通入口的奶油底
         // 由下方 scrim 从 0 淡入承担。若这里无条件画满，点击帧整屏会被瞬间铺成奶油
         // （实测：首页入口点击帧亮度 +17.2、播放页入口 +19.3）——那正是用户报的闪白。
-        val carrierAlpha = if (vm.detailStackBelow != null || promotingExit) pageAlphaNow else 0f
         Box(
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = carrierAlpha }
+                .graphicsLayer {
+                    alpha = if (vm.detailStackBelow != null || promotingExit) pageAlphaCalc() else 0f
+                }
                 .background(c.bg)
         )
         Box(
@@ -5617,7 +5641,7 @@ private fun DetailOverlayHost(
             // 飞行层（封面）不在这个 alpha 里：它从第一帧就画，页面内容后到。
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    alpha = pageAlphaNow
+                    alpha = pageAlphaCalc()
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                         com.shiyin.music.ui.AnimProbe.record(
                             "page:alpha",
@@ -5664,8 +5688,7 @@ private fun DetailOverlayHost(
                         // 提升返回（歌手页 → 专辑 → 返回）：phase 被强制成 Idle，
                         // Staggered 不跑，返回键只能由这个 alpha 驱动（0.18d，与普通退出同口径）。
                         // 否则它会满不透明地停在被露出来的歌手页上直到页面撤掉。
-                        backAlpha = if (promotingExit)
-                            1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f,
+                        backAlphaFn = promotingBackAlphaFn,
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
@@ -5726,8 +5749,7 @@ private fun DetailOverlayHost(
                         contentAlpha = if (open == null) artistExitAlpha else 1f,
                         // 返回键不跟整页 0.9d 走：它在共享 overlay 里，下一层页面已经露出
                         // 之后还会浮在上面（用户 2026-11-18）。0.18d = 与专辑页同一条已验收口径。
-                        backAlpha = if (open == null)
-                            1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f,
+                        backAlphaFn = artistBackAlphaFn,
                         pageActive = pageActive,
                         // 播放页/歌词本开着时，本页控制层（返回键/大字/操作栏）不能留在共享
                         // overlay 里——共享 overlay 在播放页之上，会把歌手页的按钮钉在
@@ -6126,7 +6148,6 @@ private fun DetailOverlayHost(
                     src = artistNameSrcFinal!!,
                     dst = artistNameDstFinal!!,
                     text = artistFlightName ?: "",
-                    progress = com.shiyin.music.ui.Flight.geometryP,
                     origin = hostOriginRoot,
                     onFirstDraw = { artistNameFlyerDrawnKey = current.flightKey },
                     // 3b：只有「专辑页→歌手页」走单层（其余入口仍是两层字重交叉）。
@@ -6169,12 +6190,10 @@ private fun DetailOverlayHost(
                     },
                     // 歌手名落点是写真左下角的白色大字（§4.3/§5.2），颜色要连续渐变到白。
                     tgtColor = if (isArtist) androidx.compose.ui.graphics.Color.White else c.text,
-                    progress = com.shiyin.music.ui.Flight.geometryP,
                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     origin = hostOriginRoot,
                     entering = flyerEntering,
                     prefixLen = titlePrefixLen,
-                    tau = tauNow,
                 )
             }
         }
@@ -6191,7 +6210,6 @@ private fun DetailOverlayHost(
                     text = artistText,
                     srcColor = c.n600,
                     tgtColor = c.a700,
-                    progress = com.shiyin.music.ui.Flight.geometryP,
                     weight = androidx.compose.ui.text.font.FontWeight.Medium,
                     origin = hostOriginRoot,
                     entering = flyerEntering,
@@ -6199,7 +6217,6 @@ private fun DetailOverlayHost(
                     // 交给详情端歌手名自己画（artistFly 通道：前缀透明 + 尾部按 tailAlpha
                     // 淡入淡出），于是长歌手名不再等落地才卡一下变 `…`。
                     prefixLen = artistPrefixLen,
-                    tau = tauNow,
                 )
             }
         }
@@ -6309,15 +6326,17 @@ private fun TextFlyer(
     text: String,
     srcColor: androidx.compose.ui.graphics.Color,
     tgtColor: androidx.compose.ui.graphics.Color,
-    progress: Float,
     weight: androidx.compose.ui.text.font.FontWeight,
     origin: androidx.compose.ui.geometry.Offset,
     entering: Boolean,
     /** 由飞行体承载的前缀字符数；其余字符由详情端真实标题画（尾部层）。 */
     prefixLen: Int,
-    /** 线性时间进度（0..1，与方向无关的"已走过比例"），省略号/尾部时序用它。 */
-    tau: Float,
 ) {
+    // 与 ArtistNameFlyer 同一条纪律：统一时钟在**飞行体自己的作用域**里读，
+    // 宿主在组合期不再订阅 Flight，每帧只有这个小组合重组。
+    val progress: Float = com.shiyin.music.ui.Flight.geometryP
+    /** 线性时间进度（0..1，与方向无关的"已走过比例"），省略号/尾部时序用它。 */
+    val tau: Float = com.shiyin.music.ui.Flight.t.coerceIn(0f, 1f)
     if (tgt.width <= 0f || text.isEmpty()) return
     val p = progress.coerceIn(0f, 1f)
     val density = LocalDensity.current

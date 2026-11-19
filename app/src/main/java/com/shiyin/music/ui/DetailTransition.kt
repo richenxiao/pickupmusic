@@ -109,6 +109,13 @@ internal data class ArtistOverlaySpec(
      * 与专辑页接受过的修法一致（2026-11-10）。进入阶段由 Staggered 负责，这里恒为 1。
      */
     val backAlpha: Float = 1f,
+    /**
+     * 逐帧变化的 [backAlpha] / [contentAlpha]（2026-11-19 掉帧优化）：由宿主提供 λ、
+     * 在 graphicsLayer 绘制期求值。传 Float 的话宿主每帧在组合期读统一时钟 ⇒ 宿主
+     * 与整页每帧重组。非空时优先。
+     */
+    val backAlphaFn: (() -> Float)? = null,
+    val contentAlphaFn: (() -> Float)? = null,
     /** P7：所属底栏页是否在前台且切页动画已停。为 false 时控制层不提到共享
      *  overlay（否则会钉在屏幕上，不随页面平移）。 */
     val pageActive: Boolean = true,
@@ -137,8 +144,7 @@ internal data class ArtistOverlaySpec(
     val onBack: () -> Unit,
 )
 
-/** 文字飞行锚点：root 坐标系下的布局矩形 + 字号（sp）+ 终态排版参数。
- *
+/** 文字飞行锚点：root 坐标系下的布局矩形 + 字号（sp）+ 终态排版参数。 *
  * [lineHeightSp] / [maxLines] / [availWidthPx] 是**终态真实排版参数**：文字飞行必须用与
  * 详情页完全相同的样式、可用宽度和行数上限做一次测量，否则落地交接会出现缩放/换行差。
  * 起点（卡片）只需要矩形与字号，保持默认值即可。
@@ -233,6 +239,9 @@ internal data class AlbumOverlaySpec(
      * （用户 2026-11-18："歌手页打开专辑再退出，那个退出按钮还是退的很慢"）。
      */
     val backAlpha: Float = 1f,
+    /** 逐帧变化的 backAlpha/contentAlpha，绘制期求值（见 ArtistOverlaySpec 同名字段）。 */
+    val backAlphaFn: (() -> Float)? = null,
+    val contentAlphaFn: (() -> Float)? = null,
     /** 详情列表正在滚动：共享元素不参与转场。 */
     val scrolling: Boolean = false,
     /** P7：所属底栏页是否在前台且切页已停。 */
@@ -294,3 +303,18 @@ internal fun coverOverlayClip(
         }
     }
 }
+
+// ── 逐帧 alpha 的绘制期取值（2026-11-19 掉帧优化）────────────────────────
+// 宿主提供的 Fn 在 graphicsLayer 绘制期求值；没有 Fn 时退回静态值。
+// 组合期读统一时钟会让宿主与整页每帧重组（歌手名飞行掉帧的主因）。
+internal fun ArtistOverlaySpec?.contentAlphaDraw(): Float =
+    this?.contentAlphaFn?.invoke() ?: this?.contentAlpha ?: 1f
+
+internal fun ArtistOverlaySpec?.backAlphaDraw(): Float =
+    this?.backAlphaFn?.invoke() ?: this?.backAlpha ?: 1f
+
+internal fun AlbumOverlaySpec?.contentAlphaDraw(): Float =
+    this?.contentAlphaFn?.invoke() ?: this?.contentAlpha ?: 1f
+
+internal fun AlbumOverlaySpec?.backAlphaDraw(): Float =
+    this?.backAlphaFn?.invoke() ?: this?.backAlpha ?: 1f

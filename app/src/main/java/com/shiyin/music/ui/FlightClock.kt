@@ -37,6 +37,16 @@ import com.shiyin.music.ui.theme.Motion
 object Flight {
     private var rawT by mutableFloatStateOf(0f)
 
+    /**
+     * "转场仍在进行"的**布尔**镜像（t<1）。
+     *
+     * 组合里判"飞行是否还在跑"不能直接读 [t]：rawT 每帧都在写，任何组合期读都会
+     * 让整个宿主（含整页详情内容）每帧重组——歌手名飞行掉帧的主因。这个状态只在
+     * t 越过 1 的那一次写入时变化，读它的组合只失效一次。
+     */
+    private var runningState by androidx.compose.runtime.mutableStateOf(false)
+    val running: Boolean get() = runningState
+
     /** 距本次转场开始的时间，单位 d（0..1）。线性，未加缓动。 */
     val t: Float get() = rawT
 
@@ -73,6 +83,7 @@ object Flight {
         key = flightKey
         reverse = exiting
         rawT = 0f
+        runningState = true
     }
 
     /**
@@ -96,6 +107,7 @@ object Flight {
         rawT = LEAD_F
         if (scale <= 0f) {
             rawT = 1f
+            runningState = false
             return
         }
         var last = -1L
@@ -113,12 +125,14 @@ object Flight {
             }
             last = now
         }
+        runningState = false
     }
 
     /** 直接落定（切页丢弃详情等不播动画的路径）。 */
     fun settle() {
         key = null
         rawT = 1f
+        runningState = false
     }
 
     /** 统一时钟驱动的 bounds 动画规格（给需要条件分支的调用点直接用）。 */

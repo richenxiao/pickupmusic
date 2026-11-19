@@ -105,6 +105,8 @@ import com.shiyin.music.ui.components.CoverRatio
 import com.shiyin.music.ui.components.SwipeToPin
 import com.shiyin.music.ui.components.clickableNoRipple
 import com.shiyin.music.ui.drawCounted
+import com.shiyin.music.ui.contentAlphaDraw
+import com.shiyin.music.ui.backAlphaDraw
 import com.shiyin.music.ui.components.CoverArtMosaic
 import com.shiyin.music.ui.components.DialogAction
 import com.shiyin.music.ui.components.DialogActionsRow
@@ -1753,7 +1755,7 @@ internal fun AlbumDetail(
         modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
             scaleX = pageScale
             scaleY = pageScale
-            alpha = pageAlpha * (overlay?.contentAlpha ?: 1f)
+            alpha = pageAlpha * overlay.contentAlphaDraw()
         },
         // v1.3.3b: 专辑页顶部收紧——原共用 screenPadding(top=22)+spacedBy16,返回键和
         // 封面距状态栏过远,上方大片空白。专辑页专用 padding top=10 + spacedBy 12。
@@ -2496,7 +2498,7 @@ internal fun AlbumDetail(
             .align(Alignment.TopStart)
             .statusBarsPadding()
             .padding(start = 20.dp, top = 10.dp)
-            .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }
+            .graphicsLayer { alpha = overlay.contentAlphaDraw() }
             .then(
                 if (overlay != null && !overlay.noSourceExit)
                     with(sharedScope) {
@@ -2521,7 +2523,7 @@ internal fun AlbumDetail(
             // 提升返回（歌手页 → 专辑 → 返回）时 phase=Idle，Staggered 不跑；
             // 这一层必须在**注册之内**（Staggered 的内容），alpha 才会作用到 overlay 像素。
             Box(Modifier.graphicsLayer {
-                alpha = overlay?.backAlpha ?: 1f
+                alpha = overlay.backAlphaDraw()
                 if (com.shiyin.music.ui.AnimProbe.enabled) {
                     com.shiyin.music.ui.AnimProbe.record("album:back", mapOf("alpha" to alpha))
                 }
@@ -3086,7 +3088,7 @@ internal fun ArtistDetail(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }
+            .graphicsLayer { alpha = overlay.contentAlphaDraw() }
             .background(c.bg)
             .clipToBounds()
     ) {
@@ -3179,7 +3181,7 @@ internal fun ArtistDetail(
         ) {
             // 退出时写真内容跟着整页 alpha 淡出：源列表头像（无写真时是首字母圆）
             // 与详情写真不是同一张图，硬交接会在落点闪一下；淡出变成交叉过渡。
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay?.contentAlpha ?: 1f }) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay.contentAlphaDraw() }) {
                 if (avatarBmp != null) {
                     // 折叠时写真随内容上推**完整淡出**（原来只降到 0.7，滚动中写真会从
                     // 列表行缝里透出来，看着像两层堆在一起）。淡出后由顶栏底色接管。
@@ -3366,7 +3368,7 @@ internal fun ArtistDetail(
                 )
                 .graphicsLayer {
                     val f = collapseProgress
-                    alpha = (1f - f).coerceIn(0f, 1f) * (overlay?.contentAlpha ?: 1f)
+                    alpha = (1f - f).coerceIn(0f, 1f) * overlay.contentAlphaDraw()
                     translationY = -f * heroMaxPx
                     // A8 探针：按钮层实际层级（与写真层比较）——写真必须始终在它下面。
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
@@ -3414,7 +3416,7 @@ internal fun ArtistDetail(
                 // 返回键用**自己的**退出 alpha：它在共享 overlay 里，不随整页 0.9d 淡出，
                 // 否则歌手页已经让位、它还浮在下一层页面上（用户 2026-11-18）。
                 .graphicsLayer {
-                    alpha = overlay?.backAlpha ?: 1f
+                    alpha = overlay.backAlphaDraw()
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                         com.shiyin.music.ui.AnimProbe.record(
                             "artist:back",
@@ -3595,7 +3597,7 @@ internal fun ArtistDetail(
                         // 有尾部层（titleFly）时标题本体不能整块隐藏：前缀由飞行体画，
                         // 尾部就靠这里画（与 AlbumDetail 的 titleAlphaNow 同一判据）。
                         alpha = (if (overlay?.titleHidden == true && artistTitleFly == null) 0f else 1f) *
-                            (overlay?.contentAlpha ?: 1f)
+                            overlay.contentAlphaDraw()
                         val p = collapseProgress
                         val tx = if (titleExpandedCenterX > 0f) (screenW / 2f - titleExpandedCenterX) * p else 0f
                         val ty = (titleCollapsedCenterY - titleExpandedCenterY) * p

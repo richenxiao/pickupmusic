@@ -75,7 +75,6 @@ fun ArtistNameFlyer(
     src: ArtistNameAnchor,
     dst: ArtistNameAnchor,
     text: String,
-    progress: Float,
     origin: Offset,
     probeKey: String = "text:title",
     onFirstDraw: () -> Unit = {},
@@ -88,6 +87,10 @@ fun ArtistNameFlyer(
      */
     singleLayer: Boolean = false,
 ) {
+    // 进度在**本组合作用域内**读：宿主每帧重组的根因就是"宿主在组合期读 Flight"。
+    // 读进飞行体自己这层，每帧只有飞行体（Canvas + 探针）重组，详情页/宿主不参与。
+    // 仍是组合期读（与封面共享元素同一帧口径，D3 的下限依赖这个相位）。
+    val progress: Float = Flight.geometryP
     if (text.isEmpty() || dst.rect.width <= 0f || dst.rect.height <= 0f) return
     val measurer = rememberTextMeasurer()
     val availW = (if (dst.availWidthPx > 0f) dst.availWidthPx else dst.rect.width)
