@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -107,6 +108,7 @@ import com.shiyin.music.ui.components.clickableNoRipple
 import com.shiyin.music.ui.drawCounted
 import com.shiyin.music.ui.contentAlphaDraw
 import com.shiyin.music.ui.backAlphaDraw
+import com.shiyin.music.ui.scrimAlphaDraw
 import com.shiyin.music.ui.components.CoverArtMosaic
 import com.shiyin.music.ui.components.DialogAction
 import com.shiyin.music.ui.components.DialogActionsRow
@@ -3110,7 +3112,7 @@ internal fun ArtistDetail(
         // 不做逐元素退场），LaunchedEffect 直接 snapTo(1f)，压暗在退场瞬间跳到满值。
         // 现在由 AppRoot 按 Flight 统一时钟算好（ArtistOverlaySpec.scrimAlpha），
         // 本页只读；不新增任何整屏蒙层。
-        val scrimA = overlay?.scrimAlpha ?: 1f
+        // 逐帧值在绘制期读（scrimAlphaDraw）：组合期读统一时钟会让本页每帧重组。
         // v1.2.0 #6: 字号按名长+语种(CJK≈1em / latin≈0.6em)一次算到一行排完——不靠系统自动
         // 换行(长名如 Tsutomu Mayuruna Kade Eino 会被丑陋地折两行)。0.88 安全系数保守防溢出,
         // coerce[16,30]。v1.2.1: 拉丁系数 0.52→0.6(M/H/O 等宽字母实际更宽,旧值对短名如 HOYO-Mix
@@ -3189,14 +3191,17 @@ internal fun ArtistDetail(
                 } else {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.6f))))) {}
                 }
-                Box(Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.5f to Color.Transparent,
-                        0.75f to Color.Black.copy(alpha = 0.35f * scrimA),
-                        1f to Color.Black.copy(alpha = 0.55f * scrimA),
+                Box(Modifier.fillMaxSize().drawBehind {
+                    val sa = overlay.scrimAlphaDraw()
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.5f to Color.Transparent,
+                            0.75f to Color.Black.copy(alpha = 0.35f * sa),
+                            1f to Color.Black.copy(alpha = 0.55f * sa),
+                        )
                     )
-                )) {}
+                }) {}
             }
         }
 

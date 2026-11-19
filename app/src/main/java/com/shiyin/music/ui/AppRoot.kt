@@ -4129,6 +4129,8 @@ private fun DetailOverlayHost(
     tab: com.shiyin.music.Tab,
     pageActive: Boolean = true,
 ) {
+    // 2026-11-19 掉帧取证计数器（仅 debug）：宿主每组合一次 +1，供 FlightRecompCountTest 读数。
+    if (com.shiyin.music.BuildConfig.DEBUG) com.shiyin.music.perf.PerfCount.hostComps++
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
     val open = vm.detailFor(tab)
@@ -5439,6 +5441,10 @@ private fun DetailOverlayHost(
         val artistBackAlphaFn = androidx.compose.runtime.remember(open == null) {
             { if (open == null) 1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f }
         }
+        // 写真压暗同样逐帧在变：λ 交给页面在绘制期求值（否则歌手页每帧随参数重组）。
+        val heroScrimFn = androidx.compose.runtime.remember(visualPhase, vm.detailFastScrim) {
+            { heroScrimNow() }
+        }
         val promoteTarget = if (open == null && vm.detailPromoteBehind) vm.detailBehind else null
         val belowDetail = vm.detailStackBelow ?: promoteTarget
         if (belowDetail != null && (vm.detailStackBelow != null || promoteTarget != null)) {
@@ -5793,7 +5799,7 @@ private fun DetailOverlayHost(
                         // 2026-11-15：抽成 heroScrimNow() —— 手写飞行 Canvas 也必须画同一支
                         // 渐变（否则有封面飞行时，飞行期间写真底部是纯亮色、落地帧渐变才第一
                         // 次出现，用户报"落地后一帧才完成"）。两处必须同源、同帧。
-                        scrimAlpha = heroScrimNow(),
+                        scrimAlphaFn = heroScrimFn,
                         onCoverAnchor = {
                             tgtCover = it
                             // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
@@ -5876,17 +5882,18 @@ private fun DetailOverlayHost(
         // 统一飞行层（列表入口）：封面按统一时钟从卡片矩形飞到详情矩形。
         // 与文字层同 p、同帧起跑；两端静态封面此时都已隐藏，不会叠影。
         if (flyHiding) {
-            // 进度在**组合期**取一次快照：时钟在帧回调里推进，若在绘制闭包里读，
-            // 会比文字飞行体（组合期读）先进一帧，两者就会差 1 帧（D3）。
-            val flyQ = com.shiyin.music.ui.Flight.eased
+            // 2026-11-19 掉帧优化：统一时钟只在**封面飞行层自己的作用域**里读。
+            // 组合期读 Flight 会让宿主每帧重组（宿主又带着整页内容）；收进这个小子树后
+            // 宿主不再逐帧失效，逐帧工作只发生在飞行 Canvas 这一层。
+            OnFlightEased { flyQ, flightReverse ->
             // 写真底部压暗的同一帧值：飞行 Canvas 与详情页写真必须同源同帧
             // （见 heroScrimNow 的说明）。非歌手页不画这一笔。
             val heroScrimForFlyer =
                 if (current.type == com.shiyin.music.ui.DetailType.Artist) heroScrimNow() else 0f
-            val a = if (com.shiyin.music.ui.Flight.reverse) {
+            val a = if (flightReverse) {
                 vm.flightExitFrom ?: flyDst!!
             } else flySrc!!
-            val b = if (com.shiyin.music.ui.Flight.reverse) {
+            val b = if (flightReverse) {
                 vm.flightExitTo ?: flySrc!!
             } else flyDst!!
             Box(
@@ -6136,6 +6143,7 @@ private fun DetailOverlayHost(
                     }
                 }
             }
+            }   // OnFlightEased
         }
         // 独立文字飞行层：在封面飞行层（z=7）之上（歌手名 z=8）、返回键（z=10）之下。
         // 探针：飞行层的"应画/实画"与相位 —— 落地后（Idle）仍在画 = 残留缺陷的直接证据。
@@ -6676,4 +6684,18 @@ private fun routeDepth(key: String): Int = when {
     key == "split" -> 1
     key == "settings" -> 1
     else -> 0
+}
+
+/**
+ * 只在**本子树**里读统一时钟（2026-11-19 掉帧优化）。
+ *
+ * 宿主（DetailOverlayHost）在组合期直接读 Flight.t/eased 会让整个宿主连锁每帧重组，
+ * 连带其下的详情页内容。把时钟读收进这个小组件：逐帧失效范围只剩它和它的 content。
+ * 仍是**组合期**读（与封面共享元素、文字飞行体同一帧口径，D3 依赖这个相位）。
+ */
+@Composable
+private fun OnFlightEased(content: @Composable (q: Float, reverse: Boolean) -> Unit) {
+    val q = com.shiyin.music.ui.Flight.eased
+    val rev = com.shiyin.music.ui.Flight.reverse
+    content(q, rev)
 }

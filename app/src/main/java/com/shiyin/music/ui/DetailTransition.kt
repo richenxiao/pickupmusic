@@ -116,6 +116,8 @@ internal data class ArtistOverlaySpec(
      */
     val backAlphaFn: (() -> Float)? = null,
     val contentAlphaFn: (() -> Float)? = null,
+    /** 逐帧变化的 [scrimAlpha]（写真压暗），绘制期求值；非空时优先。 */
+    val scrimAlphaFn: (() -> Float)? = null,
     /** P7：所属底栏页是否在前台且切页动画已停。为 false 时控制层不提到共享
      *  overlay（否则会钉在屏幕上，不随页面平移）。 */
     val pageActive: Boolean = true,
@@ -312,6 +314,9 @@ internal fun ArtistOverlaySpec?.contentAlphaDraw(): Float =
 
 internal fun ArtistOverlaySpec?.backAlphaDraw(): Float =
     this?.backAlphaFn?.invoke() ?: this?.backAlpha ?: 1f
+
+internal fun ArtistOverlaySpec?.scrimAlphaDraw(): Float =
+    this?.scrimAlphaFn?.invoke() ?: this?.scrimAlpha ?: 1f
 
 internal fun AlbumOverlaySpec?.contentAlphaDraw(): Float =
     this?.contentAlphaFn?.invoke() ?: this?.contentAlpha ?: 1f
