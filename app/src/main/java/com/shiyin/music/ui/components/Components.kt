@@ -2,7 +2,6 @@ package com.shiyin.music.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.LruCache
 import android.util.Size
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -106,12 +105,8 @@ fun coverPalette(index: Int): Pair<Color, Color> {
 
 // ── embedded album-art loading with an in-memory cache ─────────────────────
 object ArtCache {
-    // Byte-limited and keyed by (art identity, size bucket) so the
-    // fullscreen player never reuses a small list thumbnail.
-    // v1.2.0：24MB→64MB，大库封面多，小了滚动时反复淘汰→反复加载闪烁。容量优先。
-    private val cache = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
+    // 32MB 足以覆盖列表与大图的热区；同一专辑最多保留 160/384/1024 三个尺寸桶。
+    private val cache = ByteBoundedLruCache<String, Bitmap>(32 * 1024 * 1024) { it.byteCount }
     private val misses = HashSet<String>()
     // v1.2.1: 重入保护——同 key(albumId@bucket)并发只跑一次 fetch,其余共享结果。
     // 旧实现无保护,专辑列表给同一专辑的多次重组/多 tile 各发一次 fetch → 15 线程同搜
@@ -142,13 +137,14 @@ object ArtCache {
         else -> 1024
     }
 
+    internal fun candidateBucket(px: Int): Int = bucket(px)
+
     /** v1.2.0：同步查内存 LruCache（不 load、不触磁盘/网络）。供 Composable 初始值
      *  用——列表滚动 item 回收重组时，produceState 初始值用它命中即显示，避免
      *  null→bitmap 一帧闪烁 + 反复加载。未命中返回 null，produceState 异步 load 补。 */
     fun getCached(track: Track, px: Int): Bitmap? {
         val artId = if (track.albumId > 0) track.albumId else -track.id
-        val key = "$artId@${bucket(px)}"
-        return synchronized(this) { cache.get(key) }
+        return cache["$artId@${bucket(px)}"]
     }
 
     /**
@@ -162,9 +158,11 @@ object ArtCache {
      */
     fun getCachedAnySize(track: Track): Bitmap? {
         val artId = if (track.albumId > 0) track.albumId else -track.id
-        synchronized(this) {
-            for (b in intArrayOf(1024, 384, 160)) {
-                cache.get("$artId@$b")?.let { return it }
+        for (key in cache.keysNewestFirst()) {
+            val prefix = "$artId@"
+            if (key.startsWith(prefix)) {
+                val bucket = key.substring(prefix.length).toIntOrNull()
+                if (bucket == 1024 || bucket == 384 || bucket == 160) return cache[key]
             }
         }
         return null
@@ -176,7 +174,7 @@ object ArtCache {
         val key = "$artId@$b"
         val missKey = "$artId" // a file with no art has none at any size
         synchronized(this) {
-            cache.get(key)?.let { return it }
+            cache[key]?.let { return it }
             if (missKey in misses) return null
         }
         // v1.2.1: 重入保护。同 key 并发:首个(owner)跑 fetchBmp 并 complete Deferred,
@@ -330,7 +328,7 @@ object ArtCache {
                     // v1.3.15: 先读文件头拿宽高、再按目标尺寸降采样解码。旧实现整张解码后
                     // createScaledBitmap —— 手机拍的 8000×6000 原图同样会撞 Canvas 上限闪退。
                     decodeScaledStream({ context.contentResolver.openInputStream(uri) }, px)
-                        ?.also { memCandidates.put(artUrl, it) }
+                        ?.also { memCandidates.put(candidateCacheKey(artUrl, bucket(px)), it) }
                 } catch (_: Exception) { null }
             }
         }
@@ -451,7 +449,7 @@ object ArtCache {
         if (albumId == 0L) return
         synchronized(this) {
             val artId = albumId.toString()
-            val keys = cache.snapshot().keys.filter { it.startsWith("$artId@") }
+            val keys = cache.keysNewestFirst().filter { it.startsWith("$artId@") }
             for (k in keys) cache.remove(k)
             misses.remove(artId)
             synchronized(colorCache) { colorCache.remove(albumId) }
@@ -494,7 +492,7 @@ object ArtCache {
         synchronized(this) {
             for (id in trackIds) {
                 val artId = (-id).toString()
-                val keys = cache.snapshot().keys.filter { it.startsWith("$artId@") }
+                val keys = cache.keys().filter { it.startsWith("$artId@") }
                 for (k in keys) cache.remove(k)
                 misses.remove(artId)
             }
@@ -537,6 +535,7 @@ object ArtCache {
     fun clearAll(context: Context) {
         synchronized(this) {
             cache.evictAll()
+            memCandidates.evictAll()
             misses.clear()
             colorCache.clear()
             colorPending.clear()
@@ -810,23 +809,27 @@ object ArtCache {
     private val extractDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     /**
-     * 2026-11-04：候选图（歌手写真 / 候选封面）的**同步**内存缓存。
-     *
-     * 共享元素飞行的第一帧必须已经有位图，否则飞行层没内容可画 —— 真机上表现就是
-     * "点歌手只有名字在动、写真不动"：列表行按小尺寸解码过同一 URL，但详情要大尺寸，
-     * bucket 不同 → 盘缓存未命中 → 还要联网，飞行期间拿不到位图。
-     * 这里缓存"最近解码过的同一 URL 的位图"，详情首帧直接复用（低清也远好过空白），
-     * 高清到达后再自然替换。
-     *
-     * 按**字节数**限容（不是按条目数）：候选图最大按 1024px 解码（≈4MB），24 条目
-     * 上限在极端下能堆 ~100MB；byte-bounded（32MB）则无论分辨率如何内存都有界。
+     * 写真 / 候选封面按 URL + 尺寸桶缓存。原实现只按 URL 作键，大图会被后来加载的
+     * 缩略图覆盖；且 clearAll 没清这份缓存，用户清缓存后仍有数十 MB 位图常驻。
      */
-    private val memCandidates = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    private val memCandidates = ByteBoundedLruCache<String, Bitmap>(16 * 1024 * 1024) { it.byteCount }
+
+    /** 同步读内存缓存（主线程安全，零 IO、零重复解码）。 */
+    fun peekCandidate(artUrl: String, bucket: Int): Bitmap? = memCandidates[candidateCacheKey(artUrl, bucket)]
+
+    /** 精确桶未命中时先提供最近使用的同 URL 候选，随后异步加载目标尺寸。 */
+    fun peekCandidateAnySize(artUrl: String): Bitmap? =
+        memCandidates.newestValueWhere { it.startsWith("$artUrl@") }
+
+    /** 释放可重新从磁盘解码的位图；低内存或手动清缓存时调用，不删持久缓存与词典。 */
+    fun trimMemory() {
+        cache.evictAll()
+        memCandidates.evictAll()
     }
 
-    /** 候选图下载共用一个 OkHttpClient：原实现每次下载都新建（独立连接池 +
-     *  dispatcher 线程，列表/写真墙滚动时每次联网都付一次 TLS 握手与线程开销）。 */
+    internal fun cachedCandidateBytes(): Long = memCandidates.totalBytes
+
+    /** 候选图下载共用一个 OkHttpClient，避免列表滚动时重复建连接池与 TLS 握手。 */
     private val candidateHttpClient by lazy {
         okhttp3.OkHttpClient.Builder()
             .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
@@ -834,12 +837,7 @@ object ArtCache {
             .build()
     }
 
-    /** 同步读内存缓存（主线程安全，零 IO）。 */
-    fun peekCandidate(artUrl: String): Bitmap? = memCandidates.get(artUrl)
-
-    /** Download [artUrl] at ~[px] (iTunes' 100x100 is upscaled by string-replacing
-     *  the size token). Returns null on any network/decode failure.
-     *  v1.2.0：先查磁盘缓存命中→直接解码；未命中联网下→落盘→解码。 */
+    /** Download [artUrl] at ~[px]. */
     private suspend fun downloadBitmap(context: Context, artUrl: String, px: Int): Bitmap? {
         return withContext(Dispatchers.IO) {
             try {
@@ -849,7 +847,7 @@ object ArtCache {
                 //    大图(1024)永远读 1024 高清，小图(160)单独存，不互相污染分辨率。
                 diskCache.read(context, artUrl, bucket(px))?.let { bytes ->
                     decodeScaledBytes(bytes, px)?.also {
-                        memCandidates.put(artUrl, it)
+                        memCandidates.put(candidateCacheKey(artUrl, bucket(px)), it)
                         android.util.Log.d("ArtCache", "disk hit artUrl=${artUrl.takeLast(40)} px=$px bucket=${bucket(px)}")
                     } ?: run {
                         // v1.3.10: 盘上是解不开的字节(旧版本把 403/404 错误页也落了盘)→
@@ -880,7 +878,7 @@ object ArtCache {
                         android.util.Log.d("AIM", "img decode FAIL bytes=${bytes.size} code=${resp.code} ${artUrl.take(50)}")
                         return@run null
                     }
-                    memCandidates.put(artUrl, bmp)
+                    memCandidates.put(candidateCacheKey(artUrl, bucket(px)), bmp)
                     // 只对歌手写真(discogs)记成功日志，专辑封面不打扰
                     if (artUrl.contains("discogs")) android.util.Log.d("AIM", "img ok bytes=${bytes.size} ${artUrl.take(50)}")
                     diskCache.write(context, artUrl, bucket(px), bytes) // 落盘供下次冷启动命中
@@ -1012,13 +1010,18 @@ fun rememberCandidateArt(artUrl: String?, sizeDp: Dp, onRemoteLoadFailed: (() ->
     val reported = remember(artUrl) { java.util.concurrent.atomic.AtomicBoolean(false) }
     // 2026-11-04：首帧同步读内存缓存（列表行已解码过同一 URL）。
     // 共享元素飞行第一帧必须有位图，否则飞行层没内容 —— 真机"只有名字动、写真不动"的根因。
-    val cached = remember(artUrl) {
-        artUrl?.takeIf { it.isNotBlank() }?.let { ArtCache.peekCandidate(it)?.asImageBitmap() }
+    val exactCached = remember(artUrl, px) {
+        artUrl?.takeIf { it.isNotBlank() }?.let {
+            ArtCache.peekCandidate(it, ArtCache.candidateBucket(px))
+        }
     }
-    val state = produceState<ImageBitmap?>(cached, artUrl) {
-        // 内存缓存命中时不再跑 loadCandidateBitmap（那条路会再读一次磁盘并重新解码
-        // 一遍位图才返回）——写真墙/候选列表滚动重组时同一 URL 反复解纯浪费。
-        if (cached != null) return@produceState
+    val cached = remember(artUrl, px) {
+        (exactCached ?: artUrl?.takeIf { it.isNotBlank() }?.let(ArtCache::peekCandidateAnySize))
+            ?.asImageBitmap()
+    }
+    val state = produceState<ImageBitmap?>(cached, artUrl, px) {
+        // 只有精确桶命中才能跳过加载；跨尺寸候选先垫首帧，仍要细化到当前尺寸。
+        if (exactCached != null) return@produceState
         val bmp = artUrl?.let { ArtCache.loadCandidateBitmap(context, it, px) }
         if (bmp != null) {
             value = bmp.asImageBitmap()

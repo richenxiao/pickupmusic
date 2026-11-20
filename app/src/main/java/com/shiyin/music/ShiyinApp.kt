@@ -24,6 +24,19 @@ class ShiyinApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val player: PlayerController by lazy { PlayerController(this, appScope) }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // 只丢可重新解码的位图；已下载词典、模型与用户资产绝不在这里删除。
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            com.shiyin.music.ui.components.ArtCache.trimMemory()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.shiyin.music.ui.components.ArtCache.trimMemory()
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 真机动画取证（JankStats）：开 filesDir/anim/jank.log，设置里可导出。
