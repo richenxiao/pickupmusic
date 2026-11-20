@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -87,10 +88,21 @@ fun ArtistNameFlyer(
      */
     singleLayer: Boolean = false,
 ) {
-    // 进度在**本组合作用域内**读：宿主每帧重组的根因就是"宿主在组合期读 Flight"。
-    // 读进飞行体自己这层，每帧只有飞行体（Canvas + 探针）重组，详情页/宿主不参与。
-    // 仍是组合期读（与封面共享元素同一帧口径，D3 的下限依赖这个相位）。
-    val progress: Float = Flight.geometryP
+    // 组合只订阅**相位**（0=源端交接，1=飞行中，2=终点交接）。
+    // 真正的浮点进度在 Canvas 绘制 lambda 内读，避免每个动画帧重跑本函数。
+    val phase by androidx.compose.runtime.remember {
+        androidx.compose.runtime.derivedStateOf {
+            when {
+                Flight.geometryP <= 0.005f -> 0
+                Flight.geometryP >= 0.995f -> 2
+                else -> 1
+            }
+        }
+    }
+    if (AnimProbe.enabled) {
+        val progress = Flight.geometryP
+        AnimProbe.record(probeKey + ":composition", mapOf("p" to progress, "phase" to phase.toFloat()))
+    }
     if (text.isEmpty() || dst.rect.width <= 0f || dst.rect.height <= 0f) return
     val measurer = rememberTextMeasurer()
     val availW = (if (dst.availWidthPx > 0f) dst.availWidthPx else dst.rect.width)
@@ -121,16 +133,16 @@ fun ArtistNameFlyer(
     // 拿不到真实样式时才退回旧口径（body() / LocalTextStyle）。
     val srcStyle = src.style ?: com.shiyin.music.ui.components.body(dst.fontSizeSp, src.weight, Color.Black)
     val dstStyle = dst.style ?: themed
-    val light = remember(measurer, text, dst.fontSizeSp, dst.lineHeightSp, maxLines, availW, src.weight) {
+    val light = remember(measurer, text, dst.fontSizeSp, dst.lineHeightSp, maxLines, availW, src.weight, srcStyle) {
         layoutFor(src.weight, srcStyle)
     }
-    val heavy = remember(measurer, text, dst.fontSizeSp, dst.lineHeightSp, maxLines, availW, dst.weight) {
+    val heavy = remember(measurer, text, dst.fontSizeSp, dst.lineHeightSp, maxLines, availW, dst.weight, dstStyle) {
         layoutFor(dst.weight, dstStyle)
     }
 
     // 终帧交给**与目标页同一个 Text** 绘制：drawText 与 Text 的栅格化在个别字形上
     // 仍差 1px（实测交接帧 20.8% 像素差），只有同一组合路径才能做到逐像素一致。
-    val landedSrc = progress.coerceIn(0f, 1f) <= 0.005f
+    val landedSrc = phase == 0
     if (landedSrc) {
         // 退出终帧：与**源端真实 Text** 同一组合路径（专辑页/播放页的歌手名），
         // 保证飞回落地那一帧与静态名字逐像素一致。
@@ -162,6 +174,7 @@ fun ArtistNameFlyer(
             )
         }
         if (AnimProbe.enabled) {
+            val progress = Flight.geometryP
             val sx = src.rect.left - origin.x
             val sy = src.rect.top - origin.y
             AnimProbe.record(
@@ -185,7 +198,7 @@ fun ArtistNameFlyer(
         return
     }
 
-    val landed = progress.coerceIn(0f, 1f) >= 0.995f
+    val landed = phase == 2
     if (landed) {
         val d = androidx.compose.ui.platform.LocalDensity.current
         val wDp = with(d) { (if (dst.availWidthPx > 0f) dst.availWidthPx else dst.rect.width).toDp() }
@@ -224,6 +237,7 @@ fun ArtistNameFlyer(
             )
         }
         if (AnimProbe.enabled) {
+            val progress = Flight.geometryP
             val dw = dst.rect.left - origin.x
             val dt = dst.rect.top - origin.y
             AnimProbe.record(
@@ -252,34 +266,16 @@ fun ArtistNameFlyer(
         onFirstDraw()
     }
 
-    val p = progress.coerceIn(0f, 1f)
-    // 两锚点矩形插值（root 坐标 → 宿主内容坐标）。
-    val left = (src.rect.left + (dst.rect.left - src.rect.left) * p) - origin.x
-    val top = (src.rect.top + (dst.rect.top - src.rect.top) * p) - origin.y
-    val w = src.rect.width + (dst.rect.width - src.rect.width) * p
-    val h = src.rect.height + (dst.rect.height - src.rect.height) * p
-    val color = androidx.compose.ui.graphics.lerp(src.color, dst.color, p)
-    val scaleNow = (h / heavy.size.height.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
-    // 单层模式（3b）：同一时刻只有一层 alpha=1、另一层 0 —— 不做交叉，
-    // 字重在中点一次性切换；任何一帧都只有一份字。旧路径：1-p / p 交叉。
-    val lightA = if (singleLayer) { if (p < 0.5f) 1f else 0f } else 1f - p
-    val heavyA = if (singleLayer) 1f - lightA else p
-
-    if (AnimProbe.enabled) {
-        AnimProbe.record(
-            probeKey + ":scale",
-            mapOf(
-                "p" to p,
-                "left" to left, "top" to top, "w" to w, "h" to h,
-                "s" to scaleNow,
-                "lightA" to lightA, "heavyA" to heavyA,
-                "lightW" to light.size.width.toFloat(), "heavyW" to heavy.size.width.toFloat(),
-            ),
-        )
-    }
-
     Canvas(Modifier.fillMaxSize()) {
-        val pNow = progress.coerceIn(0f, 1f)
+        val p = Flight.geometryP.coerceIn(0f, 1f)
+        val left = (src.rect.left + (dst.rect.left - src.rect.left) * p) - origin.x
+        val top = (src.rect.top + (dst.rect.top - src.rect.top) * p) - origin.y
+        val w = src.rect.width + (dst.rect.width - src.rect.width) * p
+        val h = src.rect.height + (dst.rect.height - src.rect.height) * p
+        val color = androidx.compose.ui.graphics.lerp(src.color, dst.color, p)
+        val scaleNow = (h / heavy.size.height.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.01f)
+        val lightA = if (singleLayer) { if (p < 0.5f) 1f else 0f } else 1f - p
+        val heavyA = if (singleLayer) 1f - lightA else p
         fun layer(lay: TextLayoutResult, alpha: Float, snap: Boolean) {
             if (alpha <= 0.001f) return
             // 终帧（p≈1）必须**逐像素**等于目标页稳态：宽度锚点与实测排版宽度可能差
@@ -304,8 +300,8 @@ fun ArtistNameFlyer(
         // 细体（源字重）→ 粗体（详情字重）。
         // 旧路径：两层按同一 p 交叉淡入淡出（飞行中短暂"两份字"）。
         // 新路径（单层）：alphas 恒为 (1,0)/(0,1) —— 任何一帧只有一份字。
-        layer(light, lightA, snap = pNow <= 0.001f)
-        layer(heavy, heavyA, snap = pNow >= 0.995f)
+        layer(light, lightA, snap = p <= 0.001f)
+        layer(heavy, heavyA, snap = p >= 0.995f)
 
         // 探针口径与旧文字飞行体（text:title）兼容：
         //  x/y = 首行块左上的宿主坐标；sx = 有效字号比；exRoot/eyRoot/tw/th 供 A11 交接比对。
@@ -313,7 +309,7 @@ fun ArtistNameFlyer(
             AnimProbe.record(
                 probeKey,
                 mapOf(
-                    "p" to pNow,
+                    "p" to p,
                     "x" to left,
                     "y" to top,
                     "cr" to color.red, "cg" to color.green, "cb" to color.blue,

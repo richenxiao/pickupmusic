@@ -5077,9 +5077,9 @@ private fun DetailOverlayHost(
     val isArtistNameFlight = artistFlightName != null &&
         artistNameSrcFinal != null && anchorOnScreen(artistNameSrcFinal.rect) &&
         artistNameDstFinal != null && anchorOnScreen(artistNameDstFinal.rect)
-    // 3b 开关：本轮只有「专辑页 → 歌手页」启用单层飞行体 + 新的两页交叠时序；
-    // 播放页 / 搜索 / 音乐库三个入口继续走旧路径，验收后再逐个切换。
-    val newAlbumArtistFlight = current.flightKey.startsWith("album-artist-")
+    // 专辑页与播放页入口共用单层飞行体和已验收的叠页时序；无下层时由背景淡入接管。
+    val newAlbumArtistFlight = current.flightKey.startsWith("album-artist-") ||
+        current.flightKey.startsWith("player-artist-")
     // 2026-11-15（保留既有行为）：详情页封面滚出视野后退出，只飞封面；专辑名/歌手名
     // 起点已不在屏内 ⇒ 不飞（否则会从屏外某个陈旧矩形飞回来）。进入方向不受影响
     // （源就是刚点的卡片，必在屏内）。
@@ -5648,6 +5648,8 @@ private fun DetailOverlayHost(
                 if (newAlbumArtistFlight) com.shiyin.music.ui.Flight.sub(0.15f, 0.45f)
                 else com.shiyin.music.ui.Flight.sub(0f, 0.65f)
             promotingExit -> 1f - com.shiyin.music.ui.Flight.sub(0f, 0.55f)
+            current.flightKey.startsWith("player-artist-") && open != null ->
+                com.shiyin.music.ui.Flight.sub(0f, Motion.ArtistEnterBgDurF)
             else -> 1f
         }
         if (com.shiyin.music.ui.AnimProbe.enabled) {
