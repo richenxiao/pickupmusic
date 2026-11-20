@@ -248,6 +248,8 @@ internal data class AlbumOverlaySpec(
     val scrolling: Boolean = false,
     /** P7：所属底栏页是否在前台且切页已停。 */
     val pageActive: Boolean = true,
+    /** 底层页面仍不活动，但返回键应随页面一起露出，不能等提升完成再组合。 */
+    val controlsVisible: Boolean = pageActive,
     /**
      * 这一份是"已经在下面、现在被露出来"的那一层（详情栈底层 / 提升返回的目标层）：
      * 跳过 AlbumDetail 的整页 appear 动画，第一帧就完全不透明 + 原尺寸。

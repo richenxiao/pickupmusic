@@ -2521,8 +2521,8 @@ internal fun AlbumDetail(
             // 有点拖沓"）。它是 index 0，反向错开下延迟最长、成了最后一个走的。
             exitDelayF = 0f, exitDurF = 0.18f,
         ) {
-            // P7：所属页不在前台时不组合控制层（共享 overlay 会把节点钉在屏幕上）。
-            if (overlay?.pageActive != false) {
+            // P7：非活动底层可显示返回键，但页面输入仍由前台转场拦截。
+            if (overlay?.controlsVisible != false) {
             // 提升返回（歌手页 → 专辑 → 返回）时 phase=Idle，Staggered 不跑；
             // 这一层必须在**注册之内**（Staggered 的内容），alpha 才会作用到 overlay 像素。
             Box(Modifier.graphicsLayer {

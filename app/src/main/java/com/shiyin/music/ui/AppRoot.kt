@@ -4666,7 +4666,12 @@ private fun DetailOverlayHost(
             } == true
         showArtistFlyer = vm.artistAnchorOf(closing.flightKey) != null
         // 同进入侧：源页文字的隐藏与飞行体组合同帧写入，避免"两边文字同时亮一帧"。
-        vm.detailTextHiddenKey = closing.flightKey
+        vm.detailTextHiddenKey = closing.flightKey.takeIf {
+            // 封面已滚出详情时只飞封面；源页专辑名不参与过渡，不能藏到落地后刷新。
+            tgtCover == null || (tgtCover!!.width > 0f && tgtCover!!.height > 0f &&
+                tgtCover!!.bottom > 0f && tgtCover!!.top < rootView.height) ||
+            closing.type == com.shiyin.music.ui.DetailType.Artist
+        }
         vm.detailArtistTextHiddenKey = closing.flightKey
     }
 
@@ -4752,12 +4757,7 @@ private fun DetailOverlayHost(
     // 源卡片两行字的隐藏跟随"飞行体真的在画"：终点锚点缺失时不能让源文字凭空消失
     // （否则标题行空一帧 = 浅色主题下的"闪白"）。进入/退出一视同仁。
     val flyKey = open?.flightKey ?: shown?.flightKey
-    LaunchedEffect(showTitleFlyer, showArtistFlyer, tgtTitle, tgtArtist, flyKey) {
-        vm.detailTextHiddenKey =
-            if (showTitleFlyer && tgtTitle?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
-        vm.detailArtistTextHiddenKey =
-            if (showArtistFlyer && tgtArtist?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
-    }
+    // 隐藏条件在下方与真实文字飞行体共用同一组判据。
 
     LaunchedEffect(open) {
         val d = Motion.FlightMs
@@ -5092,6 +5092,17 @@ private fun DetailOverlayHost(
     val detailHasCover = current.type == com.shiyin.music.ui.DetailType.Album ||
         current.type == com.shiyin.music.ui.DetailType.Playlist
     val detailCoverOnScreen = !detailHasCover || tgtCover == null || anchorOnScreen(tgtCover)
+    LaunchedEffect(
+        showTitleFlyer, showArtistFlyer, tgtTitle, tgtArtist, flyKey,
+        titleSrcOnScreen, detailCoverOnScreen, isArtistNameFlight, flyerEntering,
+    ) {
+        vm.detailTextHiddenKey =
+            if (showTitleFlyer && tgtTitle?.let { it.width > 0f && it.height > 0f } == true &&
+                (isArtistNameFlight || flyerEntering || (titleSrcOnScreen && detailCoverOnScreen))
+            ) flyKey else null
+        vm.detailArtistTextHiddenKey =
+            if (showArtistFlyer && tgtArtist?.let { it.width > 0f && it.height > 0f } == true) flyKey else null
+    }
     // （2026-11-19 掉帧优化删）tauNow / progress 不再在宿主组合期读 Flight：
     // 这些值每帧都在写，宿主的任何组合期读都会让整页详情内容跟着每帧重组。
     // 飞行体（ArtistNameFlyer / TextFlyer）在自己的作用域里读，宿主不再订阅。
@@ -5535,6 +5546,7 @@ private fun DetailOverlayHost(
                             ) artistFlightName else null,
                             coverTrackId = belowDetail.coverTrackId,
                             pageActive = false,
+                            controlsVisible = true,
                             // 3b（专辑→歌手）：专辑页上除飞行体外的全部元素（大标题、
                             // 播放键、曲目、封面）在前 25% 淡完 —— 早于歌手页写真开始
                             // 淡入（15%），任何一帧都不会"大标题 + 写真"同时 >30%。

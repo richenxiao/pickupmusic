@@ -198,6 +198,15 @@ class BackButtonExitFadeTest {
         // 判据：t=0.24（120ms）时按钮必须基本不可见。
         // probeKey=null ⇒ 只跑像素判据（改前结构里按钮根本没有"绘制 alpha"可读）。
         val at = if (probeKey != null) rows.firstOrNull { it.second >= 0.24f && it.first >= 3 } else null
+        if (tag == "artist") {
+            val belowBack = perFrame(rec, "album:back").entries.firstOrNull { it.key >= 3 }
+            val backInk = rec.frames.getOrNull(3)?.let { darkCount(it, 40, 150, 150, 235) }
+            val landedInk = rec.frames.lastOrNull()?.let { darkCount(it, 40, 150, 150, 235) }
+            println("BBE[artist] 底层返回键首段 ink=$backInk 落定 ink=$landedInk probe=${belowBack?.value}")
+            org.junit.Assert.assertNotNull("歌手页退回专辑页时，底层返回键应在退出首段立即可见", belowBack)
+            org.junit.Assert.assertEquals("底层返回键不应等待封面或名字落地", 1f, belowBack?.value?.values?.get("alpha") ?: 0f, 0.001f)
+            org.junit.Assert.assertTrue("返回键在首段未绘制，ink=$backInk", (backInk ?: 0) > 25)
+        }
         var red = if (probeKey == null) null else when {
             at == null -> "$tag 红：录制窗口内 t 未到 0.24（样本=${rows.size}）"
             at.third < 0f -> "$tag 红：t=%.3f 时没有 $probeKey 探针（按钮不在组合里？）".format(at.second)

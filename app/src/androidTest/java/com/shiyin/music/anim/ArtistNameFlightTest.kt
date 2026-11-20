@@ -20,6 +20,8 @@ import com.shiyin.music.data.db.AlbumInfoOverrideEntity
 import com.shiyin.music.data.db.AppDatabase
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import java.io.File
 import kotlin.math.abs
@@ -446,6 +448,7 @@ class ArtistNameFlightTest {
         val stateRows = rec.series("flight:state").count { it.frame in exitBase until exitEnd }
         println("NF3 退出窗口 text:title 样本=$textRows flight:cover 样本=$coverRows flight:state 样本=$stateRows")
         if (textRows > 0) println("NF3 红：封面已滚出视野，退出仍在飞文字（样本=$textRows）")
+        assertEquals("封面不落地文字时，源页专辑名不得被隐藏", null, v.detailTextHiddenKey)
         if (coverRows == 0 && stateRows == 0) println("NF3 红：退出窗口没有任何飞行层样本（应只飞封面）")
         rec.end()
         rec.frames.forEach { it.recycle() }
