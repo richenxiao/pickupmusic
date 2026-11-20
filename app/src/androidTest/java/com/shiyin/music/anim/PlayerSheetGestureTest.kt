@@ -17,6 +17,8 @@ import com.shiyin.music.ui.AnimProbe
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 
 /**
  * 2026-11-16 播放页展开/收起手势与动画（覆盖层替换 sheet 时丢了，本次补回）。
@@ -181,7 +183,8 @@ class PlayerSheetGestureTest {
         }
         val red = v.playerOpen || (last ?: 0f) < 0.9f
         println("PSG 下拉超阈值 用 $n 帧 playerOpen=${v.playerOpen} slide=$last")
-        if (v.playerOpen) println("PSG 红：下拉超过阈值却没有收起")
+        assertFalse("下拉超过阈值却没有收起", v.playerOpen)
+        assertTrue("退出没有滑到屏底，slide=$last", (last ?: 0f) >= 0.9f)
         println("PSG 结论=${if (red) "红" else "绿"}")
         endProbe()
     }
@@ -201,8 +204,8 @@ class PlayerSheetGestureTest {
         val last = slideNow()
         val red = !v.playerOpen || (last ?: 1f) > 0.02f
         println("PSG 下拉回弹 playerOpen=${v.playerOpen} slide=$last")
-        if (!v.playerOpen) println("PSG 红：小距离下拉却把播放页收起了")
-        if ((last ?: 1f) > 0.02f) println("PSG 红：回弹没有回到展开位（slide=$last）")
+        assertTrue("小距离下拉却把播放页收起了", v.playerOpen)
+        assertTrue("回弹没有回到展开位，slide=$last", (last ?: 1f) <= 0.02f)
         println("PSG 结论=${if (red) "红" else "绿"}")
         endProbe()
     }

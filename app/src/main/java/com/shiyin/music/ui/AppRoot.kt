@@ -518,15 +518,57 @@ fun AppRoot(vm: MainViewModel) {
                         val slide = androidx.compose.runtime.remember {
                             androidx.compose.animation.core.Animatable(1f)
                         }
+                        val slideMutator = androidx.compose.runtime.remember {
+                            androidx.compose.foundation.MutatorMutex()
+                        }
+                        val slideScrollState = androidx.compose.runtime.remember {
+                            object : androidx.compose.foundation.gestures.ScrollScope {
+                                var pixels = 0f
+                                override fun scrollBy(pixels: Float): Float {
+                                    this.pixels += pixels
+                                    return pixels
+                                }
+                            }
+                        }
                         fun closePlayerNow() {
                             vm.playerOpen = false
                             vm.sleepMenu = false
                             vm.playerFlightFading = false
                             vm.playerCoverHidden = false
                         }
+                        val slideEvents = androidx.compose.runtime.remember {
+                            kotlinx.coroutines.channels.Channel<PlayerSlideEvent>(
+                                kotlinx.coroutines.channels.Channel.CONFLATED,
+                            )
+                        }
+                        // 单消费者处理拖动与松手。CONFLATED 合并 MOVE，不创建逐事件协程；
+                        // 松手事件也先消费尚未应用的位移，再决定回弹还是关闭。
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            for (event in slideEvents) {
+                                slideMutator.mutateWith(
+                                    slideScrollState,
+                                    priority = androidx.compose.foundation.MutatePriority.UserInput,
+                                ) {
+                                    val delta = slideScrollState.pixels
+                                    slideScrollState.pixels = 0f
+                                    if (delta != 0f) {
+                                        slide.snapTo((slide.value + delta).coerceIn(0f, 1f))
+                                    }
+                                    val velocityY = event.endVelocityY ?: return@mutateWith
+                                    if (slide.value > 0.28f || velocityY > 1500f) {
+                                        slide.animateTo(1f, tween(180, easing = Motion.Standard))
+                                        closePlayerNow()
+                                    } else {
+                                        slide.animateTo(0f, tween(220, easing = Motion.Standard))
+                                    }
+                                }
+                            }
+                        }
                         // 展开：从下沿滑入。
                         androidx.compose.runtime.LaunchedEffect(Unit) {
-                            slide.animateTo(0f, tween(280, easing = Motion.Standard))
+                            slideMutator.mutateWith(slideScrollState) {
+                                slide.animateTo(0f, tween(280, easing = Motion.Standard))
+                            }
                         }
                         // C：封面飞行一启动（playerCoverHidden）就淡出非封面内容；飞行层
                         // 在播放页之上，封面本身同帧由飞行层接管。
@@ -573,8 +615,10 @@ fun AppRoot(vm: MainViewModel) {
                         androidx.compose.runtime.SideEffect {
                             vm.playerExitRequest = {
                                 scope2.launch {
-                                    slide.animateTo(1f, tween(220, easing = Motion.Standard))
-                                    closePlayerNow()
+                                    slideMutator.mutateWith(slideScrollState) {
+                                        slide.animateTo(1f, tween(220, easing = Motion.Standard))
+                                        closePlayerNow()
+                                    }
                                 }
                             }
                         }
@@ -596,6 +640,16 @@ fun AppRoot(vm: MainViewModel) {
                                     else null
                                 vm.sleepMenu -> vm.sleepMenu = false
                                 else -> vm.requestPlayerExit()
+                            }
+                        }
+                        fun animatePlayerSlide(
+                            target: Float,
+                            durationMs: Int,
+                            closeAfter: Boolean = false,
+                        ): Job = scope2.launch {
+                            slideMutator.mutateWith(slideScrollState) {
+                                slide.animateTo(target, tween(durationMs, easing = Motion.Standard))
+                                if (closeAfter) closePlayerNow()
                             }
                         }
                         Box(
@@ -650,23 +704,12 @@ fun AppRoot(vm: MainViewModel) {
                                             }
                                             ch.consume()
                                             val h = size.height.coerceAtLeast(1)
-                                            scope2.launch {
-                                                slide.snapTo((slide.value + d / h).coerceIn(0f, 1f))
-                                            }
+                                            slideScrollState.scrollBy(d / h)
+                                            slideEvents.trySend(PlayerSlideEvent())
                                         }
                                         if (!started) return@awaitEachGesture
                                         val vy = vt.calculateVelocity().y
-                                        val v = slide.value
-                                        if (v > 0.28f || vy > 1500f) {
-                                            scope2.launch {
-                                                slide.animateTo(1f, tween(180, easing = Motion.Standard))
-                                                closePlayerNow()
-                                            }
-                                        } else {
-                                            scope2.launch {
-                                                slide.animateTo(0f, tween(220, easing = Motion.Standard))
-                                            }
-                                        }
+                                        slideEvents.trySend(PlayerSlideEvent(endVelocityY = vy))
                                     }
                                 }
                                 .graphicsLayer {
