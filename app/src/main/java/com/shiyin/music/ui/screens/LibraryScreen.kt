@@ -1620,6 +1620,7 @@ internal fun AlbumDetail(
     // 非 null = 挂在 AppRoot 的统一详情覆盖层里（阶段 2：首页 → 专辑）。
     overlay: com.shiyin.music.ui.AlbumOverlaySpec? = null,
 ) {
+    if (com.shiyin.music.BuildConfig.DEBUG) com.shiyin.music.perf.PerfCount.albumDetailComps++
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
     // 只在「外部进入」（播放页/首页）时整页长大；库内列表点进去已有共享元素过渡，
@@ -2676,7 +2677,12 @@ private fun Staggered(
     // 静止态直接渲染：错开动画层在 Idle 时若沿用入场 Animatable，元素被移出再
     // 组合（如切页后控制层恢复）会继承 0 alpha，表现为"按钮存在但看不见"。
     if (!enabled || phase == null || phase == com.shiyin.music.ui.OverlayPhase.Idle) {
-        Box(modifier) { content() }
+        Box(modifier.graphicsLayer {
+            com.shiyin.music.ui.AnimProbe.record(
+                "detail:#$index",
+                mapOf("alpha" to 1f, "rise" to 0f),
+            )
+        }) { content() }
         return
     }
     val d = Motion.FlightMs
@@ -3207,10 +3213,25 @@ internal fun ArtistDetail(
 
         // ── 2 Content: LazyColumn(透明; contentPadding top=heroH→内容恒从 heroH 交界处开始,
         //    不再因歌手名高低导致短名按钮错位); 热门 c.bg 顶部留 52dp 给按钮下半(一半写真一半内容) ──
+    val defaultBottomContentPx = with(density) { 130.dp.toPx() }
+    // 短页也要有完整的折叠行程。底部余量只在全部内容已经可见时补足：
+    // 补足后最大滚动量 = 写真高度，折叠进度仍严格由真实滚动距离驱动。
+    val bottomContentPx by androidx.compose.runtime.remember(listState, defaultBottomContentPx) {
+        androidx.compose.runtime.derivedStateOf {
+            val info = listState.layoutInfo
+            val visible = info.visibleItemsInfo
+            if (info.totalItemsCount > 0 && visible.size >= info.totalItemsCount) {
+                (info.viewportSize.height.toFloat() - visible.sumOf { it.size })
+                    .coerceAtLeast(defaultBottomContentPx)
+            } else {
+                defaultBottomContentPx
+            }
+        }
+    }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().testTag("artist_detail_list"),
-            contentPadding = PaddingValues(top = artistHeroH, bottom = 130.dp),
+            contentPadding = PaddingValues(top = artistHeroH, bottom = with(density) { bottomContentPx.toDp() }),
         ) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.bg).padding(top = 52.dp, bottom = 4.dp)) {
