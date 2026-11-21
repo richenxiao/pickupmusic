@@ -360,36 +360,26 @@ fun AgentScreen(vm: MainViewModel) {
                         }
                         vm.agentGreetingIndex
                     }
-                    // v1.3.8 欢迎空态重做(用户规格):纵向三段式,不再把 Logo 和文字
-                    // 横向拼在一起。
-                    //  - 品牌标独占视觉主体(88dp,与 agent_brand.xml 自带建议尺寸一致);
-                    //  - 下方 20dp 一句话,不重复"拾光Agent"品牌名、不加说明/宣传语;
-                    //  - 上下配重 1 : 1.3 —— 整块落在可用区约 43% 处,即"中间略偏上",
-                    //    与底部输入区形成稳定的上下层次。
+                    // 欢迎区固定为「Logo + 24dp + 两行文字槽」。上下配重 1.218 : 1
+                    // 让 Logo 中心落在可用区约 37% 处；单行也保留 64dp 文案区，
+                    // 绝不因抽到一行文案而上下移动 Logo。
                     Column(
                         Modifier.fillParentMaxHeight().fillMaxWidth().padding(horizontal = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.weight(1.218f))
                         androidx.compose.foundation.Image(
                             painter = androidx.compose.ui.res.painterResource(agentBrandRes(c.isDark)),
                             contentDescription = null,
-                            // v1.3.9: 40→56dp。参考 Claude 欢迎页层级:Logo 是点睛,
-                            // 视觉主体让位给大字号问候语。
-                            // 2026-10-23 用户："LOGO 可以调的大一点" ⇒ 56 → 76dp。
                             modifier = Modifier.size(76.dp),
                         )
-                        Spacer(Modifier.height(22.dp))
-                        // v1.3.13:问候语改为打字机呈现(用户规格)。
-                        // 文案**显式分成 1-2 行**渲染,不再靠自动折行——断点由文案决定,
-                        // 不随机型宽度乱跳;每行短到能独占一行,颜文字只落在行尾且整组不拆。
-                        // 会话内固定同一句、每会话只播一次(状态在 VM)。
+                        Spacer(Modifier.height(24.dp))
                         TypewriterGreeting(
                             lines = AGENT_GREETINGS[greetingIdx % AGENT_GREETINGS.size],
                             played = vm.agentGreetingPlayed,
                             onPlayed = { vm.agentGreetingPlayed = true },
                         )
-                        Spacer(Modifier.weight(1.3f))
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -1658,8 +1648,9 @@ private val AGENT_GREETINGS: List<List<String>> = listOf(
     listOf("听歌，还是聊聊天？", "我都在这儿。"),
 )
 
-/** 欢迎语候选字号:从大到小试,取"每一行都能独占一行"的最大值。 */
-private val GREETING_SIZES = listOf(24, 22, 20, 18, 16)
+/** 正常排版的固定字号；仅在完整文案（含颜文字）超出可用宽度时逐级回退。 */
+private val GREETING_SIZES = listOf(21, 20, 19, 18)
+private const val GREETING_KAOMOJI_START = " ("
 
 private const val GREETING_BASE_DELAY_MS = 45L
 
@@ -1680,16 +1671,15 @@ private fun greetingPauseAfter(grapheme: String): Long = when (grapheme) {
 }
 
 /**
- * 打字机欢迎语。无光标(与 [AgentReplyText] 同一决定);首字延迟 → 逐字族推进 →
- * 标点处停顿 → 新出现的末尾几个字素做极轻的 alpha 渐入。
+ * 打字机欢迎语。首字延迟、逐字族推进、标点停顿、点击补全及每会话只播一次均保持不变。
  *
- * 排版:文案**显式分行**,不靠自动折行(断点才不会随屏幕宽度乱跳);组合期用
- * TextMeasurer 逐行量宽、自动降到能一行放下的最大字号,再配 softWrap=false,
- * 彻底排除"第二行只剩一两个字""颜文字被拆到两行"这类事故。量的是**完整**文案,
- * 所以打字过程中字号不会跳。
+ * 排版始终是**完整文案**：未显示字素也参与量宽与居中，仅设为透明，
+ * 所以逐字显示不会重新测量/居中，也不会左右抖动。单行仍放在固定 64dp
+ * 文案区的第一行，Logo 与双行状态完全同位。颜文字在行尾，用次级棕色。
  *
- * [played] 为真(本会话已经播过)时直接整段呈现,不重放——切 tab、滚动回来都安静。
- * 打字期间点一下即可补全(打字机的必备出口)。
+ * 正常固定 21sp / 32sp / 0.02em。只有**完整某一行**（含颜文字）按当前字号
+ * 量出的宽度超过可用内容宽度时，才统一回退 20 → 19 → 18sp；18sp 仍不足时
+ * 该行省略，不自动折行、不拆颜文字。字号在显示前由完整文案一次确定，打字中不变化。
  */
 @Composable
 private fun TypewriterGreeting(
@@ -1726,52 +1716,63 @@ private fun TypewriterGreeting(
         onPlayed()
     }
 
-    val shownText = full.take(shown)
-
+    val measurer = rememberTextMeasurer()
+    val probe = heading(GREETING_SIZES.first())
     Column(
-        Modifier.fillMaxWidth().clickableNoRipple { skip = true },
+        Modifier.fillMaxWidth().height(64.dp).clickableNoRipple { skip = true },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 文本框宽度 = 最长行 ⇒ **整块必须由本容器居中**：容器默认是 TopStart 摆放，
-        // 少了下面这个 contentAlignment，问候语就贴在左边缘（2026-10-24 复报的"没有居中对齐"）。
-        BoxWithConstraints(
-            Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            val measurer = rememberTextMeasurer()
-            val availPx = with(LocalDensity.current) { maxWidth.toPx() }
-            // heading() 是 @Composable,只能在组合里取一次"字体模板",再在 remember 里
-            // 按字号派生——量宽循环不进组合作用域。
-            val probe = heading(GREETING_SIZES.first())
-            val size = remember(lines, availPx, probe) {
-                GREETING_SIZES.firstOrNull { s ->
-                    val st = probe.copy(fontSize = s.sp)
-                    lines.all { ln ->
-                        measurer.measure(AnnotatedString(ln), style = st).size.width.toFloat() <= availPx
+        var offset = 0
+        for (line in lines) {
+            // fillMaxWidth 提供逐行共享的屏幕中轴，而不是把文本框收到最长行。
+            BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
+                val availPx = with(LocalDensity.current) { maxWidth.toPx() }
+                val size = remember(lines, availPx, probe) {
+                    GREETING_SIZES.firstOrNull { s ->
+                        val style = probe.copy(
+                            fontSize = s.sp,
+                            lineHeight = 32.sp,
+                            letterSpacing = (s * 0.02f).sp,
+                        )
+                        lines.all { candidate ->
+                            measurer.measure(AnnotatedString(candidate), style = style, softWrap = false)
+                                .size.width.toFloat() <= availPx
+                        }
+                    } ?: GREETING_SIZES.last()
+                }
+                val style = probe.copy(
+                    fontSize = size.sp,
+                    lineHeight = 32.sp,
+                    letterSpacing = (size * 0.02f).sp,
+                )
+                val kaomojiAt = line.indexOf(GREETING_KAOMOJI_START)
+                val visibleEnd = (shown - offset).coerceIn(0, line.length)
+                val kaomojiColor = if (c.isDark) c.n500 else Color(0xFF6F604D)
+                val text = buildAnnotatedString {
+                    append(line)
+                    addStyle(SpanStyle(color = c.text), 0, if (kaomojiAt >= 0) kaomojiAt else line.length)
+                    if (kaomojiAt >= 0) {
+                        addStyle(SpanStyle(color = kaomojiColor), kaomojiAt, line.length)
                     }
-                } ?: GREETING_SIZES.last()
-            }
-            // 2026-10-23 实测反馈"欢迎语视觉上不对齐"：原先是 textAlign=Center + fillMaxWidth，
-            // **每一行各自居中**，第二行短就看着"错位"。改成把文本框收到**最长行**的宽度、
-            // 行内左对齐 —— 两行左缘对齐，是这类问候语最自然的排法。
-            // ⚠️ 2026-10-24 复报"根本没有居中对齐"：宽度一收窄，整块就必须由**容器**居中
-            // （见 BoxWithConstraints 的 contentAlignment）。当时漏了这一步 ⇒ 文本框贴左边缘。
-            val style = probe.copy(fontSize = size.sp, lineHeight = 34.sp)
-            val widestPx = remember(lines, size, availPx) {
-                lines.maxOf { measurer.measure(AnnotatedString(it), style = style).size.width }
-            }
-            Text(
-                text = shownText,
-                style = style,
-                textAlign = TextAlign.Start,
-                softWrap = false,
-                modifier = Modifier
-                    .width(with(LocalDensity.current) { widestPx.toDp() })
-                    .clearAndSetSemantics {
-                        // TalkBack 一次读完整句,不要跟着打字机一个字一个字念
-                        contentDescription = lines.joinToString(" ")
+                    // 未显示字素仍在**同一份完整文本**中参与整形、量宽与居中，
+                    // 只是不可见。绝不能把短前缀再居中——那会让已显示文字左移。
+                    if (visibleEnd < line.length) {
+                        addStyle(SpanStyle(color = Color.Transparent), visibleEnd, line.length)
+                    }
+                }
+                Text(
+                    text = text,
+                    style = style,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+                        contentDescription = line
                     },
-            )
+                )
+            }
+            offset += line.length + 1
         }
     }
 }
