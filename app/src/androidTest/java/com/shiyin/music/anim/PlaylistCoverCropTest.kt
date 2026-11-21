@@ -1,10 +1,13 @@
 package com.shiyin.music.anim
 
 import android.Manifest
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
@@ -14,6 +17,7 @@ import androidx.test.rule.GrantPermissionRule
 import com.shiyin.music.MainActivity
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.Tab
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +71,49 @@ class PlaylistCoverCropTest {
         runCatching { rule.onNodeWithText(name).performScrollTo() }
         rule.waitForIdle()
         return pick()
+    }
+
+    @Test
+    fun playlistCoverHasNoDropShadow() {
+        val v = boot()
+        Fixtures.seed(ctx, v)
+        rule.runOnUiThread { v.libChip = "pls"; v.tab = Tab.Library }
+        rule.waitForIdle()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(Fixtures.PLAYLIST_NAME).fetchSemanticsNodes().isNotEmpty()
+        }
+        val d = ctx.resources.displayMetrics.density
+        val candidates = rule.onAllNodesWithText(Fixtures.PLAYLIST_NAME).fetchSemanticsNodes().indices
+            .map { rule.onAllNodesWithText(Fixtures.PLAYLIST_NAME)[it] }
+        println("PLS_SHADOW nodes=${candidates.map { it.fetchSemanticsNode().boundsInRoot }} density=$d")
+        val row = candidates
+            .firstOrNull {
+                val r = it.fetchSemanticsNode().boundsInRoot
+                r.width > 24f && r.height > 12f &&
+                    r.left >= 0f && r.right <= 720f && r.top >= 0f && r.bottom <= 1600f
+            } ?: throw AssertionError("找不到可见歌单行，样本=0")
+        val b = row.fetchSemanticsNode().boundsInRoot
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val cy = ((b.top + b.bottom) / 2f).toInt()
+        // 行左缘 + 4dp 行内边距 = 56dp 封面左缘。
+        val coverLeft = (b.left + 4f * d).toInt()
+        fun lum(x: Int, y: Int): Int {
+            val p = bmp.getPixel(x, y)
+            return ((p shr 16 and 0xFF) * 299 + (p shr 8 and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
+        }
+        val near = ((coverLeft - 8 * d).toInt() until (coverLeft - 2 * d).toInt()).flatMap { x ->
+            ((cy - 20 * d).toInt() until (cy + 20 * d).toInt()).map { y -> lum(x, y) }
+        }
+        val far = ((coverLeft - 40 * d).toInt().coerceAtLeast(0) until
+            (coverLeft - 30 * d).toInt().coerceAtLeast(2)).flatMap { x ->
+            ((cy - 20 * d).toInt() until (cy + 20 * d).toInt()).map { y -> lum(x, y) }
+        }
+        println("PLS_SHADOW coverLeft=$coverLeft cy=$cy nearMin=${near.minOrNull()} farMin=${far.minOrNull()}")
+        assertTrue("阴影采样为空", near.isNotEmpty() && far.isNotEmpty())
+        assertTrue(
+            "歌单封面左侧仍有投影 nearMin=${near.minOrNull()} farMin=${far.minOrNull()}",
+            near.minOrNull()!! >= far.minOrNull()!! - 2,
+        )
     }
 
     @Test

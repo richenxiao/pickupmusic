@@ -163,8 +163,8 @@ fun PlaylistCover(vm: MainViewModel, pid: String, size: Dp, shape: Shape) {
     val customUri = pl?.coverUri?.takeIf { it.isNotBlank() }
     when {
         customUri != null -> PlaylistCustomCover(customUri, size, shape, fillToParent = false)
-        chosenTrack != null -> CoverArt(chosenTrack, size, shape = shape, modifier = Modifier.shadowSm(shape))
-        else -> CoverArtMosaic(tracks, size, shape = shape, modifier = Modifier.shadowSm(shape))
+        chosenTrack != null -> CoverArt(chosenTrack, size, shape = shape)
+        else -> CoverArtMosaic(tracks, size, shape = shape)
     }
 }
 
@@ -179,7 +179,7 @@ fun PlaylistCover(vm: MainViewModel, pid: String, size: Dp, shape: Shape) {
 private fun PlaylistCustomCover(uri: String, size: Dp, shape: Shape, fillToParent: Boolean) {
     val c = LocalOrganic.current
     val bmp = rememberCandidateArt(uri, size)
-    val box = if (fillToParent) Modifier.fillMaxSize() else Modifier.size(size).shadowSm(shape).clip(shape)
+    val box = if (fillToParent) Modifier.fillMaxSize() else Modifier.size(size).clip(shape)
     if (bmp != null) {
         Image(bitmap = bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = box)
     } else {
@@ -203,7 +203,6 @@ fun PlaylistCoverFill(vm: MainViewModel, pid: String, shape: Shape) {
         Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .shadowSm(shape)
             .clip(shape),
     ) {
         when {
