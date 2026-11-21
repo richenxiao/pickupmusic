@@ -4806,6 +4806,14 @@ private fun DetailOverlayHost(
                 }.first { it }
                 colorProgress.animateTo(1f, tween(d, easing = Motion.Standard))
             }
+            // 封面落地即允许返回；错开元素可继续入场，但不能再把返回锁到全部播完。
+            launch {
+                androidx.compose.runtime.snapshotFlow { com.shiyin.music.ui.Flight.t }
+                    .first { it >= 1f }
+                // 不切 Idle：未播完的错开元素保留当前值；返回时才切 Exiting。
+                vm.setDetailSurface(tab, true)
+                vm.setFlightBusy(false)
+            }
             // 其余元素最后一个（可见项约到 index 8）开始 + 0.55d 后再解除锁。
             // try/finally：中途被取消（切页/关详情）也必须释放 busy，否则之后所有点击都会被静默拒绝。
             try {
@@ -5489,11 +5497,20 @@ private fun DetailOverlayHost(
                 else 1f
             }
         }
+        // 返回交接两键不是交叉淡入淡出：目标按钮必须立即可见，旧按钮在首个有效帧让位。
+        val belowBackAlphaFn = androidx.compose.runtime.remember(newAlbumArtistFlight, promotingExit) {
+            {
+                if (promotingExit) 1f
+                else if (newAlbumArtistFlight && vm.detailStackBelow != null)
+                    1f - com.shiyin.music.ui.Flight.sub(0f, 0.25f)
+                else 1f
+            }
+        }
         val promotingBackAlphaFn = androidx.compose.runtime.remember(promotingExit) {
             { if (promotingExit) 1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f }
         }
         val artistBackAlphaFn = androidx.compose.runtime.remember(open == null) {
-            { if (open == null) 1f - com.shiyin.music.ui.Flight.sub(0f, 0.18f) else 1f }
+            { if (open == null) 0f else 1f }
         }
         // 写真压暗同样逐帧在变：λ 交给页面在绘制期求值（否则歌手页每帧随参数重组）。
         val heroScrimFn = androidx.compose.runtime.remember(visualPhase, vm.detailFastScrim) {
@@ -5554,6 +5571,8 @@ private fun DetailOverlayHost(
                             // 2026-11-19：逐帧值改走 contentAlphaFn（绘制期求值），
                             // 不再每帧在宿主组合期读时钟、把整页专辑重组合。
                             contentAlphaFn = belowContentAlphaFn,
+                            // 进入歌手页时旧返回键随源页前 25% 让位；提升返回时立刻以完整透明度露出。
+                            backAlphaFn = belowBackAlphaFn,
                             // 这一层"本来就在下面"，要么被目标页盖着、要么正被露出来：
                             // 第一帧就必须不透明原尺寸，不能播 appear 淡入（否则透出 tab 页）。
                             instantAppear = true,
