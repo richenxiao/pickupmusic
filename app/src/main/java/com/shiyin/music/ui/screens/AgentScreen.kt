@@ -1,7 +1,12 @@
 package com.shiyin.music.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -63,14 +69,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -86,8 +98,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -115,7 +134,9 @@ import com.shiyin.music.ui.components.heading
 import com.shiyin.music.ui.components.shadowMd
 import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.LocalOrganic
+import com.shiyin.music.ui.theme.Motion
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -277,6 +298,13 @@ fun AgentScreen(vm: MainViewModel) {
     val input = vm.agentDraft
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
+    var openDropdown by remember { mutableStateOf<AgentDropdown?>(null) }
+    val greetingAlpha by animateFloatAsState(
+        targetValue = if (openDropdown == AgentDropdown.Models) 0.25f else 1f,
+        animationSpec = tween(200, easing = Motion.Standard),
+        label = "agentGreetingPanelFade",
+    )
+    BackHandler(enabled = openDropdown != null) { openDropdown = null }
 
     // 打开页时刷新累计 tokens
     LaunchedEffect(Unit) { vm.refreshAgentTokens() }
@@ -332,8 +360,16 @@ fun AgentScreen(vm: MainViewModel) {
             // 不会把标题挤扁或顶偏);「新对话/历史/设置」三个圆钮收进最右的「⋮」。
             Text("拾光Agent", style = heading(22), maxLines = 1, modifier = Modifier.weight(1f))
             // 模型选择区与「⋮」是**两个独立入口**——模型切换不进更多菜单。
-            AgentModelSelector(vm)
-            AgentMoreMenu(vm)
+            AgentModelSelector(
+                vm = vm,
+                open = openDropdown == AgentDropdown.Models,
+                onOpenChange = { openDropdown = if (it) AgentDropdown.Models else null },
+            )
+            AgentMoreMenu(
+                vm = vm,
+                open = openDropdown == AgentDropdown.More,
+                onOpenChange = { openDropdown = if (it) AgentDropdown.More else null },
+            )
         }
 
         // 对话列表
@@ -364,7 +400,8 @@ fun AgentScreen(vm: MainViewModel) {
                     // 让 Logo 中心落在可用区约 37% 处；单行也保留 64dp 文案区，
                     // 绝不因抽到一行文案而上下移动 Logo。
                     Column(
-                        Modifier.fillParentMaxHeight().fillMaxWidth().padding(horizontal = 32.dp),
+                        Modifier.fillParentMaxHeight().fillMaxWidth().padding(horizontal = 32.dp)
+                            .graphicsLayer { alpha = greetingAlpha },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Spacer(Modifier.weight(1.218f))
@@ -837,6 +874,130 @@ private fun ProviderChip(text: String, selected: Boolean, active: Boolean, onCli
  * 模型下拉项:[LlmClient.listModels] 运行时 GET {baseUrl}/models 拉取;失败回退手输。
  */
 // ── v1.6 顶栏右侧:模型选择区 + 更多菜单 ──────────────────────────────────────
+private enum class AgentDropdown { Models, More }
+
+/**
+ * 带完整退场动画的顶栏 Popup。expanded=false 只把 targetState 置为 false，
+ * 等 currentState 同步为 false（退场结束）后才把 Popup 移出组合；不能直接用
+ * DropdownMenu 的条件组合，否则 expanded=false 时内容会立刻消失。
+ */
+@Composable
+private fun AgentAnimatedPopup(
+    open: Boolean,
+    onDismiss: () -> Unit,
+    anchor: LayoutCoordinates?,
+    alignEnd: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val visible = remember { MutableTransitionState(false) }
+    visible.targetState = open
+    if (!visible.currentState && !visible.targetState) return
+
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val gapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 16.dp.roundToPx() }
+    val anchorBounds = anchor?.takeIf { it.isAttached }?.boundsInWindow()
+    val provider = remember(anchorBounds, alignEnd, gapPx, marginPx, configuration) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBoundsFromPopup: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val bounds = anchorBounds
+                val x = if (bounds == null) {
+                    windowSize.width - popupContentSize.width - marginPx
+                } else if (alignEnd) {
+                    bounds.right.roundToInt() - popupContentSize.width
+                } else {
+                    bounds.left.roundToInt()
+                }.coerceIn(marginPx, (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx))
+                val top = bounds?.bottom?.roundToInt()?.plus(gapPx) ?: marginPx
+                val y = if (top + popupContentSize.height <= windowSize.height - marginPx) {
+                    top
+                } else {
+                    ((bounds?.top?.roundToInt() ?: windowSize.height) - gapPx - popupContentSize.height)
+                        .coerceAtLeast(marginPx)
+                }
+                return IntOffset(x, y)
+            }
+        }
+    }
+    val transition = rememberTransition(visible, label = "agentDropdown")
+    val scale by transition.animateFloat(
+        transitionSpec = {
+            if (false isTransitioningTo true) tween(200, easing = Motion.Standard)
+            else tween(120, easing = Motion.QuickExit)
+        },
+        label = "agentDropdownScale",
+        targetValueByState = { if (it) 1f else 0.92f },
+    )
+    val exitScale by transition.animateFloat(
+        transitionSpec = {
+            if (false isTransitioningTo true) tween(0)
+            else tween(120, easing = Motion.QuickExit)
+        },
+        label = "agentDropdownExitScale",
+        targetValueByState = { if (it) 1f else 0.96f },
+    )
+    val translateY by transition.animateFloat(
+        transitionSpec = {
+            if (false isTransitioningTo true) tween(200, easing = Motion.Standard)
+            else tween(120, easing = Motion.QuickExit)
+        },
+        label = "agentDropdownTranslate",
+        targetValueByState = { if (it) 0f else with(density) { -4.dp.toPx() } },
+    )
+    val exitTranslateY by transition.animateFloat(
+        transitionSpec = {
+            if (false isTransitioningTo true) tween(0)
+            else tween(120, easing = Motion.QuickExit)
+        },
+        label = "agentDropdownExitTranslate",
+        targetValueByState = { 0f },
+    )
+    val alpha by transition.animateFloat(
+        transitionSpec = { tween(120, easing = LinearEasing) },
+        label = "agentDropdownAlpha",
+    ) { if (it) 1f else 0f }
+    // Enter 从 .92 起；Exit 只回到 .96，二者不能用同一个末端 scale。
+    val displayScale = if (visible.targetState) scale else exitScale
+
+    Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Box(
+            Modifier.graphicsLayer {
+                this.alpha = alpha
+                scaleX = displayScale
+                scaleY = displayScale
+                translationY = if (visible.targetState) translateY else exitTranslateY
+                transformOrigin = TransformOrigin(if (alignEnd) 1f else 0f, 0f)
+                clip = true
+            },
+        ) { content() }
+    }
+}
+
+@Composable
+private fun AgentPopupSurface(
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val c = LocalOrganic.current
+    Box(
+        modifier
+            .shadow(12.dp, shape, clip = false)
+            .clip(shape)
+            .background(c.surface),
+    ) { content() }
+}
+
 /**
  * 顶栏右侧的**模型选择区**:供应商名在上、当前模型名在下,右侧下拉箭头。
  *
@@ -847,24 +1008,40 @@ private fun ProviderChip(text: String, selected: Boolean, active: Boolean, onCli
  * `setLlmProviders` 落库 ⇒ 改的是真实配置,不只是界面文字。
  */
 @Composable
-private fun AgentModelSelector(vm: MainViewModel) {
+private fun AgentModelSelector(
+    vm: MainViewModel,
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+) {
     val c = LocalOrganic.current
     val active = vm.llmProviders.firstOrNull { it.key == vm.llmActiveProvider }
-    var open by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var fetched by remember { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val scope = rememberCoroutineScope()
+    val pillWidthDp = with(LocalDensity.current) {
+        anchor?.takeIf { it.isAttached }?.size?.width?.toDp() ?: 0.dp
+    }
+    val panelWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp)
+        .let { maxOf(pillWidthDp, 240.dp).coerceAtMost(it) }
 
     /** 拉取可用模型列表——与设置页 ProviderConfigCard.fetchModels 同一逻辑与文案。 */
     fun fetch() {
         val p = active ?: return
         if (p.apiKey.isBlank()) { error = "请先填 API Key"; return }
         loading = true; error = null
+        fetched = true
         scope.launch {
             val list = LlmClient.listModels(p)
             loading = false
-            if (list.isEmpty()) error = "获取失败，请检查 Key 和网络" else models = list
+            if (list.isEmpty()) {
+                // 不清空旧 models：失败可重试，且不能让用户丢失现有可选列表。
+                error = if (models.isEmpty()) "获取失败，请检查 Key 和网络" else "获取失败，点此重试"
+            } else {
+                models = list
+            }
         }
     }
 
@@ -872,16 +1049,39 @@ private fun AgentModelSelector(vm: MainViewModel) {
     fun pick(m: String) {
         val p = active ?: return
         vm.setLlmProviders(vm.llmProviders.map { if (it.key == p.key) it.copy(model = m) else it })
+        scope.launch {
+            delay(120)
+            onOpenChange(false)
+        }
     }
 
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = tween(200, easing = Motion.Standard),
+        label = "agentModelChevron",
+    )
+    val refreshRotation = rememberInfiniteTransition(label = "agentModelRefresh").let { transition ->
+        if (loading) {
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(tween(700, easing = LinearEasing)),
+                label = "agentModelRefreshRotation",
+            ).value
+        } else 0f
+    }
     Box {
         Row(
             Modifier
+                .onGloballyPositioned { anchor = it }
                 .widthIn(max = 168.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(c.surface)
-                // 首次点开先拉一次;之后点开直接用已有列表(刷新键随时重拉)。
-                .clickable { open = true; if (models.isEmpty() && !loading) fetch() }
+                .graphicsLayer { alpha = if (vm.agentRunning) 0.5f else 1f }
+                .clickable(enabled = !vm.agentRunning) {
+                    onOpenChange(!open)
+                    if (!open && !fetched && !loading) fetch()
+                }
                 .padding(start = 12.dp, end = 9.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -892,55 +1092,123 @@ private fun AgentModelSelector(vm: MainViewModel) {
                     style = body(9.5f, FontWeight.SemiBold, c.n500),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    active?.model?.takeIf { it.isNotBlank() } ?: "未选择模型",
-                    style = body(12.5f, FontWeight.ExtraBold, c.text),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // 2026-10-27（用户："去掉 ^"）：胶囊右侧的下拉指示箭头去掉——胶囊本身就是可点按的
-            // 按钮，不再额外挂指示符。
-        }
-        androidx.compose.material3.DropdownMenu(
-            open, { open = false },
-            containerColor = c.surface,
-            // 2026-10-27（用户："下拉的框需要是圆角的，且大小调整一下——现在比配置和模型展示的
-            // 区域（胶囊）大很多，给我缩小成合适的大小"）：圆角 16dp；宽度下限 190→150、
-            // 上限 260→200。
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-            modifier = Modifier.widthIn(min = 150.dp, max = 200.dp),
-        ) {
-            // 标题行 + 最右刷新(真拉取,不是转个圈糊弄)
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("切换模型", style = body(13f, FontWeight.ExtraBold, c.text), modifier = Modifier.weight(1f))
-                Box(
-                    Modifier.size(32.dp).clip(CircleShape).clickable(enabled = !loading) { fetch() },
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.RefreshCw, 15.dp, if (loading) c.n400 else c.accent) }
-            }
-            // 加载/失败反馈沿用列表下的灰字一行(与设置页同款),不额外加装饰
-            if (loading || error != null) {
-                Text(
-                    error ?: "获取中…",
-                    style = body(10.5f, FontWeight.Normal, c.n500),
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                )
-            }
-            for (m in models) {
-                // 2026-10-27：`SourcePickerRow` 现在**零水平内边距**（为了让它贴左缘与弹窗
-                // 标题对齐），所以这里由调用方补一层 12dp——菜单项贴着下拉框边缘会显得很挤。
-                Box(Modifier.padding(horizontal = 12.dp)) {
-                    com.shiyin.music.ui.SourcePickerRow(
-                        label = m,
-                        active = active?.model == m,
-                        enabled = true,
-                        onClick = { pick(m); open = false },
+                Crossfade(
+                    targetState = active?.model?.takeIf { it.isNotBlank() } ?: "未选择模型",
+                    animationSpec = tween(150),
+                    label = "agentModelLabel",
+                ) { model ->
+                    Text(
+                        model,
+                        style = body(12.5f, FontWeight.ExtraBold, c.text),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+            OIcon(
+                Lucide.ChevronDown, 16.dp, c.text,
+                Modifier.graphicsLayer { rotationZ = chevronRotation },
+            )
+        }
+        AgentAnimatedPopup(
+            open = open,
+            onDismiss = { onOpenChange(false) },
+            anchor = anchor,
+            alignEnd = false,
+        ) {
+            AgentPopupSurface(
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.width(panelWidth)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.6f).dp),
+            ) {
+                Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().requiredHeight(44.dp).padding(start = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("切换模型", style = body(13f, FontWeight.ExtraBold, c.text), modifier = Modifier.weight(1f))
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).clickable(enabled = !loading) { fetch() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            OIcon(
+                                Lucide.RefreshCw, 20.dp, c.accent,
+                                Modifier.graphicsLayer { rotationZ = refreshRotation },
+                            )
+                        }
+                    }
+                    Column(
+                        Modifier.weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        if (loading && models.isEmpty()) {
+                            Text(
+                                "获取中…",
+                                style = body(10.5f, FontWeight.Normal, c.n500),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                        if (error != null) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !loading) { fetch() }
+                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    error ?: "",
+                                    style = body(12f, FontWeight.SemiBold, c.n600),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        for (m in models) {
+                            AgentModelRow(
+                                label = m,
+                                active = active?.model == m,
+                                onClick = { pick(m) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentModelRow(label: String, active: Boolean, onClick: () -> Unit) {
+    val c = LocalOrganic.current
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) c.a200 else Color.Transparent)
+            .clickable(onClick = onClick)
+            .requiredHeight(44.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = body(
+                15f,
+                if (active) FontWeight.Bold else FontWeight.SemiBold,
+                when {
+                    active -> if (c.isDark) c.a800 else Color(0xFF5A2808)
+                    c.isDark -> c.n700
+                    else -> Color(0xFF5C4F3E)
+                },
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (active) {
+            Spacer(Modifier.width(12.dp))
+            OIcon(
+                Lucide.Check, 18.dp,
+                if (c.isDark) c.a600 else Color(0xFFA85A25),
+            )
         }
     }
 }
@@ -951,25 +1219,61 @@ private fun AgentModelSelector(vm: MainViewModel) {
  * 保留原先"对话进行中不可点"的约束。
  */
 @Composable
-private fun AgentMoreMenu(vm: MainViewModel) {
+private fun AgentMoreMenu(
+    vm: MainViewModel,
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+) {
     val c = LocalOrganic.current
-    var open by remember { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val rotation by animateFloatAsState(
+        targetValue = if (open) 90f else 0f,
+        animationSpec = tween(200, easing = Motion.Standard),
+        label = "agentMoreRotation",
+    )
     Box {
         Box(
-            Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable { open = true },
+            Modifier.size(38.dp).onGloballyPositioned { anchor = it }
+                .clip(CircleShape).background(c.surface)
+                .clickable { onOpenChange(!open) },
             contentAlignment = Alignment.Center,
-        ) { OIcon(Lucide.MoreVertical, 18.dp, c.text) }
-        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = c.surface) {
-            MoreMenuRow(Lucide.Plus, "新建对话", enabled = !vm.agentRunning) {
-                open = false; vm.newAgentConversation()
+        ) {
+            OIcon(Lucide.MoreVertical, 18.dp, c.text, Modifier.graphicsLayer { rotationZ = rotation })
+        }
+        AgentAnimatedPopup(
+            open = open,
+            onDismiss = { onOpenChange(false) },
+            anchor = anchor,
+            alignEnd = true,
+        ) {
+            AgentPopupSurface(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.width(200.dp),
+            ) {
+                Column(Modifier.padding(vertical = 6.dp)) {
+                    MoreMenuRow(
+                        Lucide.Plus, "新建对话",
+                        enabled = !vm.agentRunning && vm.agentMessages.isNotEmpty(),
+                    ) {
+                        onOpenChange(false); vm.newAgentConversation()
+                    }
+                    MoreMenuRow(Lucide.History, "历史记录") {
+                        onOpenChange(false); vm.agentHistoryOpen = true
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                            .height(1.dp).background(if (c.isDark) c.divider else Color(0xFFD2C2A6)),
+                    )
+                    MoreMenuRow(Lucide.Settings, "设置") {
+                        onOpenChange(false); vm.openAgentSettings()
+                    }
+                }
             }
-            MoreMenuRow(Lucide.History, "历史记录") { open = false; vm.agentHistoryOpen = true }
-            MoreMenuRow(Lucide.Settings, "设置") { open = false; vm.openAgentSettings() }
         }
     }
 }
 
-/** 更多菜单的一行:图标 + 文字左对齐,行高与项目其它菜单一致。 */
+/** 更多菜单的一行：保留 48dp 点击高度；禁用只降到 40% 透明，不隐藏。 */
 @Composable
 private fun MoreMenuRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -981,17 +1285,15 @@ private fun MoreMenuRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .requiredHeight(48.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        horizontalArrangement = Arrangement.spacedBy(11.dp),
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OIcon(icon, 16.dp, if (enabled) c.n600 else c.n400)
-        Text(
-            label,
-            style = body(14f, FontWeight.SemiBold, if (enabled) c.text else c.n400),
-        )
+        OIcon(icon, 20.dp, c.text)
+        Text(label, style = body(14f, FontWeight.SemiBold, c.text))
     }
 }
 
