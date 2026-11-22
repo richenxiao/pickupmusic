@@ -212,4 +212,123 @@ class PlaylistCoverCropTest {
         }
         println("PLC 证据帧已写 animshots/plc_enter_mid.png / plc_exit_mid.png")
     }
+
+    /**
+     * 2026-11-22 用户："飞行时、落地时的歌单封面不一样"。
+     *
+     * 飞行拼图必须与静态 CoverArtMosaic 同一套槽位：
+     *  1 张 → 整幅；2 张 → 上下横带；3 张 → 上双下通带（第三张全宽下半）；
+     *  4 张 → 2×2。槽位还必须**按曲目槽位而不是按已就绪位图**分配：
+     *  旧实现把"尚未解码出来的封面"直接从列表里去掉，剩余位图顺位提前 ——
+     *  曲目相同、只是加载时序不同，拼图的排布就变了，飞行与落地自然对不上。
+     */
+    @Test
+    fun flightMosaicUsesStaticMosaicLayout() {
+        val v = boot()
+        Fixtures.seed(ctx, v)
+        val dao = com.shiyin.music.data.db.AppDatabase.get(ctx).dao()
+        kotlinx.coroutines.runBlocking {
+            dao.upsertPlaylist(
+                com.shiyin.music.data.db.PlaylistEntity(
+                    Fixtures.PLAYLIST_ID, Fixtures.PLAYLIST_NAME, 0, coverUri = "",
+                )
+            )
+            val three = v.lib().distinctBy { if (it.albumId > 0) it.albumId else -it.id }.take(3)
+            assertTrue("本用例必须有三张不同专辑，否则检测器是盲区", three.size == 3)
+            dao.clearPlaylistTracks(Fixtures.PLAYLIST_ID)
+            // 三张确定有图的专辑；纯色本地封面避免内嵌封面的异步解码干扰布局判读。
+            listOf(
+                Fixtures.coverMarkerUri(ctx), Fixtures.cover2MarkerUri(ctx), Fixtures.cover3MarkerUri(ctx),
+            ).forEachIndexed { i, uri ->
+                dao.upsertAlbumInfoOverride(
+                    com.shiyin.music.data.db.AlbumInfoOverrideEntity(albumId = three[i].albumId, coverUri = uri)
+                )
+            }
+            com.shiyin.music.ui.components.ArtCache.clearAll(ctx)
+            dao.upsertAllPlaylistTracks(three.mapIndexed { i, t ->
+                com.shiyin.music.data.db.PlaylistTrackEntity(Fixtures.PLAYLIST_ID, t.id, i.toLong())
+            })
+        }
+        rule.waitUntil(10_000) { v.playlistTracks[Fixtures.PLAYLIST_ID]?.size == 3 }
+        rule.runOnUiThread { v.libChip = "pls"; v.tab = Tab.Library }
+        rule.waitForIdle()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(Fixtures.PLAYLIST_NAME).fetchSemanticsNodes().isNotEmpty()
+        }
+        // 与静态拼图同一套去重：本用例固定三张不同专辑。
+        val seen = HashSet<Long>()
+        val distinct = v.playlistTrackList(Fixtures.PLAYLIST_ID).filter {
+            seen.add(if (it.albumId > 0) it.albumId else -it.id)
+        }.take(4)
+        assertTrue("三张不同专辑的曲目未进入歌单，样本=0", distinct.size == 3)
+
+        // 暖缓存：先开一次再关（冷缓存飞行层没有位图、不武装）。
+        val warmRow = findRow(Fixtures.PLAYLIST_NAME) ?: run { println("PLM 红：找不到歌单行"); return }
+        warmRow.performClick()
+        runCatching { rule.waitUntil(10_000) { v.openedDetail != null && !v.detailBusy } }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.requestCloseDetail() }
+        runCatching { rule.waitUntil(10_000) { v.openedDetail == null && !v.detailBusy } }
+        rule.waitForIdle()
+
+        val rec = MotionRecorder(rule, out, "PLM", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(3)
+        val row = findRow(Fixtures.PLAYLIST_NAME) ?: run { println("PLM 红：暖缓存后找不到歌单行"); rec.end(); return }
+        val enterStart = rec.frames.size
+        row.performClick()
+        var n = 0
+        while (n < 160) {
+            rec.step(1); n++
+            if (!v.detailBusy && n > 6 && v.openedDetail != null) break
+        }
+        rec.step(8)
+        val enterEnd = rec.frames.size
+
+        val rows = rec.rows.filter { it.key == "flight:tile" && it.frame in enterStart until enterEnd }
+        println("PLM 不同封面=${distinct.size} 探针行=${rows.size} ids=${distinct.map { it.id to it.albumId }}")
+        println("PLM 帧槽位样例=" + rows.groupBy { it.frame }.entries.take(3).map { (f, rs) ->
+            "$f:" + rs.joinToString("/") {
+                "s${it.values["slot"]}[${it.values["fl"]},${it.values["ft"]},${it.values["fr"]},${it.values["fb"]}]"
+            }
+        })
+        assertTrue("没有歌单拼图槽位样本，样本=0", rows.isNotEmpty())
+
+        // 期望槽位 = 静态 CoverArtMosaic 的布局（按曲目槽位分配，与位图就绪与否无关）。
+        val expect = when (distinct.size) {
+            2 -> listOf(
+                floatArrayOf(0f, 0f, 1f, .5f), floatArrayOf(0f, .5f, 1f, 1f),
+            )
+            3 -> listOf(
+                floatArrayOf(0f, 0f, .5f, .5f), floatArrayOf(.5f, 0f, 1f, .5f),
+                floatArrayOf(0f, .5f, 1f, 1f),
+            )
+            else -> listOf(
+                floatArrayOf(0f, 0f, .5f, .5f), floatArrayOf(.5f, 0f, 1f, .5f),
+                floatArrayOf(0f, .5f, .5f, 1f), floatArrayOf(.5f, .5f, 1f, 1f),
+            )
+        }
+        val mismatches = ArrayList<String>()
+        for (r in rows) {
+            val slot = r.values["slot"]?.toInt() ?: continue
+            val fl = r.values["fl"] ?: continue
+            val ft = r.values["ft"] ?: continue
+            val fr = r.values["fr"] ?: continue
+            val fb = r.values["fb"] ?: continue
+            val e = expect.getOrNull(slot)
+            val ok = e != null && abs(e[0] - fl) < 0.02f && abs(e[1] - ft) < 0.02f &&
+                abs(e[2] - fr) < 0.02f && abs(e[3] - fb) < 0.02f
+            if (!ok) mismatches += "f=${r.frame} slot=$slot 槽位=[$fl,$ft,$fr,$fb]"
+        }
+        println("PLM 违例=${mismatches.size}/${rows.size} ${mismatches.take(6)}")
+        assertTrue(
+            "飞行拼图槽位与静态 CoverArtMosaic 不一致：${mismatches.size}/${rows.size} 违例\n" +
+                mismatches.take(8).joinToString("\n"),
+            mismatches.isEmpty(),
+        )
+        rec.end()
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+        rule.mainClock.autoAdvance = true
+    }
 }

@@ -86,6 +86,12 @@ object Fixtures {
         return Uri.fromFile(f).toString()
     }
 
+    fun coverMarkerUri(ctx: Context): String = solidPng(ctx, "cover", COVER)
+
+    fun cover2MarkerUri(ctx: Context): String = solidPng(ctx, "cover2", COVER2)
+
+    fun cover3MarkerUri(ctx: Context): String = solidPng(ctx, "cover3", ARTIST2)
+
     /**
      * 需要在 Activity 起来之后调用（要先从 VM 拿真实曲目）。写完让 ArtCache 失效，
      * 否则 UI 可能沿用已经加载过的旧图。

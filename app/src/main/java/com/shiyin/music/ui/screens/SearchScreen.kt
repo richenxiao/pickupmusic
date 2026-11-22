@@ -308,7 +308,7 @@ fun SearchScreen(
                                         modifier = Modifier.flySrcCover(vm, albumFlight)
                                         .shadowSm(RoundedCornerShape(8.dp)),
                                 )
-                                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f).flySrcRowText(vm, albumFlight)) {
                                     Text(
                                         h.first.album,
                                         style = body(14f, FontWeight.Bold, c.text),
@@ -346,7 +346,7 @@ fun SearchScreen(
                                         )
                                     }
                                 }
-                                OIcon(Lucide.ChevronRight, 16.dp, c.n400)
+                                OIcon(Lucide.ChevronRight, 16.dp, c.n400, modifier = Modifier.flySrcRowText(vm, albumFlight))
                             }
                         }
                     }
@@ -403,7 +403,7 @@ fun SearchScreen(
                             modifier = Modifier.flySrcCover(vm, resultAlbumFlight)
                                 .shadowSm(RoundedCornerShape(8.dp)),
                         )
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).flySrcRowText(vm, resultAlbumFlight)) {
                             Text(
                                 albumAnnotated,
                                 style = body(15f, FontWeight.Bold, c.text),
@@ -439,7 +439,10 @@ fun SearchScreen(
                                 )
                             }
                         }
-                        OIcon(Lucide.ChevronRight, 17.dp, c.n400)
+                        OIcon(
+                            Lucide.ChevronRight, 17.dp, c.n400,
+                            modifier = Modifier.flySrcRowText(vm, resultAlbumFlight),
+                        )
                     }
                 } else {
                     // v1.2.0 #5: 单曲行只显歌手名（去 folder）
@@ -551,6 +554,21 @@ private fun Modifier.flySrcArtist(vm: MainViewModel, flightKey: String, fontSize
         val b = coords.boundsInRoot()
         val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, fontSize)
         if (vm.srcArtistAnchors[flightKey] != a) vm.srcArtistAnchors[flightKey] = a
+    }
+
+/** 搜索专辑行文字：与飞行的专辑名同帧交接，副标题和箭头不得提前出现。 */
+private fun Modifier.flySrcRowText(vm: MainViewModel, flightKey: String): Modifier =
+    this.graphicsLayer {
+        val early = com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_SEARCH_ROW_EARLY)
+        alpha = if (!early && vm.detailTextHiddenKey == flightKey) 0f else 1f
+        com.shiyin.music.ui.AnimProbe.record(
+            "search:row-text",
+            mapOf(
+                "alpha" to alpha,
+                "hidden" to if (vm.detailTextHiddenKey == flightKey) 1f else 0f,
+            ),
+            text = flightKey,
+        )
     }
 
 @Composable

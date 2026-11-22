@@ -141,6 +141,15 @@ object AnimProbe {
      */
     const val INJ_SLOW_READY = 1 shl 13
 
+    /** 搜索专辑行文字跳过隐藏：用于证明检测的是实际 alpha，而非只读 VM key。 */
+    const val INJ_SEARCH_ROW_EARLY = 1 shl 14
+
+    /** 档位首帧强制从第 0 档滑向当前档：自检截图检测器是否真能看到滚动。 */
+    const val INJ_SEGMENT_FROM_ZERO = 1 shl 15
+
+    /** 菜单仍按目标页瞬切，不回显旧页：证明前后页交接检测器能抓旧缺陷。 */
+    const val INJ_MENU_INSTANT = 1 shl 16
+
     fun has(mask: Int): Boolean = injection and mask != 0
 }
 

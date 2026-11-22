@@ -1795,9 +1795,18 @@ fun IconBlockRow(
         val gap = 14.dp
         val segW = (maxWidth - gap * (count - 1)) / count
         val segPx = with(LocalDensity.current) { (segW + gap).toPx() }
-        val thumb = remember { Animatable(0f) }
-        // 190ms、无回弹 —— 与设置页分段控件 tween(190) 同一手感
-        LaunchedEffect(selectedIndex, segPx) { thumb.animateTo(selectedIndex * segPx, tween(190)) }
+        var thumbReady by remember { mutableStateOf(false) }
+        val thumb = remember { Animatable(if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_SEGMENT_FROM_ZERO)) 0f else selectedIndex * segPx) }
+        LaunchedEffect(selectedIndex, segPx) {
+            if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_SEGMENT_FROM_ZERO)) {
+                thumb.animateTo(selectedIndex * segPx, tween(190))
+            } else if (!thumbReady) {
+                thumb.snapTo(selectedIndex * segPx)
+                thumbReady = true
+            } else {
+                thumb.animateTo(selectedIndex * segPx, tween(190))
+            }
+        }
 
         // ① 橙块层（在方框之下）
         // ⚠️ 2026-10-21 修：原来想做"上下各溢出 3dp"，用 `height+6dp` + `offset(y=-3dp)`，
@@ -1861,11 +1870,21 @@ fun ThreeStopSegmentedControl(
         val segPx = constraints.maxWidth.toFloat() / n
         // 拖动中的指示器左缘(null = 未拖动,指示器由动画控制)。
         var dragX by remember { mutableStateOf<Float?>(null) }
-        val thumb = remember { Animatable(0f) }
+        var thumbReady by remember { mutableStateOf(false) }
+        val thumb = remember { Animatable(if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_SEGMENT_FROM_ZERO)) 0f else selectedIndex * segPx) }
         val scope = rememberCoroutineScope()
-        // 非拖动时:平滑滑到选中档——"看起来像滑块在滑动"就是这一段。
+        // 首帧直接显示当前档；只有后续切档/尺寸变化才滑动。
         LaunchedEffect(selectedIndex, segPx) {
-            if (dragX == null) thumb.animateTo(selectedIndex * segPx, tween(190))
+            if (dragX == null) {
+                if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_SEGMENT_FROM_ZERO)) {
+                    thumb.animateTo(selectedIndex * segPx, tween(190))
+                } else if (!thumbReady) {
+                    thumb.snapTo(selectedIndex * segPx)
+                    thumbReady = true
+                } else {
+                    thumb.animateTo(selectedIndex * segPx, tween(190))
+                }
+            }
         }
         // 指示器:写在 graphicsLayer 里延迟读值,拖动逐帧只重画这一层、零重组。
         Box(

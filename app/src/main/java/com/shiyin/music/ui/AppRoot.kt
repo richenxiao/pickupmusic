@@ -2059,6 +2059,12 @@ private val MENU_MIN_HEIGHT = 268.dp
 /** 面板高度上限（占屏幕高度比例）—— 用户定 60%。 */
 private const val MENU_MAX_HEIGHT_FRACTION = 0.6f
 
+private fun playerMenuDepth(view: String): Int = when (view) {
+    "root" -> 0
+    "timer-custom" -> 2
+    else -> 1
+}
+
 /**
  * P2-D：面板内容**底部留白** —— 需求要求"任何可点击控件不得位于屏幕底部内（导航栏高度 + 72dp）"。
  * 导航栏那一段由 `navigationBarsPadding()` 负责，这里再补 72dp。
@@ -2070,41 +2076,42 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
     val c = LocalOrganic.current
     val track = vm.trackById(vm.player.currentId)
     if (track == null) return
-    // 2026-10-22 用户："播放页编辑点进播放速度/升降 Key/伴唱等子页时，退出没有对应的
-    // 动画，很不自然，加一个自然的过渡动画" → 初版做了 56dp 位移 + 明显淡入，
-    // 实测反馈"不太自然，喧宾夺主" ⇒ **收轻**：位移 16dp、160ms、淡入只到 0.85，
-    // 只当一个"换页了"的暗示，不抢内容。
-    val menuDepth = when (vm.pMenuView) {
-        null, "root" -> 0
-        "timer-custom" -> 2
-        else -> 1
-    }
-    val navShift = remember { androidx.compose.animation.core.Animatable(0f) }
-    var lastMenuDepth by remember { mutableIntStateOf(menuDepth) }
-    androidx.compose.runtime.LaunchedEffect(menuDepth) {
-        if (menuDepth != lastMenuDepth) {
-            val dir = if (menuDepth > lastMenuDepth) 1f else -1f
-            lastMenuDepth = menuDepth
-            navShift.snapTo(dir * 16f)
-            navShift.animateTo(
-                0f,
-                androidx.compose.animation.core.tween(
-                    160,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
-                ),
+    // 进入/返回共用同一段 180ms 交接：旧页保留并轻移淡出，新页从另一侧接入；
+    // 尺寸由 AnimatedContent 同一条时间线连续插值，避免旧页瞬撤 + 新页单独平移的顿挫。
+    androidx.compose.animation.AnimatedContent(
+        targetState = vm.pMenuView ?: "root",
+        modifier = Modifier
+            .navigationBarsPadding()
+            .padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = MENU_BOTTOM_SAFE_DP),
+        transitionSpec = {
+            val early = com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_MENU_INSTANT)
+            if (early) {
+                androidx.compose.animation.EnterTransition.None togetherWith
+                    androidx.compose.animation.ExitTransition.None
+            } else {
+                val enter = playerMenuDepth(initialState) < playerMenuDepth(targetState)
+            val easing = androidx.compose.animation.core.FastOutSlowInEasing
+            val fade = androidx.compose.animation.core.tween<Float>(180, easing = easing)
+            val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(
+                180, easing = easing,
             )
+            (androidx.compose.animation.fadeIn(fade) +
+                androidx.compose.animation.slideInHorizontally(slide) { width -> if (enter) width / 12 else -width / 12 })
+                .togetherWith(
+                    androidx.compose.animation.fadeOut(fade) +
+                        androidx.compose.animation.slideOutHorizontally(slide) { width -> if (enter) -width / 12 else width / 12 },
+                )
+                .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ ->
+                    androidx.compose.animation.core.tween(180, easing = easing)
+                })
         }
-    }
-    Column(
-        Modifier.navigationBarsPadding().padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = MENU_BOTTOM_SAFE_DP)
-            .graphicsLayer {
-                translationX = navShift.value
-                // 位移越大越透明；最大 16dp ⇒ 最淡也就 0.85，只做轻微提示
-                alpha = (1f - kotlin.math.abs(navShift.value) / 108f).coerceIn(0.85f, 1f)
-            },
-    ) {
-            if (vm.pMenuView != "timer" && vm.pMenuView != "timer-custom" &&
-                vm.pMenuView != "speed" && vm.pMenuView != "key" && vm.pMenuView != "karaoke") {
+        },
+        contentKey = { it },
+        label = "player-menu-page",
+    ) { menuView ->
+        Column(Modifier.fillMaxWidth()) {
+            if (menuView != "timer" && menuView != "timer-custom" &&
+                menuView != "speed" && menuView != "key" && menuView != "karaoke") {
                 SheetSongHeader(track)
                 SheetActionRow(Lucide.ListPlus, "保存到歌单") {
                     vm.pMenuView = null
@@ -2201,7 +2208,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     vm.pMenuView = null
                     vm.requestTrash(listOf(track.id))
                 }
-            } else if (vm.pMenuView == "timer-custom") {
+            } else if (menuView == "timer-custom") {
                 // v5.2: custom duration — hours + minutes sliders, defaults 0h 30m.
                 var h by remember { mutableFloatStateOf(0f) }
                 var m by remember { mutableFloatStateOf(30f) }
@@ -2281,7 +2288,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                             .padding(horizontal = 10.dp, vertical = 12.dp),
                     )
                 }
-            } else if (vm.pMenuView == "timer") {
+            } else if (menuView == "timer") {
                 // timer subview
                 Column {
                     Row(
@@ -2353,7 +2360,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                             .padding(horizontal = 10.dp, vertical = 12.dp),
                     )
                 }
-            } else if (vm.pMenuView == "speed") {
+            } else if (menuView == "speed") {
                 // v2: 播放速度调节 — 0.05 步进滑块 + 自定义输入 + 复古/现代模式
                 Column {
                     // 返回键：只用图标，不用文字
@@ -2508,7 +2515,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     // v1.5.0：升降 Key **已移到它自己的子页**（定稿 要求独立），
                     // 这里不再重复放一份。
                 }
-            } else if (vm.pMenuView == "key") {
+            } else if (menuView == "key") {
                 // v1.5.0 升降 Key —— **独立子页**（定稿 要求与"播放速度"分开）
                 Column {
                     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2536,10 +2543,11 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     )
                     KeyShiftRow(vm, c)
                 }
-            } else if (vm.pMenuView == "karaoke") {
+            } else if (menuView == "karaoke") {
                 KaraokeMixPanel(vm)
             }
         }
+    }
 }
 
 // ── v1.6/v1.7 play queue sheet ─────────────────────────────────────────────
@@ -5280,7 +5288,7 @@ private fun DetailOverlayHost(
             vm.artistImage(current.id).ifBlank { null }, 360.dp,
         )
     } else null
-    // 歌单：与列表/详情同一套拼图规则（最多 4 张不同专辑、1–2 张竖切、3–4 张 2×2）。
+    // 歌单：与 CoverArtMosaic 同一套槽位（最多 4 张不同专辑）。
     val flyPlTracks = if (current.type == com.shiyin.music.ui.DetailType.Playlist) {
         remember(current.id, vm.playlistTracks[current.id]) {
             val seen = HashSet<Long>()
@@ -5323,18 +5331,28 @@ private fun DetailOverlayHost(
                 } else if (flyChosenArt != null) {
                     listOf(flyChosenArt to FULL)
                 } else {
-                    val four = listOf(
-                        flyA0 to androidx.compose.ui.geometry.Rect(0f, 0f, .5f, .5f),
-                        flyA1 to androidx.compose.ui.geometry.Rect(.5f, 0f, 1f, .5f),
-                        flyA2 to androidx.compose.ui.geometry.Rect(0f, .5f, .5f, 1f),
-                        flyA3 to androidx.compose.ui.geometry.Rect(.5f, .5f, 1f, 1f),
-                    )
-                    val present = four.mapNotNull { (b, r) -> b?.let { it to r } }
-                    if (present.size >= 3) present
-                    else present.mapIndexed { i, (b, _) ->
-                        b to androidx.compose.ui.geometry.Rect(
-                            0f, i.toFloat() / present.size, 1f, (i + 1).toFloat() / present.size,
+                    val slots = when (flyPlTracks.size) {
+                        1 -> listOf(FULL)
+                        2 -> listOf(
+                            androidx.compose.ui.geometry.Rect(0f, 0f, 1f, .5f),
+                            androidx.compose.ui.geometry.Rect(0f, .5f, 1f, 1f),
                         )
+                        3 -> listOf(
+                            androidx.compose.ui.geometry.Rect(0f, 0f, .5f, .5f),
+                            androidx.compose.ui.geometry.Rect(.5f, 0f, 1f, .5f),
+                            androidx.compose.ui.geometry.Rect(0f, .5f, 1f, 1f),
+                        )
+                        else -> listOf(
+                            androidx.compose.ui.geometry.Rect(0f, 0f, .5f, .5f),
+                            androidx.compose.ui.geometry.Rect(.5f, 0f, 1f, .5f),
+                            androidx.compose.ui.geometry.Rect(0f, .5f, .5f, 1f),
+                            androidx.compose.ui.geometry.Rect(.5f, .5f, 1f, 1f),
+                        )
+                    }
+                    // 未解码的封面只留空，不能把后面的封面顺位提前：槽位始终属于曲目，
+                    // 与静态 CoverArtMosaic 一样由曲目数决定，而不是由已就绪位图数决定。
+                    listOf(flyA0, flyA1, flyA2, flyA3).mapIndexedNotNull { i, art ->
+                        art?.let { it to slots[i] }
                     }
                 }
             }
@@ -6164,12 +6182,19 @@ private fun DetailOverlayHost(
                                     if (com.shiyin.music.ui.AnimProbe.enabled && flyTiles.size > 1) {
                                         // 歌单拼图裁切口径探针：槽位宽高比 vs 裁切后宽高比
                                         // 必须逐帧一致（不等 = 拉伸压扁）。
+                                        // 2026-11-22：再记槽位**分数坐标** —— 飞行拼图的布局必须与
+                                        // 静态 CoverArtMosaic 同一套（1 张整幅 / 2 张上下横带 /
+                                        // 3 张上双下通带 / 4 张 2×2），否则用户看到"飞行与落地不一样"。
                                         com.shiyin.music.ui.AnimProbe.record(
                                             "flight:tile",
                                             mapOf(
                                                 "slotAspect" to slotAspect,
                                                 "cropAspect" to (cropW.toFloat() / cropH.toFloat()),
                                                 "slotW" to slotW, "slotH" to slotH,
+                                                "n" to flyTiles.size.toFloat(),
+                                                "slot" to flyTiles.indexOfFirst { it.second == frac }.toFloat(),
+                                                "fl" to frac.left, "ft" to frac.top,
+                                                "fr" to frac.right, "fb" to frac.bottom,
                                             ),
                                         )
                                     }
