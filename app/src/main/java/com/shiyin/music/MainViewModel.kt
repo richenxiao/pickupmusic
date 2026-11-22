@@ -2860,18 +2860,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var permGranted = false
 
+    private var silentScanJob: Job? = null
+
     fun onPermissionGranted() {
         hasMediaPermission = true
         permGranted = true
-        if (!settingsLoaded) return // dispatched once settings arrive
+        // 缓存恢复不等 DataStore 首帧；设置到达后再完成扫描状态与队列同步。
+        if (!settingsLoaded) {
+            restoreCachedLibrary()
+            return
+        }
         handlePermission()
+    }
+
+    private fun restoreCachedLibrary() {
+        if (isOnboarding || tracksRaw.isNotEmpty() || silentScanJob?.isActive == true) return
+        silentScanJob = viewModelScope.launch(Dispatchers.IO) {
+            val cached = if (trackCache.readSignature() != null) trackCache.read() else null
+            if (!cached.isNullOrEmpty()) {
+                withContext(Dispatchers.Main) {
+                    tracksRaw = cached
+                    knownFolders = cached.map { it.folder }.toSet()
+                }
+            }
+            // 与设置回调汇合于同一个扫描任务，避免重复查库与重复刷新队列。
+            verifyLibraryAfterCachedRestore()
+        }
+    }
+
+    private suspend fun verifyLibraryAfterCachedRestore() {
+        val newSig = try { com.shiyin.music.data.MediaScanner.signature(getApplication()) } catch (_: Exception) { "0|0" }
+        val cachedSig = trackCache.readSignature()
+        val sigMissed = cachedSig == null || cachedSig != newSig
+        if (!sigMissed) return
+        val result = com.shiyin.music.data.MediaScanner.scan(getApplication(), paced = false)
+        trackCache.write(result)
+        trackCache.writeSignature(newSig)
+        withContext(Dispatchers.Main) { adoptVerifiedLibrary(result) }
     }
 
     private fun handlePermission() {
         if (isOnboarding) {
             if (obStage == ObStage.Perm) startScan()
-        } else if (tracksRaw.isEmpty()) {
-            rescanSilently()
+        } else if (silentScanJob?.isActive != true) {
+            // 启动缓存恢复已在后台核对时不重复扫描；手动扫描仍需能刷新现有列表。
+            rescanSilently(force = tracksRaw.isNotEmpty())
         }
     }
 
@@ -6024,11 +6057,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { adoptScanResult(refreshed) }
     }
 
-    fun rescanSilently() {
-        viewModelScope.launch {
-            // v1.2.0 阶段二：增量扫描。先查 MediaStore 轻量签名（count + max date_added），
-            // 与上次相同 → 库无增删 → 复用持久化的 tracksRaw，跳过全量 scan 的逐行 Track 构造。
-            // 不同 → 全量 scan + 落盘新缓存 + 更新签名。签名查询只取 2 列不构造 Track，远快于全量。
+    fun rescanSilently(force: Boolean = false) {
+        if (!force && silentScanJob?.isActive == true) return
+        silentScanJob = viewModelScope.launch(Dispatchers.IO) {
+            // 缓存先恢复：主页文字和已缓存封面不等 MediaStore 签名/完整扫描。
+            if (tracksRaw.isEmpty() || !settingsLoaded) {
+                val cached = if (trackCache.readSignature() != null) trackCache.read() else null
+                if (!cached.isNullOrEmpty() && tracksRaw.isEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        tracksRaw = cached
+                        knownFolders = cached.map { it.folder }.toSet()
+                    }
+                }
+            }
             val newSig = try { com.shiyin.music.data.MediaScanner.signature(getApplication()) } catch (_: Exception) { "0|0" }
             val cachedSig = trackCache.readSignature()
             // v1.5.0 B2①：签名命中＝库无增删 → 复用缓存，并跳过随后的后台 forceReindex。
@@ -6050,16 +6091,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 android.util.Log.d("ScanTrace", "incremental MISS full scan sig=$newSig cached=$cachedSig tracks=${r.size}")
                 trackCache.write(r); trackCache.writeSignature(newSig); r
             }
-            tracksRaw = result
-            knownFolders = result.map { it.folder }.toSet()
-            ensureArtistEntities(result)
-            detectNewAlbums(result)
-            // v5.2 Bug2: see comment in startScan() — same gate applies to the
-            // cold-start silent rescan path.
-            if (!firstScanDone) {
-                viewModelScope.launch { settingsStore.setFirstScanDone(true) }
-            }
-            resyncQueue()
+            withContext(Dispatchers.Main) { adoptVerifiedLibrary(result) }
             // v4.3 perf: after the UI has its songs, kick a background re-index so new files
             // added since last run surface on the *next* cold start (cheap post-hoc, off the
             // critical path). Fire-and-forget — never blocks the list.
@@ -6073,7 +6105,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     try { com.shiyin.music.data.MediaScanner.forceReindex(getApplication(), knownFolders) } catch (_: Exception) { }
                 }
             }
+            silentScanJob = null
         }
+    }
+
+    private fun adoptVerifiedLibrary(result: List<Track>) {
+        tracksRaw = result
+        knownFolders = result.map { it.folder }.toSet()
+        ensureArtistEntities(result)
+        detectNewAlbums(result)
+        if (!firstScanDone) viewModelScope.launch { settingsStore.setFirstScanDone(true) }
+        resyncQueue()
     }
 
     fun finishScan() {

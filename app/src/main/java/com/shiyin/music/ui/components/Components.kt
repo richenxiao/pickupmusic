@@ -1223,6 +1223,14 @@ fun CoverArt(
                 fadeAlpha.animateTo(1f, tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                 prevArt = null
             }
+            // 首张封面从空到有时短淡入；缓存命中首帧保持不透明，不额外等待或闪骨架。
+            lastArt == null && target !== art -> {
+                lastArt = target
+                lastAlbumId = track?.albumId ?: Long.MIN_VALUE
+                flipRot.snapTo(0f)
+                fadeAlpha.snapTo(0f)
+                fadeAlpha.animateTo(1f, tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            }
             else -> {
                 lastArt = target
                 lastAlbumId = track?.albumId ?: Long.MIN_VALUE

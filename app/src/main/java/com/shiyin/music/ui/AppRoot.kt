@@ -4714,9 +4714,13 @@ private fun DetailOverlayHost(
             // 只对**压栈**路径（详情叠详情，E12 那条）等就绪。列表入口（首页/音乐库/搜索）
             // 的锚点在点击帧就已登记，本来就没有"没就绪"这一态；给它们加等待等于凭空多几帧
             // —— 任务书要求"点击后第 1 帧就起飞"，所以这里必须圈死在压栈路径上。
+            // 只飞歌手名的入口没有封面源，写真会由目标页自行淡入；不为它不参与的元素白等。
+            val nameOnlyArtistEntry = target.type == com.shiyin.music.ui.DetailType.Artist &&
+                (target.flightKey.startsWith("album-artist-") ||
+                    target.flightKey.startsWith("player-artist-"))
             while (vm.detailStackBelow != null && waitedMs < capMs &&
                 vm.openedDetail?.flightKey == target.flightKey &&
-                (m22Hold > 0 || tgtCover == null || tgtTitle == null)
+                (m22Hold > 0 || (!nameOnlyArtistEntry && tgtCover == null) || tgtTitle == null)
             ) {
                 awaitMs(16)
                 waitedMs += 16

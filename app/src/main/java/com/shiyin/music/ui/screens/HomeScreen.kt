@@ -379,35 +379,12 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
             // 不实时重排，避免退出专辑页时封面飞向新位置。
             vm.homeRecentIds.mapNotNull { vm.trackById(it) }
         }
-        // 2026-10-22 用户："冷启动时首页是 空 → 无封面模块 → 有封面模块，有点卡顿；
-        // 想一进首页就是加载完成的界面"。
-        // 做法：① 曲库还没读出来（tracksRaw 为空）时先画**骨架**（同布局灰块），
-        //       不显示半成品；② 数据到了先**预载封面**（最多等 300ms，本地封面秒回、
-        //       网络封面不阻塞），封面就绪后一次性显示完整内容 —— 三段闪烁变成一次成型。
+        // 缓存数据一到就显示；各封面独立从内存/磁盘渐进出现，不再等整组预载。
         val coldStarting = vm.tracksRaw.isEmpty()
-        var coversReady by remember { mutableStateOf(false) }
-        // 2026-10-23（外部复核发现）：预载-再显示只该发生在**冷启动那一次**。
-        // 旧写法在 recentEntries 每次变化时都 coversReady=false → 听完一首歌回到首页，
-        // 整块「最近播放」又闪一次骨架（用户要的是"进来就是加载完成"，不是每次刷新都闪）。
-        var firstLoadDone by remember { mutableStateOf(false) }
-        androidx.compose.runtime.LaunchedEffect(coldStarting, recentEntries.take(8).map { it.id }) {
-            if (coldStarting) { coversReady = false; return@LaunchedEffect }
-            if (firstLoadDone) { coversReady = true; return@LaunchedEffect }
-            val items = recentEntries.take(8)
-            if (items.isEmpty()) { coversReady = true; firstLoadDone = true; return@LaunchedEffect }
-            coversReady = false
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                kotlinx.coroutines.withTimeoutOrNull(300) {
-                    items.forEach { t -> runCatching { com.shiyin.music.ui.components.ArtCache.load(context, t, 212) } }
-                }
-            }
-            coversReady = true
-            firstLoadDone = true
-        }
-        if (coldStarting || (recentEntries.isNotEmpty() && !firstLoadDone && !coversReady)) {
+        if (coldStarting) {
             HomeSectionSkeleton("最近播放")
         }
-        if (recentEntries.isNotEmpty() && !coldStarting && coversReady) {
+        if (recentEntries.isNotEmpty() && !coldStarting) {
             // Group by albumKey, dedupe albums, preserve most-recent-play order
             val albumGroups = LinkedHashMap<String, MutableList<Track>>()
             val singles = ArrayList<Track>()
@@ -538,32 +515,9 @@ private fun DailyRecommendSection(vm: MainViewModel, sharedScope: androidx.compo
             }
         }
     }
-    // 冷启动：与「最近播放」同一策略 —— 曲库未读出先给骨架，读出后先预载封面再显示，
-    // 避免"空 → 无封面 → 有封面"三段跳变（2026-10-22 实测反馈）。
-    var coversReady by remember { mutableStateOf(false) }
-    // 同「最近播放」：预载-再显示只在冷启动那一次，之后 picks 变化不再闪骨架。
-    var firstLoadDone by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(picks.map { it.first }) {
-        if (firstLoadDone) { coversReady = true; return@LaunchedEffect }
-        coversReady = false
-        if (picks.isNotEmpty()) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                kotlinx.coroutines.withTimeoutOrNull(300) {
-                    picks.forEach { (_, t) ->
-                        runCatching { com.shiyin.music.ui.components.ArtCache.load(context, t, 212) }
-                    }
-                }
-            }
-        }
-        coversReady = true
-        firstLoadDone = true
-    }
+    // 推荐位与最近播放同策略：内容先出，封面各自自然淡入。
     if (picks.isEmpty()) {
         if (vm.tracksRaw.isEmpty()) HomeSectionSkeleton("每日推荐")
-        return
-    }
-    if (!firstLoadDone && !coversReady) {
-        HomeSectionSkeleton("每日推荐")
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

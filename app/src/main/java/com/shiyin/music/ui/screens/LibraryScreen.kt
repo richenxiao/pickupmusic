@@ -2941,13 +2941,11 @@ internal fun ArtistDetail(
     }
     val artistIdx = vm.artistsMap().keys.indexOf(name)
     val (bg, fg) = coverPalette(artistIdx + 1)
-    val albums = vm.albumsMap().entries.filter { entry ->
-        // v1.2.0 #6: Spotify 式归属——专辑只算「专辑位歌手」(首曲 artist split)含该歌手的；
-        // 仅在某首 feat 曲出现、但专辑歌手位没他名字的,不算他的专辑(只是参与,不算作品)。
-        // 合作专辑首曲 "A, B" split 后两者都算;周杰伦专辑首曲=周杰伦,feat 曲不影响归属。
-        // 2026-10-28：归属判据改为 vm.albumArtistSet —— 原先拿**第 1 首**的原始作者串
-        // 拆分去判，只客串一首的 feat 歌手会被算成这张专辑的"作品"（用户实测）。
-        vm.albumArtistSet(entry.value).contains(name)
+    val albums = androidx.compose.runtime.remember(vm.lib(), name) {
+        vm.albumsMap().entries.filter { entry ->
+            // 专辑归属与艺术家列表保持同一口径；不在滚动重组中重扫整个曲库。
+            vm.albumArtistSet(entry.value).contains(name)
+        }
     }
     // v1.3.3 返回恢复:局部状态改 VM 快照初值 + onDispose 写回——下钻专辑再返回时
     // 恢复展开/滚动位;完整退出歌手页由 RootBackHandler 清快照(clearArtistUiState),
@@ -3033,9 +3031,11 @@ internal fun ArtistDetail(
     //     单首/无专辑(不能滚)actualMaxScroll=0 → 恒 0 停展开位(无瞬移)
     val rawScrolled by remember {
         derivedStateOf {
-            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            val info = listState.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull()
             when {
-                first != null && first.index == 0 -> (-first.offset.toFloat()).coerceAtLeast(0f)
+                first != null && first.index == 0 ->
+                    artistScrolledPx(first.offset, info.beforeContentPadding)
                 listState.firstVisibleItemIndex > 0 -> heroMaxPx
                 else -> 0f
             }
@@ -3227,9 +3227,10 @@ internal fun ArtistDetail(
             }
         }
     }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().testTag("artist_detail_list"),
+    // 热门/专辑/底部留白都属于同一张内容上卷纸，不能滚动到中途露出页面底色。
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().background(c.bg).testTag("artist_detail_list"),
             contentPadding = PaddingValues(top = artistHeroH, bottom = with(density) { bottomContentPx.toDp() }),
         ) {
             item {
@@ -3242,7 +3243,9 @@ internal fun ArtistDetail(
                     }
                     // v1.2.0 #6: 歌曲按热度(播放次数)排序,不按识别早晚
                     // v22: 热度口径 —— intro/outro 这类 ≤60s 的过渡曲不计入排序
-                    val sortedTracks = artistTracks.sortedByDescending { vm.heatCountFor(it.id) }
+                    val sortedTracks = androidx.compose.runtime.remember(artistTracks, vm.playCounts, vm.albumPlayCounts) {
+                        artistTracks.sortedByDescending { vm.heatCountFor(it.id) }
+                    }
                     val displayTracks = if (sortedTracks.size > songCap) sortedTracks.take(songCap) else sortedTracks
                     displayTracks.forEachIndexed { i, t ->
                         Staggered(
@@ -3478,7 +3481,14 @@ internal fun ArtistDetail(
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.30f))
                 ) {}
-                OIcon(Lucide.ChevronLeft, 24.dp, androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress))
+                OIcon(Lucide.ChevronLeft, 24.dp, c.text,
+                    modifier = Modifier.drawWithContent {
+                        drawContent()
+                        drawRect(
+                            androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn,
+                        )
+                    })
             }
             }
         }
@@ -3525,7 +3535,11 @@ internal fun ArtistDetail(
             // 从窄源飞来）全程只见前缀，落地才整名复现（用户 2026-11-14 录屏 V1-4）。
             val artistTitleFly = overlay?.titleFly
             val artistTitlePrefixLen = artistTitleFly?.prefixLen?.coerceIn(0, name.length) ?: 0
-            val artistTitleBaseColor = androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress)
+            val artistTitleBaseColor = androidx.compose.runtime.remember {
+                androidx.compose.runtime.derivedStateOf {
+                    androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress)
+                }
+            }
             // 歌手页离开组合 ⇒ 注销 hero 锚点（返回飞行只认当前可见页面上的锚点）。
             // 按实例归属：只有自己登记的那一份才删（见 Album 同名注释）。
             val heroAnchorOwner = remember { Any() }
@@ -3550,12 +3564,12 @@ internal fun ArtistDetail(
                     }
                     addStyle(
                         androidx.compose.ui.text.SpanStyle(
-                            color = artistTitleBaseColor.copy(alpha = artistTitleFly.tailAlpha),
+                            color = artistTitleBaseColor.value.copy(alpha = artistTitleFly.tailAlpha),
                         ),
                         artistTitlePrefixLen, name.length,
                     )
                 }.toAnnotatedString(),
-                color = artistTitleBaseColor,
+                color = artistTitleBaseColor.value,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = expandedFontSize.sp,
                 lineHeight = artistTitleLineHeightSp.sp,
@@ -3598,7 +3612,7 @@ internal fun ArtistDetail(
                                         b.left + dx + b.width, b.top + dy + b.height,
                                     ),
                                     fontSizeSp = expandedFontSize,
-                                    color = artistTitleBaseColor,
+                                    color = artistTitleBaseColor.value,
                                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                                     lineHeightSp = artistTitleLineHeightSp,
                                     maxLines = 3,
