@@ -70,6 +70,9 @@ object Motion {
     /** 通用曲线（官方 EasingStandard），用于不强调进/退方向的中性动画 */
     val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
+    /** 短时退出：与歌词页已有的退场曲线一致。 */
+    val QuickExit = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+
     // ── 2026-10-30 封面转场定稿（原型：拾音：封面转场预览.html）──────────────
     // 所有时长/缓动/错开只在这里定义，首页与音乐库两条路径共用一份。
     // 原型里的 d = 封面飞行时长，其余节奏全部是 d 的系数。
