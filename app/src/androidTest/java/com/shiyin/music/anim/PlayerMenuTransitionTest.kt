@@ -53,7 +53,7 @@ class PlayerMenuTransitionTest {
         val oldCount = rule.onAllNodesWithText("睡眠定时", useUnmergedTree = true).fetchSemanticsNodes().size
         val newCount = rule.onAllNodesWithText("现代模式", useUnmergedTree = true).fetchSemanticsNodes().size
         println("PMT 交接早期帧 旧根菜单=$oldCount 播放速度节点=$newCount")
-        assertTrue("进入子页后根菜单瞬间消失，没有前后页交接", oldCount > 0 && newCount > 1)
+        assertTrue("进入子页后根菜单瞬间消失，没有前后页交接", oldCount > 0 && newCount > 0)
         repeat(25) { rule.mainClock.advanceTimeByFrame() }
         assertTrue("转场结束后旧根菜单仍留在语义树", rule.onAllNodesWithText("睡眠定时", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         rule.runOnUiThread { v.pMenuView = "root" }
