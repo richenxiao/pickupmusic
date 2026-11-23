@@ -152,4 +152,17 @@ class PlaybackIntentGuardTest {
             assertEquals("「$t」用户没表态", null, PlaybackIntentGuard.userScope(t))
         }
     }
+
+    @Test
+    fun `书名号点名的目标可被提取 - 弱模型漏填 target 时由运行时补回`() {
+        assertEquals("F.T.W", PlaybackIntentGuard.quotedTarget("播放《F.T.W》"))
+        assertEquals("快乐崇拜", PlaybackIntentGuard.quotedTarget("播放《快乐崇拜》"))
+    }
+
+    @Test
+    fun `没有书名号时不提取 - 不把整句话当歌名`() {
+        assertEquals(null, PlaybackIntentGuard.quotedTarget("暂停"))
+        assertEquals(null, PlaybackIntentGuard.quotedTarget("播放晴天"))
+        assertEquals(null, PlaybackIntentGuard.quotedTarget("《》"))
+    }
 }

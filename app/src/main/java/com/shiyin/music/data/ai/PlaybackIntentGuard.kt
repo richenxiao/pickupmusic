@@ -122,6 +122,16 @@ object PlaybackIntentGuard {
     const val SCOPE_ALBUM = "album"
     const val SCOPE_TRACK = "track"
 
+    /**
+     * 从用户原话提取《》点名的目标。
+     *
+     * 真机 bug(2026-11-24):确认卡补发「播放《F.T.W》」,弱模型仍把它分发成
+     * **裸 play(不填 target)** → 技能走"继续播放"分支回"还没有选歌"。
+     * 运行时据此把书名号里的目标补回参数(与 restart 注入同理:补全信息,不否决模型)。
+     */
+    fun quotedTarget(userText: String): String? =
+        Regex("《([^》]+)》").find(userText)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+
     private val ALBUM_WORDS = listOf("专辑", "整张", "全张", "整碟", "整盘")
     private val TRACK_WORDS = listOf("单曲", "这首歌", "这首", "这一首", "那首歌", "首歌", "一首歌")
 

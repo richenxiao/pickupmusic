@@ -242,6 +242,21 @@ class PlaybackSkillsTest {
     }
 
     @Test
+    fun `播放书名号专辑且无同名单曲时放整张 - 外壳不污染专辑查找`() {
+        // 真机(2026-11-24):确认卡补发的「播放《F.T.W》」,F.T.W 是**专辑**不是单曲。
+        // 「播放《》」外壳若带进 findAlbum,永远查不到 → 退化成"还没有选歌"。
+        val albumTracks = listOf(
+            track(1, "怪塔儿哥", artist = "龍胆紫", album = "F.T.W"),
+            track(2, "另一首", artist = "龍胆紫", album = "F.T.W"),
+        )
+        val ctx = PlaybackFake(albumHits = mapOf("F.T.W" to albumTracks), libraryHits = emptyList())
+        val r = ctl(ctx, mapOf("action" to "play", "target" to "播放《F.T.W》"))
+        assertTrue("应成功:${r.summary}", r.success)
+        assertEquals("无同名单曲 → 放整张专辑", 2, ctx.played?.size)
+        assertTrue("要如实说明放的是专辑:${r.summary}", r.summary.contains("专辑"))
+    }
+
+    @Test
     fun `无法识别的动作给引导而不是静默成功`() {
         val ctx = PlaybackFake()
         val r = ctl(ctx, mapOf("action" to "dance"))

@@ -96,11 +96,15 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
         if (action == "play" && target.isNotBlank()) {
             val wantsAlbum = args["scope"]?.trim().equals("album", ignoreCase = true)
             val restart = args["restart"]?.trim().equals("true", ignoreCase = true)
-            // 推荐卡选项自带《歌名》。先按原句做歌名匹配，不让「播放《》」进入模糊搜索。
-            val bracketTarget = Regex("""播放《([^》]+)》""").find(target)?.groupValues?.get(1)
-            if (bracketTarget != null) {
-                val hits = ctx.searchTracks(bracketTarget, 30)
-                val exact = hits.firstOrNull { normalize(it.title) == normalize(bracketTarget) }
+            // 推荐卡/确认卡选项自带《歌名》。先剥掉「播放《》」外壳——外壳若继续留在
+            // query 里,模糊搜索与**专辑查找**都会被污染(真机:「播放《F.T.W》」找专辑
+            // 永远落空,退化成"还没有选歌")。
+            val query = Regex("""播放《([^》]+)》""").find(target)?.groupValues?.get(1)
+                ?.trim()?.takeIf { it.isNotEmpty() } ?: target
+            // 精确命中快路径:先按原句做歌名匹配,不让「播放《》」进入模糊搜索。
+            if (query !== target) {
+                val hits = ctx.searchTracks(query, 30)
+                val exact = hits.firstOrNull { normalize(it.title) == normalize(query) }
                 if (exact != null) {
                     ctx.playTracks(listOf(exact), exact.id)
                     return@withContext done("正在播放《${exact.title}》— ${exact.artist}。")
@@ -108,9 +112,9 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
             }
 
             fun playAlbum(): AgentEngine.SkillResult? {
-                val key = ctx.findAlbum(target) ?: return null
+                val key = ctx.findAlbum(query) ?: return null
                 val tracks = ctx.albumTracksOf(key)
-                if (tracks.isEmpty()) return fail("专辑《$target》里没有曲目。")
+                if (tracks.isEmpty()) return fail("专辑《$query》里没有曲目。")
                 ctx.playTracks(tracks, tracks.first().id)
                 return done("开始播放专辑《${tracks.first().album}》,共 ${tracks.size} 首。")
             }
@@ -121,17 +125,17 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
             // + 假名↔罗马字 + 译名/别名写法兜底。旧实现直接 ctx.searchTracks(关键词包含匹配),
             // 使用场景别名/译名/罗马字/记错一个字就"库里没找到",还回一句"请说完整歌名"——
             // 这正是实测反馈"必须百分百匹配歌名才能播放"的直接来源。弱模型也不会自己再搜一次。
-            val hits = AgentLibrarySearch.resolve(ctx, config, target, 30)
+            val hits = AgentLibrarySearch.resolve(ctx, config, query, 30)
             if (hits.isEmpty()) {
                 // 单曲里没有 → 也许用户要的是同名专辑(他没明说"专辑",但库里只有这张叫这名)
                 playAlbum()?.let { return@withContext it }
                 return@withContext fail(
-                    "音乐库里确实没有「$target」(改名/译名/罗马字/错别字都试过了)。" +
+                    "音乐库里确实没有「$query」(改名/译名/罗马字/错别字都试过了)。" +
                         "换个说法可以再试,或者我按你现在的心情从库里给你挑一首?",
                 )
             }
             // 精确同名 → 只放这一首。
-            val exact = hits.firstOrNull { normalize(it.title) == normalize(target) }
+            val exact = hits.firstOrNull { normalize(it.title) == normalize(query) }
             if (exact != null) {
                 // v1.3.12 幂等(**在技能里**,不在运行时):同一首已经在放就别重新从头放。
                 // 技能自己有真实播放状态,由它说这句人话——不必让运行时替它说话。
@@ -146,19 +150,19 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
             // 目标是**歌手**(对得上命中曲目里的歌手名)→ 放这个歌手的一批,最常听在前。
             // 从**命中结果自身**的歌手字段判断(而不是再打一次 searchArtists 桥):能被搜到的
             // 曲目就是候选,判断自洽;也少一次库扫描。多歌手串按 splitArtists 拆开比。
-            val targetKey = normalize(target)
+            val targetKey = normalize(query)
             val artistIntent = hits.any { h ->
                 com.shiyin.music.data.MediaScanner.splitArtists(h.artist).any { normalize(it) == targetKey }
             }
             if (artistIntent) {
                 ctx.playTracks(hits, hits.first().id)
-                return@withContext done("开始播放「$target」的 ${hits.size} 首(最常听的在最前)。")
+                return@withContext done("开始播放「$query」的 ${hits.size} 首(最常听的在最前)。")
             }
             // 都不是 → 视作"用户记的歌名不完全准":放**最接近的一首**,并如实说明放了哪首、
             // 允许纠正。比回一句"请说完整歌名"有用得多(用户要的是听歌,不是被要求改名)。
             val best = hits.first()
             ctx.playTracks(listOf(best), best.id)
-            done("库里没有完全同名的《$target》,给你放了最接近的《${best.title}》— ${best.artist}。不对的话说一声,我换。")
+            done("库里没有完全同名的《$query》,给你放了最接近的《${best.title}》— ${best.artist}。不对的话说一声,我换。")
         }
 
         // ── 其余动作 ───────────────────────────────────────────────────────

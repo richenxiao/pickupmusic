@@ -5011,8 +5011,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 //   · 需要用户拿主意时**追问**,不吐兜底句式(需求方明确反感"无限兜底")。
                 var execArgs = plan.args
                 if (skill.key in com.shiyin.music.data.ai.AgentEngine.PLAYBACK_EXEC_SKILLS) {
-                    val guardTarget = plan.args["target"]?.takeIf { it.isNotBlank() }
-                        ?: plan.args["title"]?.takeIf { it.isNotBlank() }
+                    // ⓪ 弱模型把「播放《F.T.W》」分发成**裸 play(不填 target)** → 技能只能走
+                    //    "继续播放"分支回"还没有选歌"(2026-11-24 真机实测,确认卡补发后仍复现)。
+                    //    用户原话里有《》点名就直接补回参数——补全信息,不是否决模型。
+                    if (execArgs["target"].isNullOrBlank()) {
+                        com.shiyin.music.data.ai.PlaybackIntentGuard.quotedTarget(text)
+                            ?.let { execArgs = execArgs + ("target" to it) }
+                    }
+                    val guardTarget = execArgs["target"]?.takeIf { it.isNotBlank() }
+                        ?: execArgs["title"]?.takeIf { it.isNotBlank() }
 
                     // ① 用户自己说清楚了(「我说的是单曲」/「放整张专辑」)→ 按他说的定死 scope,
                     //    **不再问一遍**(真机:用户已明说单曲,系统却还弹选择卡片 → 读起来像没在听)。
