@@ -257,6 +257,27 @@ class PlaybackSkillsTest {
     }
 
     @Test
+    fun `点名了内容却被分发成 resume 时按播放处理 - resume 只在无目标时成立`() {
+        // 真机(2026-11-24):「播放单曲《F.T.W》」被弱模型分发成 action=resume,
+        // 目标被忽略、走"继续播放"分支回"还没有选歌"。点名了内容一律是 play。
+        val hit = track(7, "F.T.W", artist = "龍胆紫", album = "W.T.F")
+        val ctx = PlaybackFake(libraryHits = listOf(hit))
+        val r = ctl(ctx, mapOf("action" to "resume", "target" to "F.T.W"))
+        assertTrue("应成功:${r.summary}", r.success)
+        assertEquals(hit.id, ctx.played?.first()?.id)
+        assertEquals("不该走 resume", 0, ctx.resumedCount)
+    }
+
+    @Test
+    fun `连 action 都没填但带了目标时也按播放处理`() {
+        val hit = track(8, "晴天")
+        val ctx = PlaybackFake(libraryHits = listOf(hit))
+        val r = ctl(ctx, mapOf("target" to "晴天"))
+        assertTrue("应成功:${r.summary}", r.success)
+        assertEquals(hit.id, ctx.played?.first()?.id)
+    }
+
+    @Test
     fun `无法识别的动作给引导而不是静默成功`() {
         val ctx = PlaybackFake()
         val r = ctl(ctx, mapOf("action" to "dance"))

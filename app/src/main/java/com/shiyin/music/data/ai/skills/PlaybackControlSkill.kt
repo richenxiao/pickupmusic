@@ -64,8 +64,12 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
         tavilyKey: String,
         onStep: (String, AgentEngine.StepStatus) -> Unit,
     ): AgentEngine.SkillResult = withContext(Dispatchers.IO) {
-        val action = args["action"]?.trim()?.lowercase().orEmpty()
+        val rawAction = args["action"]?.trim()?.lowercase().orEmpty()
         val target = args["target"]?.trim().orEmpty()
+        // 点名了内容就必须按 play 处理:弱模型会把「播放单曲《F.T.W》」分发成
+        // action=resume(2026-11-24 真机实测)——resume 只在**没有目标**时才是
+        // "从暂停处继续";带着目标进 resume 分支只会回"还没有选歌",目标被白白丢掉。
+        val action = if (target.isNotBlank() && rawAction !in setOf("pause", "next", "previous")) "play" else rawAction
         android.util.Log.i("Agent", "playback_control: action=$action target=$target ready=${ctx.playerReady()}")
 
         onStep("apply", AgentEngine.StepStatus.RUNNING)
