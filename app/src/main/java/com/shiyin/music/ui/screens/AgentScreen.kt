@@ -1052,8 +1052,9 @@ private fun AgentModelSelector(
     val pillWidthDp = with(LocalDensity.current) {
         anchor?.takeIf { it.isAttached }?.size?.width?.toDp() ?: 0.dp
     }
-    // 与胶囊同族：不再用 240dp 下限把面板撑成另一张页面。窄屏最多到可用内容宽。
-    val panelWidth = pillWidthDp.coerceIn(200.dp, 240.dp)
+    // 面板宽度与胶囊严格一致：不再设 200dp 下限把面板撑宽、和胶囊错位。
+    // 锚点尚未测量到(理论上的首帧)时给一个稳妥回退值。
+    val panelWidth = (if (pillWidthDp > 0.dp) pillWidthDp else 168.dp)
         .coerceAtMost(LocalConfiguration.current.screenWidthDp.dp - 32.dp)
 
     /** 拉取可用模型列表——与设置页 ProviderConfigCard.fetchModels 同一逻辑与文案。 */
@@ -2028,41 +2029,12 @@ private fun TypewriterGreeting(
     initialDelayMs: Long = GREETING_INITIAL_DELAY_MS,
 ) {
     val c = LocalOrganic.current
-    val full = remember(lines) { lines.joinToString("\n") }
-    var shown by rememberSaveable(full) { mutableIntStateOf(if (played) full.length else 0) }
-    var skip by remember { mutableStateOf(false) }
-
-    LaunchedEffect(full, played) {
-        if (played || shown >= full.length) {
-            shown = full.length
-            onPlayed()
-            return@LaunchedEffect
-        }
-        kotlinx.coroutines.delay(initialDelayMs)
-        val breaker = java.text.BreakIterator.getCharacterInstance()
-        breaker.setText(full)
-        var lastEmitted = ""
-        var i = 0
-        while (i < full.length) {
-            if (skip) break
-            val next = breaker.following(i)
-            if (next == java.text.BreakIterator.DONE) break
-            lastEmitted = full.substring(i, next)
-            i = next
-            shown = i
-            kotlinx.coroutines.delay(greetingPauseAfter(lastEmitted))
-        }
-        shown = full.length
-        onPlayed()
-    }
-
     val measurer = rememberTextMeasurer()
     val probe = heading(GREETING_SIZES.first())
     Column(
-        Modifier.fillMaxWidth().height(64.dp).clickableNoRipple { skip = true },
+        Modifier.fillMaxWidth().height(64.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        var offset = 0
         for (line in lines) {
             // fillMaxWidth 提供逐行共享的屏幕中轴，而不是把文本框收到最长行。
             BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
@@ -2086,18 +2058,12 @@ private fun TypewriterGreeting(
                     letterSpacing = (size * 0.02f).sp,
                 )
                 val kaomojiAt = line.indexOf(GREETING_KAOMOJI_START)
-                val visibleEnd = (shown - offset).coerceIn(0, line.length)
                 val kaomojiColor = if (c.isDark) c.n500 else Color(0xFF6F604D)
                 val text = buildAnnotatedString {
                     append(line)
                     addStyle(SpanStyle(color = c.text), 0, if (kaomojiAt >= 0) kaomojiAt else line.length)
                     if (kaomojiAt >= 0) {
                         addStyle(SpanStyle(color = kaomojiColor), kaomojiAt, line.length)
-                    }
-                    // 未显示字素仍在**同一份完整文本**中参与整形、量宽与居中，
-                    // 只是不可见。绝不能把短前缀再居中——那会让已显示文字左移。
-                    if (visibleEnd < line.length) {
-                        addStyle(SpanStyle(color = Color.Transparent), visibleEnd, line.length)
                     }
                 }
                 Text(
@@ -2112,7 +2078,6 @@ private fun TypewriterGreeting(
                     },
                 )
             }
-            offset += line.length + 1
         }
     }
 }

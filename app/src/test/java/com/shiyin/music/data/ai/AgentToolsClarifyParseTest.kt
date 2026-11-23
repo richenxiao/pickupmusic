@@ -58,4 +58,28 @@ class AgentToolsClarifyParseTest {
         assertEquals("你想让我做什么?", r.question)
         assertTrue(r.options.isEmpty())
     }
+
+    @Test
+    fun `播放确认使用带目标的完整指令而不是只发送播放它`() {
+        val followUp = AgentTools.confirmedPlaybackMessage("play F.T.W", target = null)
+        val card = AgentTools.ClarifyRequest(
+            question = "这句要不要当成播放指令?",
+            options = listOf("播放它", "不用放,只是聊聊"),
+            optionMessages = mapOf("播放它" to followUp),
+        )
+        assertEquals("播放《F.T.W》", followUp)
+        assertEquals("播放《F.T.W》", card.messageFor("播放它"))
+        assertEquals("不用放,只是聊聊", card.messageFor("不用放,只是聊聊"))
+    }
+
+    @Test
+    fun `模型已经抽出目标时播放确认沿用该目标`() {
+        assertEquals("播放《晴天》", AgentTools.confirmedPlaybackMessage("这句挺好听", "晴天"))
+    }
+
+    @Test
+    fun `没有映射的推荐与澄清选项仍原样发送`() {
+        val card = AgentTools.ClarifyRequest("想听哪一首?", listOf("播放《快乐崇拜》"))
+        assertEquals("播放《快乐崇拜》", card.messageFor("播放《快乐崇拜》"))
+    }
 }

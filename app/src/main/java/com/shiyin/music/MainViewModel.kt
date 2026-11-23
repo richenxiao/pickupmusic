@@ -5101,6 +5101,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             agentClarify = com.shiyin.music.data.ai.AgentTools.ClarifyRequest(
                                 question = "这句要不要当成播放指令?",
                                 options = listOf("播放它", "不用放,只是聊聊"),
+                                // 「播放它」只是给人看的按钮;发送时必须带上被确认的目标,
+                                // 否则模型收到四个字、又分发一次裸 play → "还没有选歌"。
+                                optionMessages = mapOf(
+                                    "播放它" to com.shiyin.music.data.ai.AgentTools.confirmedPlaybackMessage(text, guardTarget),
+                                ),
                             )
                             val streamed1 = streamedReply?.takeIf { it.isNotBlank() }
                                 ?: agentMessages.getOrNull(msgIdx)?.text?.takeIf { it.isNotBlank() }
@@ -5345,13 +5350,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearAgentSuggestions() { agentSuggestions = emptyList() }
 
     /**
-     * v1.3.10: 用户点选了选择卡片里的某一项——**原样**作为用户消息发出,卡片收起。
+     * v1.3.10: 用户点选了选择卡片里的某一项——作为用户消息发出,卡片收起。
      * 不发系统包装文案:对话记录里出现的就应该是用户当时选的那句话,历史才读得通。
+     *
+     * 显示文案与实际发送文本允许不同([AgentTools.ClarifyRequest.optionMessages]):
+     * 确认卡的「播放它」必须携带被确认的目标再发,否则模型再分发一次裸 play。
      */
     fun chooseAgentClarify(option: String) {
-        if (agentClarify == null) return
+        val req = agentClarify ?: return
         agentClarify = null
-        sendAgentMessage(option)
+        sendAgentMessage(req.messageFor(option))
     }
 
     /**

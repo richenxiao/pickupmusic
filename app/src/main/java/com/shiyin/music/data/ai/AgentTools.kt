@@ -247,12 +247,41 @@ object AgentTools {
     data class SkillInvocation(val key: String, val args: Map<String, String>)
 
     /** 模型要求澄清(第三态):不执行任何技能,把问题交还给用户。 */
-    /** 追问用户的选项卡片。[optionNotes] 与 [options] 一一对应(选项下方小字,可空)。 */
+    /**
+     * 追问用户的选项卡片。[optionNotes] 与 [options] 一一对应(选项下方小字,可空)。
+     *
+     * [optionMessages]:选项点选后**实际发送**的文本与显示文案不同的映射。
+     * 真机 bug:确认卡显示「播放它」是给人看的,但直接把这四个字发给模型,它看不到
+     * 被确认的原话目标,会再分发一次裸 `play`(无 target)→"还没有选歌"。所以确认型
+     * 卡片在这里把映射带上(「播放它」→「播放《F.T.W》」),点选时发送后者。
+     * 无映射的选项(推荐卡、普通澄清)原样发送显示文案。
+     */
     data class ClarifyRequest(
         val question: String,
         val options: List<String>,
         val optionNotes: List<String> = emptyList(),
-    )
+        val optionMessages: Map<String, String> = emptyMap(),
+    ) {
+        /** 点选后实际要发的消息:有映射用映射,否则原样发选项文案。 */
+        fun messageFor(option: String): String = optionMessages[option]?.takeIf { it.isNotBlank() } ?: option
+    }
+
+    /**
+     * 播放确认卡(「这句要不要当成播放指令?」)点「播放它」时实际发送的完整指令。
+     *
+     * 目标优先用模型已抽出的 target;模型没抽出来(裸 action=play)时,从用户原话里
+     * 剥掉英文祈使前缀(「play F.T.W」→「F.T.W」)再补上;原话本来就是中文播放指令
+     * 的(「放一下晴天」)原样重放,不重复包装。
+     */
+    internal fun confirmedPlaybackMessage(originalText: String, target: String?): String {
+        val original = originalText.trim()
+        val cleaned = target?.trim()?.removeSurrounding("《", "》")?.trim().orEmpty()
+        if (cleaned.isNotEmpty()) return "播放《$cleaned》"
+        val stripped = original.replaceFirst(Regex("^\\s*play\\s+", RegexOption.IGNORE_CASE), "").trim()
+        if (stripped.isNotEmpty() && stripped != original) return "播放《$stripped》"
+        if (stripped.isEmpty()) return original
+        return if (PlaybackIntentGuard.classify(original) == PlaybackIntentGuard.Intent.NONE) "播放 $original" else original
+    }
 
     /**
      * 分发结果。**失败与降级都是返回值的一部分**,调用方不读 [LlmClient.lastError]
