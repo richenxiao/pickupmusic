@@ -1542,7 +1542,9 @@ private fun AgentBubble(
         if (!isUser && !msg.thinking.isNullOrBlank()) {
             ThinkingBlock(
                 msg.thinking,
-                live = msg.text.isBlank(),
+                // live = 这一轮**真的还在跑**。只看 text.isBlank 会把"轮次已结束但正文
+                // 没写出来"的残留消息永远渲染成思考中——秒表自增一小时(真机实测)。
+                live = msg.text.isBlank() && vm.agentRunning && isLast,
                 thinkingMs = msg.thinkingMs,
                 showLogo = !stepsLive,
                 // v1.3.12:设置里可要求"思考过程默认收起"
