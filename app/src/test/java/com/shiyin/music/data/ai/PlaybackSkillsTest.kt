@@ -233,6 +233,15 @@ class PlaybackSkillsTest {
     }
 
     @Test
+    fun `推荐卡完整指令误传为 target 时仍按书名号里的歌名播放`() {
+        val hit = track(42, "快乐崇拜", artist = "潘玮柏")
+        val ctx = PlaybackFake(libraryHits = listOf(hit))
+        val r = ctl(ctx, mapOf("action" to "play", "target" to "播放《快乐崇拜》"))
+        assertTrue("推荐卡不能退化成继续播放:${r.summary}", r.success)
+        assertEquals(hit.id, ctx.played?.first()?.id)
+    }
+
+    @Test
     fun `无法识别的动作给引导而不是静默成功`() {
         val ctx = PlaybackFake()
         val r = ctl(ctx, mapOf("action" to "dance"))

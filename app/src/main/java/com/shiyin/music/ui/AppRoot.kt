@@ -1229,7 +1229,7 @@ private fun RootBackHandler(vm: MainViewModel) {
             vm.recentOpen -> vm.recentOpen = false
             vm.statsOpen -> vm.statsOpen = false
             vm.updatesOpen -> vm.updatesOpen = false
-            vm.agentOpen -> { vm.persistAgentConversation(); vm.agentOpen = false }
+            vm.agentOpen -> vm.closeAgent()
             vm.splitEditFor != null -> vm.splitCancel()
             vm.saveSheetFor != null -> vm.saveSheetFor = null
             vm.lyricsImportDialog -> vm.lyricsImportDialog = false

@@ -1,6 +1,8 @@
 package com.shiyin.music.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -111,6 +113,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -351,8 +355,7 @@ fun AgentScreen(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable {
-                vm.persistAgentConversation()
-                vm.agentOpen = false
+                vm.closeAgent()
             }, contentAlignment = Alignment.Center) {
                 OIcon(Lucide.ChevronLeft, 20.dp, c.text)
             }
@@ -534,10 +537,12 @@ fun AgentScreen(vm: MainViewModel) {
             }
         }
     }
-    if (vm.agentSettingsOpen) AgentSettingsDialog(vm) { vm.agentSettingsOpen = false }
-    // v1.3.8: 历史页做成与设置页同构的全屏 Dialog —— 改动全部留在 Agent 页内,
-    // 不动 AppRoot 的路由。系统返回键由 Dialog 自己吃掉(dismissOnBackPress 默认 true)。
-    if (vm.agentHistoryOpen) AgentHistoryDialog(vm) { vm.agentHistoryOpen = false }
+    AgentPageTransition(visible = vm.agentSettingsOpen) {
+        AgentSettingsDialog(vm) { vm.agentSettingsOpen = false }
+    }
+    AgentPageTransition(visible = vm.agentHistoryOpen) {
+        AgentHistoryDialog(vm) { vm.agentHistoryOpen = false }
+    }
     // v1.3.11:「拾光记忆」管理页 —— 由 Agent 设置页进入(同域,不分家)。
     // 声明在设置弹窗**之后** → 盖在它上面;页内返回只关这一层,退回设置页。
     // v1.3.14:「Agent 诊断样本」页 —— 由 Agent 设置页进入(同域,不分家)
@@ -585,6 +590,17 @@ fun AgentScreen(vm: MainViewModel) {
  * 编辑态本地缓存,点「保存」才落库;激活切换即时生效。
  */
 @Composable
+private fun AgentPageTransition(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(tween(200, easing = Motion.Standard)) { it / 6 } +
+            fadeIn(tween(160, easing = Motion.Standard)),
+        exit = slideOutHorizontally(tween(160, easing = Motion.QuickExit)) { it / 8 } +
+            fadeOut(tween(120)),
+    ) { content() }
+}
+
+@Composable
 private fun AgentSettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     val c = LocalOrganic.current
     val tfColors = OutlinedTextFieldDefaults.colors(
@@ -625,7 +641,7 @@ private fun AgentSettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                 if (dirty) {
                     TextButton(onClick = {
                         vm.setTavilyKey(tavily.trim())
-                        vm.setLlmProviders(providers)
+                        vm.setLlmProviders(providers.withDefaultCustomNames())
                         onDismiss()
                     }) { Text("保存", style = body(14f, FontWeight.Bold, c.accent)) }
                 }
@@ -656,7 +672,9 @@ private fun AgentSettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                             val selected = p.key == expandedKey
                             val active = p.key == vm.llmActiveProvider
                             ProviderChip(
-                                text = p.displayName,
+                                text = p.displayName.ifBlank {
+                                    if (p.key.startsWith("custom-")) defaultCustomName(p.key) else p.key
+                                },
                                 selected = selected,
                                 active = active,
                                 onClick = { expandedKey = if (selected) null else p.key },
@@ -677,7 +695,7 @@ private fun AgentSettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                                 val nk = "custom-$n"
                                 // v1.3.3: baseUrl 默认空(不预填 https://)——用户粘完整
                                 // 链接时不必先删前缀;LlmConfig 规范化时自动补协议头。
-                                providers = providers + LlmProviderConfig(nk, "自定义 $n", "", "", "")
+                                providers = providers + LlmProviderConfig(nk, "", "", "", "")
                                 expandedKey = nk
                             },
                         )
@@ -691,7 +709,7 @@ private fun AgentSettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                             // v1.3.3b review#A3: 激活时先落当前编辑态——只切 active 不保存
                             // 就退出的话,Agent 会用"新 key + 旧残缺配置"调用而失败。
                             onActivate = {
-                                vm.setLlmProviders(providers)
+                                vm.setLlmProviders(providers.withDefaultCustomNames())
                                 vm.setLlmActiveProvider(providers[exIdx].key)
                             },
                             onKeyChange = { v ->
@@ -704,7 +722,7 @@ private fun AgentSettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                                 providers = providers.toMutableList().also { it[exIdx] = it[exIdx].copy(baseUrl = v) }
                             }) else null,
                             onNameChange = if (providers[exIdx].key.startsWith("custom-")) ({ v ->
-                                providers = providers.toMutableList().also { it[exIdx] = it[exIdx].copy(displayName = v.ifBlank { "自定义${exIdx + 1}" }) }
+                                providers = providers.toMutableList().also { it[exIdx] = it[exIdx].copy(displayName = v) }
                             }) else null,
                             onDelete = if (providers[exIdx].key.startsWith("custom-")) ({
                                 providers = providers.filterIndexed { i, _ -> i != exIdx }
@@ -835,6 +853,16 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 /** 供应商 chip:选中(展开配置)高亮 accent;激活(当前用于 Agent)带橙点。
  *  v1.3.6: 激活的 chip 整颗变橙(不止橙点——定调"哪个中间商在用,一眼看到");
  *  同时选中+激活时用描边区分(橙底白字 + 白描边)。 */
+/** 自定义供应商未填名称时的默认名——只做占位与保存兜底，不作为输入框真实值。 */
+private fun defaultCustomName(key: String): String = "自定义 ${key.removePrefix("custom-")}"
+
+/** 保存前才把空名称落成默认名；编辑期间输入框允许保持空白。 */
+private fun List<LlmProviderConfig>.withDefaultCustomNames(): List<LlmProviderConfig> = map { p ->
+    if (p.key.startsWith("custom-") && p.displayName.isBlank()) {
+        p.copy(displayName = defaultCustomName(p.key))
+    } else p
+}
+
 @Composable
 private fun ProviderChip(text: String, selected: Boolean, active: Boolean, onClick: () -> Unit) {
     val c = LocalOrganic.current
@@ -1024,8 +1052,9 @@ private fun AgentModelSelector(
     val pillWidthDp = with(LocalDensity.current) {
         anchor?.takeIf { it.isAttached }?.size?.width?.toDp() ?: 0.dp
     }
-    val panelWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp)
-        .let { maxOf(pillWidthDp, 240.dp).coerceAtMost(it) }
+    // 与胶囊同族：不再用 240dp 下限把面板撑成另一张页面。窄屏最多到可用内容宽。
+    val panelWidth = pillWidthDp.coerceIn(200.dp, 240.dp)
+        .coerceAtMost(LocalConfiguration.current.screenWidthDp.dp - 32.dp)
 
     /** 拉取可用模型列表——与设置页 ProviderConfigCard.fetchModels 同一逻辑与文案。 */
     fun fetch() {
@@ -1088,7 +1117,9 @@ private fun AgentModelSelector(
         ) {
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                 Text(
-                    active?.displayName ?: "未选择供应商",
+                    active?.displayName?.takeIf { it.isNotBlank() }
+                        ?: active?.let { if (it.key.startsWith("custom-")) defaultCustomName(it.key) else null }
+                        ?: "未选择供应商",
                     style = body(9.5f, FontWeight.SemiBold, c.n500),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -1375,7 +1406,7 @@ private fun ProviderConfigCard(
                         onDismissRequest = { confirmDelete = false },
                         containerColor = c.surface,
                         title = {
-                            Text("删除「${provider.displayName}」？", style = body(15f, FontWeight.ExtraBold, c.text))
+                        Text("删除「${provider.displayName.ifBlank { defaultCustomName(provider.key) }}」？", style = body(15f, FontWeight.ExtraBold, c.text))
                         },
                         text = {
                             Text(
@@ -1404,6 +1435,12 @@ private fun ProviderConfigCard(
                 value = provider.displayName,
                 onValueChange = onNameChange,
                 label = { Text("名称", style = body(12f, FontWeight.Normal, c.n600)) },
+                placeholder = {
+                    Text(
+                        if (provider.key.startsWith("custom-")) defaultCustomName(provider.key) else "",
+                        style = body(14f, FontWeight.Normal, c.n500),
+                    )
+                },
                 singleLine = true, modifier = Modifier.fillMaxWidth(), colors = tfColors,
             )
         }
@@ -1997,6 +2034,7 @@ private fun TypewriterGreeting(
 
     LaunchedEffect(full, played) {
         if (played || shown >= full.length) {
+            shown = full.length
             onPlayed()
             return@LaunchedEffect
         }
@@ -2333,7 +2371,9 @@ private fun TokenTrendPanel(vm: MainViewModel) {
     // 注释却声称"按激活供应商价表估算"—— 实际没读任何价表、汇率也写死，
     // 且**缓存命中的 token 一分钱都没算进成本**。
     val providerKey = vm.llmActiveProvider
-    val providerName = vm.llmProviders.firstOrNull { it.key == providerKey }?.displayName ?: providerKey
+    val providerName = vm.llmProviders.firstOrNull { it.key == providerKey }?.let {
+        it.displayName.ifBlank { if (it.key.startsWith("custom-")) defaultCustomName(it.key) else providerKey }
+    } ?: providerKey
     fun costOf(inTok: Long, outTok: Long, cacheTok: Long): Double =
         com.shiyin.music.data.ai.TokenPricing.estimateCny(providerKey, inTok, outTok, cacheTok)
     val rangeLabel = com.shiyin.music.data.ai.TokenUsageWindow.rangeLabel(rangeDays)

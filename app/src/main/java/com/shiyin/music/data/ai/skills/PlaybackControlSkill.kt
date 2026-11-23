@@ -25,7 +25,7 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
     override val key = "playback_control"
     override val description =
         "播放/暂停/切歌。用户想听某个具体内容时用它(「放一下X」「我想听X」「来一首X」「放一首X的歌」):" +
-            "它一次调用就完成查找并开始播放,不需要再调别的工具。歌名不必说准——别名、译名、罗马字、" +
+            "它一次调用就完成查找并开始播放,不需要再调别的工具。**用户点了推荐卡「播放《歌名》」时也用它,target 填《》里的歌名,action=play,不要当成继续播放。**歌名不必说准——别名、译名、罗马字、" +
             "只记得片段、记错一两个字都能匹配上。暂停/继续/下一首/上一首也用它。" +
             "**用户要整张专辑时把 scope 填 album**(「放整张X」「X 这张专辑」);只说作品名默认按单曲放。" +
             "**名字既是单曲又是专辑名时不要自己猜**——用 clarify 问一句(选项写「播放单曲 X」与「播放整张专辑 X」)。" +
@@ -96,6 +96,16 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
         if (action == "play" && target.isNotBlank()) {
             val wantsAlbum = args["scope"]?.trim().equals("album", ignoreCase = true)
             val restart = args["restart"]?.trim().equals("true", ignoreCase = true)
+            // 推荐卡选项自带《歌名》。先按原句做歌名匹配，不让「播放《》」进入模糊搜索。
+            val bracketTarget = Regex("""播放《([^》]+)》""").find(target)?.groupValues?.get(1)
+            if (bracketTarget != null) {
+                val hits = ctx.searchTracks(bracketTarget, 30)
+                val exact = hits.firstOrNull { normalize(it.title) == normalize(bracketTarget) }
+                if (exact != null) {
+                    ctx.playTracks(listOf(exact), exact.id)
+                    return@withContext done("正在播放《${exact.title}》— ${exact.artist}。")
+                }
+            }
 
             fun playAlbum(): AgentEngine.SkillResult? {
                 val key = ctx.findAlbum(target) ?: return null

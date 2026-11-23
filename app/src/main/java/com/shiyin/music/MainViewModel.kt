@@ -5365,15 +5365,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAgentForAlbum(key: String) {
+        // Agent 是独立页面：专辑详情必须立即让位，不能继续盖在它上面（旧版看似点不动）。
+        closeOverlayForRouteChange()
         agentOpen = true
         val name = albumOrder(key).firstOrNull()?.album ?: key
-        if (agentMessages.isEmpty()) {
-            agentMessages = agentMessages + AgentMessage("agent", "你想让我对《$name》做什么呢?")
+        if (agentMessages.none { it.role == "user" }) {
+            agentMessages = listOf(AgentMessage("agent", "你想让我对《$name》做什么呢?"))
+            agentConversationId = null
+            agentEditFromIndex = -1
+            agentRecIntent = null
+            agentClarify = null
         }
         agentSuggestions = listOf(
             "把《$name》排成正确顺序",
             "介绍一下《$name》这张专辑",
         )
+    }
+
+    /** 离开 Agent：尚未发过用户消息的专辑入口只是临时上下文，不落历史、不跨退出残留。 */
+    fun closeAgent() {
+        if (!agentRunning && agentMessages.none { it.role == "user" }) {
+            agentMessages = emptyList()
+            agentConversationId = null
+            agentSuggestions = emptyList()
+            agentClarify = null
+            agentDraft = ""
+            agentEditFromIndex = -1
+            agentRecIntent = null
+        } else {
+            persistAgentConversation()
+        }
+        agentSettingsOpen = false
+        agentHistoryOpen = false
+        agentOpen = false
     }
 
 
