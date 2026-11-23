@@ -52,6 +52,8 @@ object BackupPreviewer {
         val counts: LinkedHashMap<String, Int>,
         /** 设置项条数。 */
         val settingsCount: Int,
+        /** 包里含密钥或云盘凭据；恢复确认时必须明确告诉用户。 */
+        val hasSecrets: Boolean = false,
         /** 重解析后会因为找不到文件/专辑而丢弃的行数。 */
         val tracksDropped: Int,
         val albumsDropped: Int,
@@ -71,6 +73,7 @@ object BackupPreviewer {
                 if (v > 0) parts += "${LABELS[k] ?: k} $v"
             }
             if (settingsCount > 0) parts += "设置 $settingsCount 项"
+            if (hasSecrets) parts += "含 API Key 与凭据"
             if (imageFiles > 0) parts += "图片 $imageFiles 个"
             return if (parts.isEmpty()) "（空备份）" else parts.joinToString(" · ")
         }
@@ -94,7 +97,11 @@ object BackupPreviewer {
         val root = try {
             JsonParser.parseString(json).asJsonObject
         } catch (_: Exception) {
-            return Preview(0, 0, LinkedHashMap(), 0, 0, 0, true, imageFiles)
+            return Preview(
+                version = 0, exportedAt = 0, counts = LinkedHashMap(), settingsCount = 0,
+                hasSecrets = false, tracksDropped = 0, albumsDropped = 0,
+                remapSkipped = true, imageFiles = imageFiles,
+            )
         }
         val counts = LinkedHashMap<String, Int>()
         // 先按 LABELS 的顺序列（保证预览文案稳定），再补上未知的数组字段
@@ -107,13 +114,19 @@ object BackupPreviewer {
             val n = (el as? JsonArray)?.size() ?: 0
             if (n > 0) counts[name] = n
         }
-        val settingsCount = (root.get("settings") as? JsonObject)?.size() ?: 0
+        val settings = root.get("settings") as? JsonObject
+        val settingsCount = settings?.size() ?: 0
+        val hasSecrets = settings?.keySet()?.any {
+            it in com.shiyin.music.data.SECRET_BACKUP_KEYS ||
+                it == "webdav_url" || it == "webdav_user" || it == "webdav_password" || it == "webdav_profiles"
+        } == true
         val remap = BackupRemap.apply(json, pathToMediaId, nameKeyToAlbumId)
         return Preview(
             version = root.get("version")?.let { runCatching { it.asInt }.getOrNull() } ?: 1,
             exportedAt = root.get("exportedAt")?.let { runCatching { it.asLong }.getOrNull() } ?: 0L,
             counts = counts,
             settingsCount = settingsCount,
+            hasSecrets = hasSecrets,
             tracksDropped = remap.tracksDropped,
             albumsDropped = remap.albumsDropped,
             remapSkipped = remap.skipped,

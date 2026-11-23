@@ -1,6 +1,10 @@
 package com.shiyin.music.data
 
+import com.shiyin.music.data.ai.LlmConfig
+import com.shiyin.music.data.ai.LlmProviderConfig
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,11 +45,48 @@ class SettingsBackupSecretsTest {
     }
 
     @Test
-    fun `五个含密钥的设置项都在保护名单里 - 防以后加 Key 时漏掉`() {
-        // 白名单里的密钥项：4 个显式 api_key + llm_providers（供应商列表 JSON，每项带 apiKey）
+    fun `全部含密钥的设置项都在保护名单里 - 防以后加 Key 时漏掉`() {
         val expected = setOf(
-            "deepseek_api_key", "tavily_api_key", "fanart_api_key", "lastfm_api_key", "llm_providers",
+            "deepseek_api_key", "tavily_api_key", "fanart_api_key", "lastfm_api_key", "lrcshare_api_key",
+            "llm_providers", "webdav_password", "webdav_profiles",
         )
         assertTrue("保护名单必须覆盖全部含密钥的设置项", SECRET_BACKUP_KEYS.containsAll(expected))
+    }
+
+    @Test
+    fun `空名称的自定义供应商也应视为有凭据 - 默认名称只是占位`() {
+        val local = LlmProviderConfig("custom-1", "", "https://example.invalid", "", "")
+        val backup = local.copy(apiKey = "new-secret", model = "new-model")
+        val merged = mergeBackupLlmProviders(LlmConfig.encode(listOf(local)), LlmConfig.encode(listOf(backup)))
+        assertEquals("new-secret", merged!!.single().apiKey)
+        assertEquals("自定义供应商的显示名不能被 flow 用稳定 key 悄悄替换", "", merged.single().displayName)
+    }
+
+    @Test
+    fun `恢复只补空白的供应商 - 已配置的同名供应商保持本机值`() {
+        val local = LlmProviderConfig("custom-1", "", "https://local.invalid", "local-secret", "local-model")
+        val backup = listOf(
+            local.copy(apiKey = "foreign-secret", model = "foreign-model"),
+            LlmProviderConfig("custom-2", "", "https://new.invalid", "new-secret", "new-model"),
+        )
+        val merged = mergeBackupLlmProviders(LlmConfig.encode(listOf(local)), LlmConfig.encode(backup))!!
+        assertEquals(local, merged.first { it.key == "custom-1" })
+        assertEquals("new-secret", merged.first { it.key == "custom-2" }.apiKey)
+    }
+
+    @Test
+    fun `云盘凭据作为整组保护 - 已有密码时不留下新地址配旧密码`() {
+        for (name in listOf("webdav_url", "webdav_user", "webdav_password")) {
+            assertFalse(shouldWriteCloudBackupCredential(name, localPassword = "configured"))
+            assertTrue(shouldWriteCloudBackupCredential(name, localPassword = ""))
+        }
+    }
+
+    @Test
+    fun `密钥被保护时供应商列表的其他字段也不更新 - 避免名称与密钥跨两份配置混用`() {
+        val local = LlmProviderConfig("custom-1", "", "https://local.invalid", "local-secret", "local-model")
+        val backup = local.copy(displayName = "另一份配置", model = "foreign-model")
+        val merged = mergeBackupLlmProviders(LlmConfig.encode(listOf(local)), LlmConfig.encode(listOf(backup)))
+        assertNull("整条不需要写入时，本机供应商列表必须原样保留", merged)
     }
 }

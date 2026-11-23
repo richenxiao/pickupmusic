@@ -655,10 +655,22 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
      */
     suspend fun importBackupSettings(values: Map<String, String>): Int {
         var n = 0
+        var restoredProviders: List<com.shiyin.music.data.ai.LlmProviderConfig>? = null
         context.dataStore.edit { prefs ->
             for ((name, encoded) in values) {
                 val expected = backupKeyTypes[name] ?: continue
                 if (SettingsValueCodec.typeOf(encoded) != expected) continue
+                // 供应商列表不能按整串是否为空判断：本机常有多个供应商，且空列表会被 flow 回填预设。
+                // 逐 key 合并，已有密钥的同名供应商整条保持本机值，空白的才接受备份配置。
+                if (name == "llm_providers") {
+                    restoredProviders = mergeBackupLlmProviders(
+                        prefs[stringPreferencesKey(name)].orEmpty(),
+                        SettingsValueCodec.stringOf(encoded),
+                    )
+                    if (restoredProviders != null) n++
+                    continue
+                }
+                if (!shouldWriteCloudBackupCredential(name, prefs[keyWebDavPassword].orEmpty())) continue
                 // v1.4.0：**密钥类设置仅在本机为空时才写入**。
                 // 导入别人的备份（或自己那份但已换过密钥）时，原实现无条件覆盖 → 用户配好的
                 // Key 被静默换掉，而"Agent 突然用不了"极难联想到导入这一步。反过来完全不写也有代价
@@ -687,6 +699,9 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
                     else -> Unit
                 }
             }
+            restoredProviders?.let {
+                prefs[keyLlmProviders] = com.shiyin.music.data.ai.LlmConfig.encode(it)
+            }
         }
         return n
     }
@@ -710,8 +725,44 @@ internal val SECRET_BACKUP_KEYS = setOf(
     "lastfm_api_key",
     "lrcshare_api_key",
     "llm_providers",
+    "webdav_password",
+    "webdav_profiles",
 )
 
 /** 该设置项这次要不要从备份写入：非密钥项照旧；密钥项**只在本机为空时**接受备份值。 */
 internal fun shouldWriteBackupValue(name: String, localBlank: Boolean): Boolean =
     name !in SECRET_BACKUP_KEYS || localBlank
+
+/** 云盘地址、账号与密码是一组：本机已有密码时，不允许只恢复其中半组。 */
+internal fun shouldWriteCloudBackupCredential(name: String, localPassword: String): Boolean =
+    name !in setOf("webdav_url", "webdav_user", "webdav_password") || localPassword.isBlank()
+
+/**
+ * 恢复 LLM 供应商：整串非空不代表每个供应商都已配置，必须按稳定 key 逐项判断。
+ * 本机有 key 但尚未填 API Key 的条目可完整接受备份；已配置的同名供应商不改动任何字段。
+ */
+internal fun mergeBackupLlmProviders(
+    localJson: String,
+    backupJson: String,
+): List<com.shiyin.music.data.ai.LlmProviderConfig>? {
+    val backup = com.shiyin.music.data.ai.LlmConfig.decode(backupJson)
+    if (backup.isEmpty()) return null
+    val local = com.shiyin.music.data.ai.LlmConfig.decode(localJson)
+    val byKey = backup.associateBy { it.key }
+    var changed = false
+    val merged = local.map { current ->
+        val candidate = byKey[current.key]
+        if (candidate != null && current.apiKey.isBlank() && candidate.apiKey.isNotBlank()) {
+            changed = true
+            candidate
+        } else current
+    }.toMutableList()
+    val knownKeys = local.mapTo(HashSet()) { it.key }
+    for (candidate in backup) {
+        if (candidate.key !in knownKeys) {
+            merged += candidate
+            changed = true
+        }
+    }
+    return if (changed) merged else null
+}

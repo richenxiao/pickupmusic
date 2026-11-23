@@ -50,7 +50,7 @@ import java.util.Locale
 
 enum class Tab { Home, Search, Library }
 enum class ObStage { Perm, Scan, Done }
-enum class FilesView { Root, Clean, Trash, Folders, FolderContent, Ignored, Devices, About, Merges, ImageSources, ArtistManage, HiddenArtists, LyricsBook, LyricsSources, CloudBackup, PlaySettings, KaraokeSettings, Equalizer, Logs, DataManage, FilesManage, Artists }
+enum class FilesView { Root, Clean, Trash, Folders, FolderContent, Ignored, Devices, About, Merges, ImageSources, ArtistManage, HiddenArtists, LyricsBook, LyricsSources, CloudBackup, LocalBackup, PlaySettings, KaraokeSettings, Equalizer, Logs, DataManage, FilesManage, Artists }
 enum class LyState { Idle, Searching, Failed }
 enum class LyricsKind { Embedded, Sidecar, Online, Imported }
 
@@ -8046,8 +8046,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 上传当前备份到云端（文件名带时间戳，便于保留多份）。 */
-    fun cloudUpload() {
+    /** 上传当前备份到云端；分类与本地导出共用同一个裁剪入口。 */
+    fun cloudUpload(categories: Set<String>) {
         if (cloudBusy) return
         val c = webDav() ?: run { cloudMsg = "请先填写地址与账号"; return }
         cloudBusy = true; cloudMsg = "正在打包上传…"
@@ -8055,12 +8055,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val name = "pickupmusic-backup-" + java.text.SimpleDateFormat(
                 "yyyyMMdd-HHmmss", java.util.Locale.CHINA,
             ).format(java.util.Date()) + ".zip"
-            val bytes = withContext(Dispatchers.IO) { runCatching { exportBackupZip() }.getOrNull() }
+            val bytes = withContext(Dispatchers.IO) { runCatching { exportBackupZip(categories) }.getOrNull() }
             if (bytes == null) {
                 cloudMsg = "打包失败"; cloudBusy = false; return@launch
             }
             val err = withContext(Dispatchers.IO) { c.upload(name, bytes) }
-            cloudMsg = err ?: "已上传 $name（${"%.1f".format(bytes.size / 1024.0 / 1024.0)} MB）"
+            val secretNote = if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in categories) " · 含 API Key 与凭据（明文）" else ""
+            cloudMsg = err ?: "已上传 $name（${"%.1f".format(bytes.size / 1024.0 / 1024.0)} MB）$secretNote"
             com.shiyin.music.data.log.UsageLog.event(
                 getApplication(), "云备份",
                 if (err == null) "上传成功 ${"%.1f".format(bytes.size / 1024.0 / 1024.0)}MB"
@@ -8129,6 +8130,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 snapshotBeforeRestore()
                 cloudMsg = "恢复完成：${importBackupZip(bytes)}"
+                // 云盘配置不在通用设置 flow 里，恢复成功后同步当前页的运行态。
+                loadWebDavConfig()
             } catch (e: Exception) {
                 cloudMsg = "恢复失败：${e.message}"
             } finally {

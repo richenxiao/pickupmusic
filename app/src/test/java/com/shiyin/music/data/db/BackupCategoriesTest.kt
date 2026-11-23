@@ -142,6 +142,23 @@ class BackupCategoriesTest {
     }
 
     @Test
+    fun cloudSelectionIncludesSecretsOnlyWhenChosen() {
+        val secrets = setOf("llm_providers", "tavily_api_key", "webdav_password")
+        val settings = mapOf(
+            "gapless" to "b:1",
+            "llm_providers" to "s:[{\"key\":\"custom-1\",\"apiKey\":\"secret\"}]",
+            "tavily_api_key" to "s:tvly-secret",
+            "webdav_password" to "s:pw",
+        )
+        val withSecrets = BackupManager.applyCategories(full().copy(settings = settings), BackupCategory.ALL, secrets)
+        assertTrue(withSecrets.settings.containsKey("llm_providers"))
+        assertTrue(withSecrets.settings.containsKey("tavily_api_key"))
+
+        val withoutSecrets = BackupManager.applyCategories(full().copy(settings = settings), BackupCategory.ALL - BackupCategory.SECRETS.id, secrets)
+        assertEquals(setOf("gapless"), withoutSecrets.settings.keys)
+    }
+
+    @Test
     fun emptySelectionKeepsNothingButMeta() {
         val d = BackupManager.applyCategories(full(), emptySet())
         assertTrue(d.playlists.isEmpty())
