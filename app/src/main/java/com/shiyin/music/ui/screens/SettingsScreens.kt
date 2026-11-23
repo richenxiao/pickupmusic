@@ -236,7 +236,6 @@ private fun BackupCategorySelector(
 private fun BackupSectionCard(
     icon: ImageVector,
     title: String,
-    summary: String? = null,
     expanded: Boolean,
     onToggle: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
@@ -266,12 +265,6 @@ private fun BackupSectionCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(title, style = body(15f, FontWeight.SemiBold, c.text))
-                if (summary != null) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp)).background(c.a100)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) { Text(summary, style = body(10.5f, FontWeight.Bold, c.a700)) }
-                }
             }
             trailing?.invoke()
             OIcon(
@@ -377,16 +370,9 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                 "这类内容以明文保存在备份包中，请勿放在公开位置。恢复时，本机已配置的密钥不会被覆盖。",
         ) { vm.navFilesBack() }
 
-        val connected = vm.webDavUrl.isNotBlank() && vm.webDavUser.isNotBlank()
-
         BackupSectionCard(
             icon = Lucide.ArrowUpDown,
             title = "服务器连接",
-            summary = when {
-                testOk -> "连接成功"
-                connected -> "已配置"
-                else -> "未配置"
-            },
             expanded = serverExpanded,
             onToggle = { serverExpanded = !serverExpanded },
         ) {
@@ -545,7 +531,6 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
         BackupSectionCard(
             icon = Lucide.Boxes,
             title = "备份内容",
-            summary = "${cloudCats.size} 项 · ${fmtBytes(cloudSelectedBytes)}",
             expanded = contentExpanded,
             onToggle = { contentExpanded = !contentExpanded },
         ) {
@@ -588,7 +573,6 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
         BackupSectionCard(
             icon = Lucide.History,
             title = "云端备份",
-            summary = "${vm.cloudFiles.size} 个",
             expanded = historyExpanded,
             onToggle = { historyExpanded = !historyExpanded },
             trailing = {
@@ -1629,7 +1613,6 @@ private fun LocalBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
         BackupSectionCard(
             icon = Lucide.Shield,
             title = "备份内容",
-            summary = "${backupCats.size} 项 · ${fmtBytes(selectedBytes)}",
             expanded = contentExpanded,
             onToggle = { contentExpanded = !contentExpanded },
         ) {
@@ -1686,7 +1669,6 @@ private fun LocalBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
         BackupSectionCard(
             icon = Lucide.History,
             title = "本地快照",
-            summary = "${snaps.size} 份",
             expanded = snapshotsExpanded,
             onToggle = { snapshotsExpanded = !snapshotsExpanded },
         ) {
