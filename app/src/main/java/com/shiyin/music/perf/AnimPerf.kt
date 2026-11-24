@@ -39,11 +39,6 @@ object AnimPerf {
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val lock = Any()
     private val cookie = AtomicInteger(0)
-    private val pendingLines = java.util.concurrent.ConcurrentLinkedQueue<String>()
-    @Volatile private var writeQueued = false
-    private val logExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "anim-perf-log").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
-    }
 
     @Volatile private var started = false
     @Volatile private var file: File? = null
@@ -54,8 +49,7 @@ object AnimPerf {
 
     /** 清空日志（导出前的"只留这一轮"由用户自己决定，这里只提供入口）。 */
     fun clear(ctx: Context) {
-        pendingLines.clear()
-        logExecutor.execute { runCatching { logFile(ctx).writeText("") } }
+        runCatching { logFile(ctx).writeText("") }
     }
 
     /** `Application.onCreate` 里调一次。 */
@@ -134,27 +128,11 @@ object AnimPerf {
         }
     }
 
-    private fun scheduleWrite() {
-        if (writeQueued) return
-        writeQueued = true
-        logExecutor.execute {
-            try {
-                while (true) {
-                    val next = pendingLines.poll() ?: break
-                    runCatching { file?.appendText(next) }
-                }
-            } finally {
-                writeQueued = false
-                if (pendingLines.isNotEmpty()) scheduleWrite()
-            }
-        }
-    }
-
     private fun writeLine(s: String) {
-        if (file == null) return
-        // 帧回调/点击路径只排队；磁盘 I/O 由单线程串行完成，避免日志反过来制造掉帧。
-        val line = synchronized(lock) { "${fmt.format(Date())} $s\n" }
-        pendingLines.offer(line)
-        scheduleWrite()
+        val f = file ?: return
+        val line = "${fmt.format(Date())} $s\n"
+        synchronized(lock) {
+            runCatching { f.appendText(line) }
+        }
     }
 }
