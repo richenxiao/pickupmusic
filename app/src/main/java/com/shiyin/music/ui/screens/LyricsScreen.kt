@@ -31,6 +31,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -388,6 +392,11 @@ fun LyricsScreen(
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
+                    .windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Horizontal,
+                        ),
+                    )
                     .size(38.dp)
                     .clip(CircleShape)
                     .pressFeedback(exitSrc)
@@ -462,8 +471,15 @@ fun LyricsScreen(
                     SlidersGlyph(
                         tint = artFg,
                         bgAlpha = slidersBgA,
+                        // 顶栏图标右缘与左侧返回图标左缘对称；弹窗副本仍与圆底同心。
+                        contentAlignment = Alignment.CenterEnd,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
+                            .windowInsetsPadding(
+                                androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Horizontal,
+                                ),
+                            )
                             // 弹窗挂着时整颗按钮透明（保留布局占位 ⇒ 顶栏不重排）。
                             // 与弹窗里那份的渲染条件同源，二者不会同时可见。
                             .graphicsLayer { alpha = if (hideSlidersButton) 0f else 1f }
@@ -2331,27 +2347,25 @@ internal fun LyricsAdjustSheet(
 }
 
 /**
- * 编辑（Sliders）按钮本体：40dp 圆底 + 图标（贴内容右缘，沿用顶栏原对齐）。
+ * 编辑（Sliders）按钮本体：40dp 圆底 + 图标。顶栏可让字形贴右，与左侧返回键对称；
+ * 弹窗副本默认居中，与圆底同心。
  *
- * ⚠️ 顶栏那颗与弹窗遮罩之上那颗**必须是同一个 Composable、同一尺寸、同一对齐**。
- * 2026-11-11 真机反馈的"两个滑块图标错位叠加"就是这里分叉出来的：顶栏那份写的是
- * `contentAlignment = CenterEnd`，弹窗里手抄的那份写成 `Center`，同一 40dp 盒子内
- * 字形差 (40-19)/2 = 10.5dp，于是叠出双影。
+ * 顶栏与弹窗共用同一 40dp 盒子；顶栏传 CenterEnd 对齐左右安全边距，
+ * 弹窗副本默认 Center，与圆底同心。
  */
 @Composable
 private fun SlidersGlyph(
     tint: Color,
     bgAlpha: Float,
     modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.Center,
 ) {
     Box(
         modifier
             .size(40.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = bgAlpha)),
-        // 2026-11-12 真机反馈"圆形对不准按钮"：原来字形贴右(CenterEnd)，圆底是 40dp
-        // 居中圆 ⇒ 图标偏在圆内右缘。改成与圆底同心。
-        contentAlignment = Alignment.Center,
+        contentAlignment = contentAlignment,
     ) { OIcon(Lucide.SlidersBold, 19.dp, tint) }
 }
 
