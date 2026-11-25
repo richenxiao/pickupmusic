@@ -399,27 +399,25 @@ fun AgentScreen(vm: MainViewModel) {
                         }
                         vm.agentGreetingIndex
                     }
-                    // 欢迎区固定为「Logo + 24dp + 两行文字槽」。上下配重 1.218 : 1
-                    // 让 Logo 中心落在可用区约 37% 处；单行也保留 64dp 文案区，
-                    // 绝不因抽到一行文案而上下移动 Logo。
+                    // 恢复 11 月 22 日前的空态布局；排版与问候语保持同一套历史实现。
                     Column(
                         Modifier.fillParentMaxHeight().fillMaxWidth().padding(horizontal = 32.dp)
                             .graphicsLayer { alpha = greetingAlpha },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Spacer(Modifier.weight(1.218f))
+                        Spacer(Modifier.weight(1f))
                         androidx.compose.foundation.Image(
                             painter = androidx.compose.ui.res.painterResource(agentBrandRes(c.isDark)),
                             contentDescription = null,
                             modifier = Modifier.size(76.dp),
                         )
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(22.dp))
                         TypewriterGreeting(
                             lines = AGENT_GREETINGS[greetingIdx % AGENT_GREETINGS.size],
                             played = vm.agentGreetingPlayed,
                             onPlayed = { vm.agentGreetingPlayed = true },
                         )
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.weight(1.3f))
                     }
                 }
             }
@@ -1990,9 +1988,8 @@ private val AGENT_GREETINGS: List<List<String>> = listOf(
     listOf("听歌，还是聊聊天？", "我都在这儿。"),
 )
 
-/** 正常排版的固定字号；仅在完整文案（含颜文字）超出可用宽度时逐级回退。 */
-private val GREETING_SIZES = listOf(21, 20, 19, 18)
-private const val GREETING_KAOMOJI_START = " ("
+/** 欢迎语候选字号：从大到小试，取每一行都能独占一行的最大值。 */
+private val GREETING_SIZES = listOf(24, 22, 20, 18, 16)
 
 private const val GREETING_BASE_DELAY_MS = 45L
 
@@ -2013,15 +2010,9 @@ private fun greetingPauseAfter(grapheme: String): Long = when (grapheme) {
 }
 
 /**
- * 打字机欢迎语。首字延迟、逐字族推进、标点停顿、点击补全及每会话只播一次均保持不变。
- *
- * 排版始终是**完整文案**：未显示字素也参与量宽与居中，仅设为透明，
- * 所以逐字显示不会重新测量/居中，也不会左右抖动。单行仍放在固定 64dp
- * 文案区的第一行，Logo 与双行状态完全同位。颜文字在行尾，用次级棕色。
- *
- * 正常固定 21sp / 32sp / 0.02em。只有**完整某一行**（含颜文字）按当前字号
- * 量出的宽度超过可用内容宽度时，才统一回退 20 → 19 → 18sp；18sp 仍不足时
- * 该行省略，不自动折行、不拆颜文字。字号在显示前由完整文案一次确定，打字中不变化。
+ * 11 月 22 日前的打字机排版：只用一个普通字符串的多行 Text 显示已播放前缀。
+ * 文本框按完整最长行量宽并由容器居中；每行也在屏幕中轴上居中。
+ * 会话状态保证重进后整段常显，不重播。
  */
 @Composable
 private fun TypewriterGreeting(
@@ -2031,55 +2022,70 @@ private fun TypewriterGreeting(
     initialDelayMs: Long = GREETING_INITIAL_DELAY_MS,
 ) {
     val c = LocalOrganic.current
-    val measurer = rememberTextMeasurer()
-    val probe = heading(GREETING_SIZES.first())
+    val full = remember(lines) { lines.joinToString("\n") }
+    var shown by rememberSaveable(full) { mutableIntStateOf(if (played) full.length else 0) }
+    var skip by remember { mutableStateOf(false) }
+
+    LaunchedEffect(full, played) {
+        if (played || shown >= full.length) {
+            shown = full.length
+            onPlayed()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(initialDelayMs)
+        val breaker = java.text.BreakIterator.getCharacterInstance()
+        breaker.setText(full)
+        var i = 0
+        while (i < full.length) {
+            if (skip) break
+            val next = breaker.following(i)
+            if (next == java.text.BreakIterator.DONE) break
+            val emitted = full.substring(i, next)
+            i = next
+            shown = i
+            kotlinx.coroutines.delay(greetingPauseAfter(emitted))
+        }
+        shown = full.length
+        onPlayed()
+    }
+
+    val shownText = full.take(shown)
+
     Column(
-        Modifier.fillMaxWidth().height(64.dp),
+        Modifier.fillMaxWidth().clickableNoRipple { skip = true },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        for (line in lines) {
-            // fillMaxWidth 提供逐行共享的屏幕中轴，而不是把文本框收到最长行。
-            BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
-                val availPx = with(LocalDensity.current) { maxWidth.toPx() }
-                val size = remember(lines, availPx, probe) {
-                    GREETING_SIZES.firstOrNull { s ->
-                        val style = probe.copy(
-                            fontSize = s.sp,
-                            lineHeight = 32.sp,
-                            letterSpacing = (s * 0.02f).sp,
-                        )
-                        lines.all { candidate ->
-                            measurer.measure(AnnotatedString(candidate), style = style, softWrap = false)
-                                .size.width.toFloat() <= availPx
-                        }
-                    } ?: GREETING_SIZES.last()
-                }
-                val style = probe.copy(
-                    fontSize = size.sp,
-                    lineHeight = 32.sp,
-                    letterSpacing = (size * 0.02f).sp,
-                )
-                val kaomojiAt = line.indexOf(GREETING_KAOMOJI_START)
-                val kaomojiColor = if (c.isDark) c.n500 else Color(0xFF6F604D)
-                val text = buildAnnotatedString {
-                    append(line)
-                    addStyle(SpanStyle(color = c.text), 0, if (kaomojiAt >= 0) kaomojiAt else line.length)
-                    if (kaomojiAt >= 0) {
-                        addStyle(SpanStyle(color = kaomojiColor), kaomojiAt, line.length)
+        BoxWithConstraints(
+            Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val measurer = rememberTextMeasurer()
+            val availPx = with(LocalDensity.current) { maxWidth.toPx() }
+            val probe = heading(GREETING_SIZES.first())
+            val size = remember(lines, availPx, probe) {
+                GREETING_SIZES.firstOrNull { s ->
+                    val style = probe.copy(fontSize = s.sp)
+                    lines.all { line ->
+                        measurer.measure(AnnotatedString(line), style = style)
+                            .size.width.toFloat() <= availPx
                     }
-                }
-                Text(
-                    text = text,
-                    style = style,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
-                        contentDescription = line
-                    },
-                )
+                } ?: GREETING_SIZES.last()
             }
+            val style = probe.copy(fontSize = size.sp, lineHeight = 34.sp)
+            val widestPx = remember(lines, size, availPx) {
+                lines.maxOf { measurer.measure(AnnotatedString(it), style = style).size.width }
+            }
+            Text(
+                text = shownText,
+                style = style,
+                textAlign = TextAlign.Center,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {
+                        contentDescription = lines.joinToString(" ")
+                    },
+            )
         }
     }
 }

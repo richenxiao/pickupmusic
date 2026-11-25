@@ -4216,6 +4216,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         agentMessages = emptyList()
         agentConversationId = null
         agentEditFromIndex = -1
+        agentGreetingPlayed = false
+        agentGreetingIndex = -1
         agentHistoryOpen = false
         // v1.3.11:清屏也把记忆状态收掉——它属于刚才那一轮,不该跟着新对话留在界面上
         agentMemoryFlow.reset()
