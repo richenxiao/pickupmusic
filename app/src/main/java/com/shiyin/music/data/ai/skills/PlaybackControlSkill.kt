@@ -164,9 +164,13 @@ object PlaybackControlSkill : AgentEngine.AgentSkill {
             }
             // 都不是 → 视作"用户记的歌名不完全准":放**最接近的一首**,并如实说明放了哪首、
             // 允许纠正。比回一句"请说完整歌名"有用得多(用户要的是听歌,不是被要求改名)。
+            //
+            // ⚠️ 必须 return@withContext——本 if 块下面是「其余动作」的 when,不写 return
+            // 会穿透下去被 `play/resume` 分支的「还没有选歌」顶掉:歌已经在放(playTracks
+            // 已执行),用户看到的却是失败回执(2026-11-25 真机实测,步骤 apply:FAILED)。
             val best = hits.first()
             ctx.playTracks(listOf(best), best.id)
-            done("库里没有完全同名的《$query》,给你放了最接近的《${best.title}》— ${best.artist}。不对的话说一声,我换。")
+            return@withContext done("库里没有完全同名的《$query》,给你放了最接近的《${best.title}》— ${best.artist}。不对的话说一声,我换。")
         }
 
         // ── 其余动作 ───────────────────────────────────────────────────────
