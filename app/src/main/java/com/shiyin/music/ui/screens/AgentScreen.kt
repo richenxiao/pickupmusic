@@ -352,21 +352,32 @@ fun AgentScreen(vm: MainViewModel) {
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
                 .statusBarsPadding(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // 8→6dp:360dp 屏宽下顶栏四个元素(返回/标题/模型胶囊/⋮)的横向预算
+            // 本来就紧,间距让位给标题与胶囊的实际内容。
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(c.surface).clickable {
                 vm.closeAgent()
             }, contentAlignment = Alignment.Center) {
                 OIcon(Lucide.ChevronLeft, 20.dp, c.text)
             }
             // v1.6 顶栏改版:标题吃弹性空间(右侧模型区有宽度上限,长模型名走省略号,
             // 不会把标题挤扁或顶偏);「新对话/历史/设置」三个圆钮收进最右的「⋮」。
-            Text("拾光Agent", style = heading(22), maxLines = 1, modifier = Modifier.weight(1f))
+            // 宽度仲裁:标题按内容取宽——页面名不许截(此前 weight 分配给它的空间
+            // 被胶囊吃掉,「拾光Agent」被裁成「拾光」);弹性空间全给模型胶囊,
+            // 胶囊内长模型名自己走省略号(完整名在下拉面板里,面板宽 ≥232dp)。
+            Text(
+                "拾光Agent",
+                style = heading(18),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             // 模型选择区与「⋮」是**两个独立入口**——模型切换不进更多菜单。
             AgentModelSelector(
                 vm = vm,
                 open = openDropdown == AgentDropdown.Models,
                 onOpenChange = { openDropdown = if (it) AgentDropdown.Models else null },
+                modifier = Modifier.weight(1f),
             )
             AgentMoreMenu(
                 vm = vm,
@@ -1038,6 +1049,7 @@ private fun AgentModelSelector(
     vm: MainViewModel,
     open: Boolean,
     onOpenChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val c = LocalOrganic.current
     val active = vm.llmProviders.firstOrNull { it.key == vm.llmActiveProvider }
@@ -1050,9 +1062,9 @@ private fun AgentModelSelector(
     val pillWidthDp = with(LocalDensity.current) {
         anchor?.takeIf { it.isAttached }?.size?.width?.toDp() ?: 0.dp
     }
-    // 面板宽度与胶囊严格一致：不再设 200dp 下限把面板撑宽、和胶囊错位。
-    // 锚点尚未测量到(理论上的首帧)时给一个稳妥回退值。
-    val panelWidth = (if (pillWidthDp > 0.dp) pillWidthDp else 168.dp)
+    // 面板宽度不再与胶囊严格一致：胶囊收窄到 150dp 给页标题让位后，若面板同宽，
+    // 长模型名全部截断成「sensenova-…」看不出彼此。下限 232dp，上限屏宽-32。
+    val panelWidth = maxOf(if (pillWidthDp > 0.dp) pillWidthDp else 168.dp, 232.dp)
         .coerceAtMost(LocalConfiguration.current.screenWidthDp.dp - 32.dp)
 
     /** 拉取可用模型列表——与设置页 ProviderConfigCard.fetchModels 同一逻辑与文案。 */
@@ -1098,7 +1110,9 @@ private fun AgentModelSelector(
             ).value
         } else 0f
     }
-    Box {
+    // 外层吃调用方给的弹性空间并右对齐:胶囊宽度 = min(168dp, 剩余空间)——
+    // 宽屏完整、窄屏自己收窄(页标题已按内容先取宽)。
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
         Row(
             Modifier
                 .onGloballyPositioned { anchor = it }
@@ -1110,7 +1124,7 @@ private fun AgentModelSelector(
                     onOpenChange(!open)
                     if (!open && !fetched && !loading) fetch()
                 }
-                .padding(start = 12.dp, end = 9.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 10.dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -1263,7 +1277,7 @@ private fun AgentMoreMenu(
     )
     Box {
         Box(
-            Modifier.size(38.dp).onGloballyPositioned { anchor = it }
+            Modifier.size(36.dp).onGloballyPositioned { anchor = it }
                 .clip(CircleShape).background(c.surface)
                 .clickable { onOpenChange(!open) },
             contentAlignment = Alignment.Center,
@@ -1571,8 +1585,8 @@ private fun AgentBubble(
                 }
             } else {
                 // v1.3.9: 顺序修正(定调)——**思考链在上、最终输出在下**。
-                // 之前是 [已思考] → [正文] → [查看思考过程],正文被夹在中间;
-                // 现在:先思考块(已思考 / 查看思考过程 + 展开记录),再正文。
+                // 之前是 [已思考] → [正文] → [查看执行过程],正文被夹在中间;
+                // 现在:先思考块(已思考 / 查看执行过程 + 展开记录),再正文。
                 val showProcessHistory = msg.processHistory.size >= 2 ||
                     msg.processHistory.any { it.summary?.isNotBlank() == true }
                 if (showProcessHistory) {
@@ -1593,7 +1607,9 @@ private fun AgentBubble(
                                 style = body(11f, FontWeight.Normal, c.n500),
                             )
                             Text(
-                                "查看思考过程",
+                                // 与 ThinkingBlock 的「已思考 X 秒」区分开:这里展开的是
+                                // 执行记录(搜索/工具/思考的时间顺序),不是模型的推理文本。
+                                "查看执行过程",
                                 style = body(11.5f, FontWeight.Medium, c.n600),
                             )
                         }
@@ -1685,20 +1701,21 @@ private fun AgentBubble(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                                // 30→36dp:复制/重试是高频操作,30dp 触控目标偏小。
                                 Box(
-                                    Modifier.size(30.dp).clip(CircleShape)
+                                    Modifier.size(36.dp).clip(CircleShape)
                                         .clickable {
                                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(msg.text))
                                             vm.showToast("已复制", null)
                                         },
                                     contentAlignment = Alignment.Center,
-                                ) { OIcon(Lucide.Copy, 15.dp, c.n500) }
+                                ) { OIcon(Lucide.Copy, 16.dp, c.n500) }
                                 if (isLast && !vm.agentRunning) {
                                     Box(
-                                        Modifier.size(30.dp).clip(CircleShape)
+                                        Modifier.size(36.dp).clip(CircleShape)
                                             .clickable { vm.retryAgentMessage(index) },
                                         contentAlignment = Alignment.Center,
-                                    ) { OIcon(Lucide.RefreshCw, 15.dp, c.n500) }
+                                    ) { OIcon(Lucide.RefreshCw, 16.dp, c.n500) }
                                 }
                             }
                             if (isLast) {

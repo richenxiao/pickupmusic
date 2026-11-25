@@ -4287,7 +4287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** v1.3.3: 思考耗时 ms(UI 折叠态显示"已思考 X 秒",真实计时不用长度估)。 */
         val thinkingMs: Long = 0L,
         /** v1.3.8: 中间状态历史(方案C折叠式)——记录 THINKING/TOOL 的时间顺序,
-         *  用于"查看思考过程"折叠区域。只在多轮交替或有 thinking summary 时显示入口。 */
+         *  用于"查看执行过程"折叠区域。只在多轮交替或有 thinking summary 时显示入口。 */
         val processHistory: List<ProcessStep> = emptyList(),
     )
 
