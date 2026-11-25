@@ -4458,8 +4458,8 @@ private fun DetailOverlayHost(
             "FlyDebug",
             "manualEffect track=${track?.id} bmp=${manualBmp?.width}x${manualBmp?.height} srcRect=${vm.playerCoverRectScreen}",
         )
-        if (manualBmp == null || vm.playerCoverRectScreen == null) {
-            // 没法手写飞行：直接显示详情封面。
+        if (!playerCoverFlightPlan(manualBmp != null, track != null, vm.playerCoverRectScreen != null, true).canFly) {
+            // 缺少曲目或起点矩形时才放弃；确认没有位图时由生成封面飞行。
             com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect FALLBACK bmpNull=${manualBmp == null} rectNull=${vm.playerCoverRectScreen == null}")
             manualLandedRef = ref
             vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
@@ -4518,7 +4518,7 @@ private fun DetailOverlayHost(
         }
         val src = vm.playerCoverRectScreen
         val tgt = tgtCover
-        if (bmp == null || src == null || tgt == null) {
+        if (!playerCoverFlightPlan(bmp != null, track != null, src != null, tgt != null).canFly) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "reverse FALLBACK bmp=${bmp != null} src=${src != null} tgt=${tgt != null}")
             vm.playerReturnToExistingDetail = false
             vm.playerReverseScrollTop = false
@@ -4551,7 +4551,7 @@ private fun DetailOverlayHost(
                 com.shiyin.music.ui.components.ArtCache.load(context, track, 1024)
             }
         }
-        if (srcAlbum == null || dstCard == null || bmp == null) {
+        if (!playerCoverFlightPlan(bmp != null, track != null, srcAlbum != null, dstCard != null).canFly) {
             vm.artistReturnFlight = false
             return@LaunchedEffect
         }
@@ -5913,8 +5913,19 @@ private fun DetailOverlayHost(
         }
         // P1：播放页跨窗口封面飞行层（唯一飞行来源；详情封面此时隐藏）。
         val srcRect = vm.playerCoverRectScreen
-        if (manualActive && manualBmp != null && srcRect != null && tgtCover != null) {
-            val bmp = manualBmp!!
+        val manualTrack = vm.playerCoverTrackId?.let { vm.trackById(it) }
+            ?: shown?.coverTrackId?.let { vm.trackById(it) }
+        val manualPalette = manualTrack?.let { com.shiyin.music.ui.components.coverPalette(it.paletteIndex) }
+        val manualPlan = playerCoverFlightPlan(
+            hasBitmap = manualBmp != null,
+            hasCoverTrack = manualTrack != null,
+            hasSourceRect = srcRect != null,
+            hasTargetRect = tgtCover != null,
+        )
+        if (manualActive && manualPlan.canFly && srcRect != null && tgtCover != null) {
+            val bmp = manualBmp
+            val manualPlaceholder = manualPalette
+            val manualLetter = manualTrack?.initial.orEmpty()
             val tgt = tgtCover!!
             val origin = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
             val p = manualProgress
@@ -5957,18 +5968,48 @@ private fun DetailOverlayHost(
                         )
                     }
                     clipPath(path) {
-                        drawImage(
-                            image = bmp.asImageBitmap(),
-                            srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                            srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
-                            dstOffset = androidx.compose.ui.unit.IntOffset(
-                                l.roundToInt(), t.roundToInt(),
-                            ),
-                            dstSize = androidx.compose.ui.unit.IntSize(
-                                (r - l).roundToInt().coerceAtLeast(1),
-                                (b - t).roundToInt().coerceAtLeast(1),
-                            ),
-                        )
+                        if (manualPlan.drawBitmap && bmp != null) {
+                            drawImage(
+                                image = bmp.asImageBitmap(),
+                                srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                                srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                dstOffset = androidx.compose.ui.unit.IntOffset(
+                                    l.roundToInt(), t.roundToInt(),
+                                ),
+                                dstSize = androidx.compose.ui.unit.IntSize(
+                                    (r - l).roundToInt().coerceAtLeast(1),
+                                    (b - t).roundToInt().coerceAtLeast(1),
+                                ),
+                            )
+                        } else if (manualPlan.drawPlaceholder && manualPlaceholder != null) {
+                            val side = (b - t).coerceAtLeast(1f)
+                            drawRect(
+                                manualPlaceholder.first,
+                                topLeft = androidx.compose.ui.geometry.Offset(l, t),
+                                size = androidx.compose.ui.geometry.Size(r - l, b - t),
+                            )
+                            if (manualLetter.isNotEmpty()) {
+                                val layout = flyerMeasurer.measure(
+                                    androidx.compose.ui.text.AnnotatedString(manualLetter),
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        fontFamily = com.shiyin.music.ui.theme.Caprasimo,
+                                        fontSize = (side / density * 0.36f).sp,
+                                        color = manualPlaceholder.second,
+                                    ),
+                                )
+                                drawText(
+                                    layout,
+                                    topLeft = androidx.compose.ui.geometry.Offset(
+                                        (l + r) / 2f - layout.size.width / 2f,
+                                        (t + b) / 2f - layout.size.height / 2f,
+                                    ),
+                                )
+                            }
+                            com.shiyin.music.ui.AnimProbe.record(
+                                "manual:placeholder",
+                                mapOf("palette" to (manualTrack?.paletteIndex?.toFloat() ?: -1f)),
+                            )
+                        }
                     }
                 }
             }

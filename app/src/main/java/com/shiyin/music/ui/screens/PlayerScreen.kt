@@ -32,6 +32,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -90,6 +91,7 @@ import com.shiyin.music.data.formatDuration
 import com.shiyin.music.ui.components.LyricsMorphSpec
 import com.shiyin.music.ui.components.CoverRatio
 import com.shiyin.music.ui.components.OIcon
+import androidx.compose.ui.platform.testTag
 import com.shiyin.music.ui.components.body
 import com.shiyin.music.ui.components.coverPalette
 import com.shiyin.music.ui.components.heading
@@ -307,41 +309,42 @@ fun PlayerScreen(vm: MainViewModel) {
                         .padding(top = 16.dp, bottom = 22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
+                    val (placeholderBg, placeholderFg) = coverPalette(track.paletteIndex)
+                    BoxWithConstraints(
                         Modifier
                             .fillMaxSize()
                             .shadowLg(RoundedCornerShape(16.dp))
-                            .clip(RoundedCornerShape(16.dp)),
+                            .graphicsLayer { alpha = if (vm.playerCoverHidden) 0f else 1f }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(placeholderBg)
+                            // 无位图也有稳定封面：与真实分支同一份屏幕矩形与专辑点击入口。
+                            .onGloballyPositioned { coords ->
+                                val p = coords.positionInWindow()
+                                val loc = IntArray(2)
+                                rootView.getLocationOnScreen(loc)
+                                val ty = vm.playerOverlayTranslateY
+                                vm.playerCoverRectScreen = Rect(
+                                    loc[0] + p.x, loc[1] + p.y - ty,
+                                    loc[0] + p.x + coords.size.width,
+                                    loc[1] + p.y + coords.size.height - ty,
+                                )
+                            }
+                            .testTag("player_cover")
+                            .clickable {
+                                val key = com.shiyin.music.data.albumKeyOf(track.album, track.artist, track.albumId)
+                                if (com.shiyin.music.ui.theme.Motion.PlayerCoverFlightEnabled) {
+                                    vm.startPlayerCoverFlight(track.id, key)
+                                } else {
+                                    vm.openAlbumAfterPlayerExit(key)
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            Modifier
-                                .size(240.dp)
-                                .align(Alignment.TopEnd)
-                                .offset(x = 60.dp, y = (-76).dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f))
-                        )
-                        Box(
-                            Modifier
-                                .size(170.dp)
-                                .align(Alignment.BottomStart)
-                                .offset(x = (-42).dp, y = 52.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.10f))
-                        )
                         Text(
                             track.initial,
                             fontFamily = Caprasimo,
-                            style = body(110f, FontWeight.Normal, artFg).copy(fontFamily = Caprasimo),
-                        )
-                        Text(
-                            track.album,
-                            style = body(12f, FontWeight.Bold, artFg.copy(alpha = 0.75f)).copy(letterSpacing = 1.sp),
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 18.dp, bottom = 14.dp),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = body(maxWidth.value * 0.36f, FontWeight.Normal, placeholderFg)
+                                .copy(fontFamily = Caprasimo),
                         )
                     }
                 }
