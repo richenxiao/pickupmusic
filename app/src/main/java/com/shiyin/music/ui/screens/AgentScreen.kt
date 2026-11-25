@@ -352,32 +352,21 @@ fun AgentScreen(vm: MainViewModel) {
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
                 .statusBarsPadding(),
             verticalAlignment = Alignment.CenterVertically,
-            // 8→6dp:360dp 屏宽下顶栏四个元素(返回/标题/模型胶囊/⋮)的横向预算
-            // 本来就紧,间距让位给标题与胶囊的实际内容。
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(c.surface).clickable {
+            Box(Modifier.size(38.dp).clip(CircleShape).background(c.surface).clickable {
                 vm.closeAgent()
             }, contentAlignment = Alignment.Center) {
                 OIcon(Lucide.ChevronLeft, 20.dp, c.text)
             }
             // v1.6 顶栏改版:标题吃弹性空间(右侧模型区有宽度上限,长模型名走省略号,
             // 不会把标题挤扁或顶偏);「新对话/历史/设置」三个圆钮收进最右的「⋮」。
-            // 宽度仲裁:标题按内容取宽——页面名不许截(此前 weight 分配给它的空间
-            // 被胶囊吃掉,「拾光Agent」被裁成「拾光」);弹性空间全给模型胶囊,
-            // 胶囊内长模型名自己走省略号(完整名在下拉面板里,面板宽 ≥232dp)。
-            Text(
-                "拾光Agent",
-                style = heading(18),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text("拾光Agent", style = heading(22), maxLines = 1, modifier = Modifier.weight(1f))
             // 模型选择区与「⋮」是**两个独立入口**——模型切换不进更多菜单。
             AgentModelSelector(
                 vm = vm,
                 open = openDropdown == AgentDropdown.Models,
                 onOpenChange = { openDropdown = if (it) AgentDropdown.Models else null },
-                modifier = Modifier.weight(1f),
             )
             AgentMoreMenu(
                 vm = vm,
@@ -1049,7 +1038,6 @@ private fun AgentModelSelector(
     vm: MainViewModel,
     open: Boolean,
     onOpenChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val c = LocalOrganic.current
     val active = vm.llmProviders.firstOrNull { it.key == vm.llmActiveProvider }
@@ -1062,8 +1050,8 @@ private fun AgentModelSelector(
     val pillWidthDp = with(LocalDensity.current) {
         anchor?.takeIf { it.isAttached }?.size?.width?.toDp() ?: 0.dp
     }
-    // 面板宽度不再与胶囊严格一致：胶囊收窄到 150dp 给页标题让位后，若面板同宽，
-    // 长模型名全部截断成「sensenova-…」看不出彼此。下限 232dp，上限屏宽-32。
+    // 面板宽度不再与胶囊严格一致：胶囊只有 ≤168dp，若面板同宽，长模型名
+    // 全部截断成「sensenova-…」看不出彼此。面板下限 232dp，上限屏宽-32。
     val panelWidth = maxOf(if (pillWidthDp > 0.dp) pillWidthDp else 168.dp, 232.dp)
         .coerceAtMost(LocalConfiguration.current.screenWidthDp.dp - 32.dp)
 
@@ -1110,9 +1098,7 @@ private fun AgentModelSelector(
             ).value
         } else 0f
     }
-    // 外层吃调用方给的弹性空间并右对齐:胶囊宽度 = min(168dp, 剩余空间)——
-    // 宽屏完整、窄屏自己收窄(页标题已按内容先取宽)。
-    Box(modifier, contentAlignment = Alignment.CenterEnd) {
+    Box {
         Row(
             Modifier
                 .onGloballyPositioned { anchor = it }
@@ -1124,7 +1110,7 @@ private fun AgentModelSelector(
                     onOpenChange(!open)
                     if (!open && !fetched && !loading) fetch()
                 }
-                .padding(start = 10.dp, end = 7.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 12.dp, end = 9.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -1277,7 +1263,7 @@ private fun AgentMoreMenu(
     )
     Box {
         Box(
-            Modifier.size(36.dp).onGloballyPositioned { anchor = it }
+            Modifier.size(38.dp).onGloballyPositioned { anchor = it }
                 .clip(CircleShape).background(c.surface)
                 .clickable { onOpenChange(!open) },
             contentAlignment = Alignment.Center,
