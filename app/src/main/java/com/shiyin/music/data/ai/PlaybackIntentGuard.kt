@@ -98,9 +98,15 @@ object PlaybackIntentGuard {
         // 更正优先于控制/动作判定:它同样是"要你做事",不能落进 NONE
         if (CORRECTION.any { t.contains(it) }) return Intent.PLAY
         if (CONTROL.any { t.contains(it) }) return Intent.CONTROL
-        if (ACTION.any { t.contains(it) }) return Intent.PLAY
+        if (ACTION.any { t.contains(it) } || explicitPlaybackTarget(userText) != null) return Intent.PLAY
         return Intent.NONE
     }
+
+    /** 英文「play + 明确目标」与中文播放指令同样处理，不要求用户改用中文。 */
+    fun explicitPlaybackTarget(userText: String): String? =
+        Regex("^\\s*play\\s+(.+?)\\s*$", RegexOption.IGNORE_CASE)
+            .find(userText)?.groupValues?.get(1)?.trim()
+            ?.removeSurrounding("《", "》")?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * 从**需求原话**确定性推断"要单曲还是整张"。

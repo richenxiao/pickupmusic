@@ -261,6 +261,8 @@ object AgentTools {
         val options: List<String>,
         val optionNotes: List<String> = emptyList(),
         val optionMessages: Map<String, String> = emptyMap(),
+        /** 已确认的结构化动作；不依赖选项文案格式，也不再交给弱模型重解释。 */
+        val optionInvocations: Map<String, SkillInvocation> = emptyMap(),
     ) {
         /** 点选后实际要发的消息:有映射用映射,否则原样发选项文案。 */
         fun messageFor(option: String): String = optionMessages[option]?.takeIf { it.isNotBlank() } ?: option
@@ -281,6 +283,26 @@ object AgentTools {
         if (stripped.isNotEmpty() && stripped != original) return "播放《$stripped》"
         if (stripped.isEmpty()) return original
         return if (PlaybackIntentGuard.classify(original) == PlaybackIntentGuard.Intent.NONE) "播放 $original" else original
+    }
+
+    /**
+     * 已点名的播放选项不必再让模型解释一遍。解析失败仍返回 null，走正常模型分发；
+     * 最终查找仍由播放技能读取真实曲库完成。
+     */
+    internal fun confirmedPlaybackInvocation(text: String): SkillInvocation? {
+        val t = text.trim()
+        val target = PlaybackIntentGuard.quotedTarget(t)
+            ?: Regex("^播放(?:单曲|整张(?:专辑)?)\\s+(.+)$").find(t)?.groupValues?.get(1)?.trim()
+            ?: return null
+        if (target.isBlank() || !t.startsWith("播放")) return null
+        val scope = when (PlaybackIntentGuard.userScope(t)) {
+            PlaybackIntentGuard.SCOPE_ALBUM -> PlaybackIntentGuard.SCOPE_ALBUM
+            else -> PlaybackIntentGuard.SCOPE_TRACK
+        }
+        return SkillInvocation(
+            "playback_control",
+            mapOf("action" to "play", "target" to target, "scope" to scope),
+        )
     }
 
     /**

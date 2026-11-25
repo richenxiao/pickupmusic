@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -361,6 +362,16 @@ fun AppRoot(vm: MainViewModel) {
                             //   用户看到的"切换途中残留很多元素"（切完则干净，实测 bbox=None）。
                             //   FlClash 用的是 PageView：两页各移动**一整屏宽**、并排交接、
                             //   同速同曲线，全程零重叠。这里照做：都用满宽 + 同一套时长/曲线。
+                            if (initialState == "agent" && targetState == "tabs") {
+                                // Agent 回首页是收起一张对话页，不再让首页横穿整屏。
+                                slideInHorizontally(
+                                    animationSpec = tween(Motion.EnterMs, easing = Motion.EmphasizedDecelerate),
+                                    initialOffsetX = { -(it / 24).coerceAtLeast(1) },
+                                ) + fadeIn(tween(180)) togetherWith slideOutHorizontally(
+                                    animationSpec = tween(250, easing = Motion.EmphasizedDecelerate),
+                                    targetOffsetX = { it / 6 },
+                                ) + fadeOut(tween(180))
+                            } else {
                             val forward = routeDepth(targetState) >= routeDepth(initialState)
                             val dir = if (forward) 1 else -1
                             slideInHorizontally(
@@ -376,6 +387,7 @@ fun AppRoot(vm: MainViewModel) {
                                 ),
                                 targetOffsetX = { -dir * it },
                             )
+                            }
                         },
                         label = "screen",
                     ) { key ->
@@ -421,24 +433,42 @@ fun AppRoot(vm: MainViewModel) {
                 }       // ← SharedTransitionLayout
             }
             val cur = vm.trackById(vm.player.currentId)
-            // v1.3.0: Agent 页是独立对话界面,不显示底部导航栏和 MiniPlayer。
-            // v1.3.6: MiniPlayer 进出加动画——播放页展开时向下滑出、收起时滑回,
-            // 用与播放 sheet 相同的 DecelerateEasing 曲线族,与下拉动作呼应(此前
-            // 瞬间消失/弹回,按帧生硬——实测反馈的正是这)。AnimatedVisibility 让
-            // 布局高度同步动画(收起滑回时 BottomNav 自然下移接住,不再跳)。
-            if (!vm.agentOpen) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = cur != null && !vm.playerOpen,
-                    enter = androidx.compose.animation.slideInVertically(
-                        animationSpec = tween(250, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
-                    ) { it } + androidx.compose.animation.fadeIn(tween(200)),
-                    exit = androidx.compose.animation.slideOutVertically(
-                        animationSpec = tween(200, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
-                    ) { it } + androidx.compose.animation.fadeOut(tween(150)),
-                ) {
-                    if (cur != null) MiniPlayer(vm, cur)
+            val homeChromeVisible by androidx.compose.runtime.produceState(
+                initialValue = !vm.agentOpen,
+                vm.agentOpen,
+            ) {
+                if (!vm.agentOpen) {
+                    kotlinx.coroutines.delay(120)
+                    value = true
+                } else {
+                    value = false
                 }
-                BottomNav(vm)
+            }
+            val chromeHeight = if (cur != null && !vm.playerOpen) 134.dp else 68.dp
+            val chromeAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (homeChromeVisible) 1f else 0f,
+                animationSpec = tween(180),
+                label = "agentReturnChromeFade",
+            )
+            Box(Modifier.height(chromeHeight)) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !vm.agentOpen,
+                    enter = fadeIn(tween(180, delayMillis = 100)),
+                    exit = fadeOut(tween(100)),
+                ) {
+                    Column(
+                        Modifier.graphicsLayer { alpha = chromeAlpha },
+                    ) {
+                        AnimatedVisibility(
+                            visible = cur != null && !vm.playerOpen,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(100)),
+                        ) {
+                            if (cur != null) MiniPlayer(vm, cur)
+                        }
+                        BottomNav(vm, animateSelection = false)
+                    }
+                }
             }
         }
 
@@ -1593,7 +1623,7 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
 }
 
 @Composable
-private fun BottomNav(vm: MainViewModel) {
+private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
     val c = LocalOrganic.current
     // 2026-10-30 定稿：去掉"矩阵滑块"胶囊；选中态改为图标放大回弹 + 颜色过渡
     // （原型 #bar u：scale 1.28 / 350ms / cubic-bezier(.34,1.56,.64,1)；color 250ms）。
@@ -1622,10 +1652,10 @@ private fun BottomNav(vm: MainViewModel) {
                 )
                 val iconScale by androidx.compose.animation.core.animateFloatAsState(
                     targetValue = if (active) Motion.NavScale else 1f,
-                    animationSpec = androidx.compose.animation.core.tween(
+                    animationSpec = if (animateSelection) tween(
                         Motion.NavScaleMs,
                         easing = Motion.NavBounce,
-                    ),
+                    ) else snap(),
                     label = "navScale",
                 )
                 Column(

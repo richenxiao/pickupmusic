@@ -4500,6 +4500,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用户在 Agent 页发指令。 */
     fun sendAgentMessage(text: String) {
+        sendAgentMessage(text, confirmedPlan = null)
+    }
+
+    private fun sendAgentMessage(text: String, confirmedPlan: com.shiyin.music.data.ai.AgentEngine.IntentPlan?) {
         if (agentRunning || text.isBlank()) return
         // v1.3.15:新一轮 → 回合序号 +1,并记下原话(推荐槽位的 TTL 按回合算;
         // 技能还要在原话里兜底扫"用户到底点了哪个歌手")。
@@ -4626,7 +4630,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // v1.3.8(D2): 高频单条指令本地快速路径——命中即零 LLM 往返直接执行
                 // (golden path:「打开专辑 → 排成正确顺序」)。已收窄到 album_sort 一条;
                 // 其余技能的本地正则消歧删除,语义消歧交给工具 description。
-                val fastPlan = com.shiyin.music.data.ai.AgentEngine.fastPathPlan(text)
+                val fastPlan = confirmedPlan ?: com.shiyin.music.data.ai.AgentEngine.fastPathPlan(text)
 
                 // ── ① 检索 ───────────────────────────────────────────────────────
                 // 保持既有行为:非 fastPath 一律检索(相关性由门槛裁决);fastPath 不做无意义检索。
@@ -5017,8 +5021,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     //    "继续播放"分支回"还没有选歌"(2026-11-24 真机实测,确认卡补发后仍复现)。
                     //    用户原话里有《》点名就直接补回参数——补全信息,不是否决模型。
                     if (execArgs["target"].isNullOrBlank()) {
-                        com.shiyin.music.data.ai.PlaybackIntentGuard.quotedTarget(text)
-                            ?.let { execArgs = execArgs + ("target" to it) }
+                        val target = com.shiyin.music.data.ai.PlaybackIntentGuard.quotedTarget(text)
+                            ?: com.shiyin.music.data.ai.PlaybackIntentGuard.explicitPlaybackTarget(text)
+                        target?.let { execArgs = execArgs + ("target" to it) }
                     }
                     val guardTarget = execArgs["target"]?.takeIf { it.isNotBlank() }
                         ?: execArgs["title"]?.takeIf { it.isNotBlank() }
@@ -5042,6 +5047,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             agentClarify = com.shiyin.music.data.ai.AgentTools.ClarifyRequest(
                                 question = "「$guardTarget」在库里既是单曲也是专辑,放哪个?",
                                 options = listOf("播放单曲 $guardTarget", "播放整张专辑 $guardTarget"),
+                                optionInvocations = mapOf(
+                                    "播放单曲 $guardTarget" to com.shiyin.music.data.ai.AgentTools.SkillInvocation(
+                                        "playback_control",
+                                        mapOf("action" to "play", "target" to guardTarget, "scope" to "track"),
+                                    ),
+                                    "播放整张专辑 $guardTarget" to com.shiyin.music.data.ai.AgentTools.SkillInvocation(
+                                        "playback_control",
+                                        mapOf("action" to "play", "target" to guardTarget, "scope" to "album"),
+                                    ),
+                                ),
                             )
                             val streamed0 = (streamedReply ?: agentMessages.getOrNull(msgIdx)?.text).orEmpty()
                             if (streamed0.isBlank()) agentMessages = agentMessages.removeAt(msgIdx)
@@ -5368,7 +5383,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseAgentClarify(option: String) {
         val req = agentClarify ?: return
         agentClarify = null
-        sendAgentMessage(req.messageFor(option))
+        val direct = (req.optionInvocations[option]
+            ?: com.shiyin.music.data.ai.AgentTools.confirmedPlaybackInvocation(req.messageFor(option)))?.let {
+            com.shiyin.music.data.ai.AgentEngine.IntentPlan(it.key, it.args, emptyList())
+        }
+        sendAgentMessage(req.messageFor(option), confirmedPlan = direct)
     }
 
     /**

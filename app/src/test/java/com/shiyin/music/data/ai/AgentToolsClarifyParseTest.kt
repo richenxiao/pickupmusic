@@ -82,4 +82,66 @@ class AgentToolsClarifyParseTest {
         val card = AgentTools.ClarifyRequest("想听哪一首?", listOf("播放《快乐崇拜》"))
         assertEquals("播放《快乐崇拜》", card.messageFor("播放《快乐崇拜》"))
     }
+
+    @Test
+    fun `已点名的推荐卡直接携带歌名与播放动作`() {
+        assertEquals(
+            AgentTools.SkillInvocation(
+                "playback_control",
+                mapOf("action" to "play", "target" to "F.T.W", "scope" to "track"),
+            ),
+            AgentTools.confirmedPlaybackInvocation("播放《F.T.W》"),
+        )
+    }
+
+    @Test
+    fun `单曲与专辑确认卡保留用户选定的范围`() {
+        assertEquals(
+            AgentTools.SkillInvocation(
+                "playback_control",
+                mapOf("action" to "play", "target" to "F.T.W", "scope" to "track"),
+            ),
+            AgentTools.confirmedPlaybackInvocation("播放单曲《F.T.W》"),
+        )
+        assertEquals(
+            AgentTools.SkillInvocation(
+                "playback_control",
+                mapOf("action" to "play", "target" to "F.T.W", "scope" to "album"),
+            ),
+            AgentTools.confirmedPlaybackInvocation("播放整张专辑《F.T.W》"),
+        )
+    }
+
+    @Test
+    fun `运行时未加书名号的单曲与专辑选项也可直接执行`() {
+        assertEquals(
+            "F.T.W",
+            AgentTools.confirmedPlaybackInvocation("播放单曲 F.T.W")?.args?.get("target"),
+        )
+        assertEquals(
+            "album",
+            AgentTools.confirmedPlaybackInvocation("播放整张专辑 F.T.W")?.args?.get("scope"),
+        )
+    }
+
+    @Test
+    fun `运行时单曲与专辑选项以结构化参数执行 - 不依赖文案重新解析`() {
+        val expected = AgentTools.SkillInvocation(
+            "playback_control",
+            mapOf("action" to "play", "target" to "F.T.W", "scope" to "track"),
+        )
+        val card = AgentTools.ClarifyRequest(
+            question = "放哪个?",
+            options = listOf("播放单曲 F.T.W"),
+            optionInvocations = mapOf("播放单曲 F.T.W" to expected),
+        )
+        assertEquals(expected, card.optionInvocations[card.options.single()])
+    }
+
+    @Test
+    fun `模糊回答与非播放选项不绕过模型检索与澄清`() {
+        for (text in listOf("播放它", "不用放,只是聊聊", "随便来一首", "F.T.W", "播放")) {
+            assertEquals("「$text」不应被当成已确认目标", null, AgentTools.confirmedPlaybackInvocation(text))
+        }
+    }
 }

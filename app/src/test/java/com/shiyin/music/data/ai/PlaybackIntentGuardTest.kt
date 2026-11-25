@@ -165,4 +165,12 @@ class PlaybackIntentGuardTest {
         assertEquals(null, PlaybackIntentGuard.quotedTarget("播放晴天"))
         assertEquals(null, PlaybackIntentGuard.quotedTarget("《》"))
     }
+
+    @Test
+    fun `英文播放指令也有执行意图并携带目标`() {
+        assertEquals(PlaybackIntentGuard.Intent.PLAY, PlaybackIntentGuard.classify("play F.T.W"))
+        assertEquals("F.T.W", PlaybackIntentGuard.explicitPlaybackTarget("play F.T.W"))
+        assertEquals(PlaybackIntentGuard.Intent.NONE, PlaybackIntentGuard.classify("display settings"))
+        assertEquals(null, PlaybackIntentGuard.explicitPlaybackTarget("display settings"))
+    }
 }
