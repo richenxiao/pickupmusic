@@ -67,7 +67,8 @@ object LlmConfig {
             val preset = PRESETS.firstOrNull { it.key == k }
             LlmProviderConfig(
                 key = k,
-                displayName = p.displayName ?: preset?.displayName ?: k,
+                // 空名称是自定义供应商的合法状态：界面以默认名作暗色占位，不能在这里填回稳定 key。
+                displayName = p.displayName ?: preset?.displayName ?: "",
                 baseUrl = p.baseUrl ?: preset?.baseUrl ?: "",
                 apiKey = p.apiKey ?: "",
                 model = p.model?.takeIf { it.isNotBlank() } ?: preset?.model ?: "",

@@ -188,6 +188,15 @@ class BackupPreviewerTest {
         assertEquals(0, p.totalRows)
     }
 
+    @Test fun secretSettingsAreVisibleWithoutShowingTheirValues() {
+        val p = BackupPreviewer.preview(backup(), pathToId, nameToAlbum)
+        assertTrue(p.hasSecrets)
+        assertTrue(p.summary().contains("含 API Key 与凭据"))
+        assertFalse(p.summary().contains("sk-"))
+        val noSecrets = BackupPreviewer.preview("""{"version":2,"settings":{"gapless":"b:1"}}""", pathToId, nameToAlbum)
+        assertFalse(noSecrets.hasSecrets)
+    }
+
     @Test fun imageFilesCounted() {
         val p = BackupPreviewer.preview("""{"version":2}""", pathToId, nameToAlbum, imageFiles = 3)
         assertEquals(3, p.imageFiles)

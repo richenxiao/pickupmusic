@@ -25,7 +25,8 @@ object LyricsFetchSkill : AgentEngine.AgentSkill {
     override val description =
         "从**内置**歌词源检索当前播放歌曲的歌词。" +
             "注意:这只是来源之一,不是「找歌词」的全部——**内置源都没有时别就此收手**: " +
-            "改用 web_search 上网找,找到歌词后用 save_lyrics 落地(可撤销,歌词本里能删/换源)。"
+            "改用 web_search 上网找：查询必须带当前曲名+歌手，首轮加 lrc/歌词；空结果或同名错歌时保留歌手换词再搜。" +
+            "有候选页就用 web_fetch 读取完整正文，核对曲名歌手后再用 save_lyrics 落地(可撤销,歌词本里能删/换源)。"
     override val parameters = """{"type":"object","properties":{},"required":[]}"""
     override fun panelSteps(args: Map<String, String>) = listOf(
         AgentEngine.PanelStep("search", "搜索歌词源"),

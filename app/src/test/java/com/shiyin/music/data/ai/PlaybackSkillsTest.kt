@@ -233,6 +233,51 @@ class PlaybackSkillsTest {
     }
 
     @Test
+    fun `推荐卡完整指令误传为 target 时仍按书名号里的歌名播放`() {
+        val hit = track(42, "快乐崇拜", artist = "潘玮柏")
+        val ctx = PlaybackFake(libraryHits = listOf(hit))
+        val r = ctl(ctx, mapOf("action" to "play", "target" to "播放《快乐崇拜》"))
+        assertTrue("推荐卡不能退化成继续播放:${r.summary}", r.success)
+        assertEquals(hit.id, ctx.played?.first()?.id)
+    }
+
+    @Test
+    fun `播放书名号专辑且无同名单曲时放整张 - 外壳不污染专辑查找`() {
+        // 真机(2026-11-24):确认卡补发的「播放《F.T.W》」,F.T.W 是**专辑**不是单曲。
+        // 「播放《》」外壳若带进 findAlbum,永远查不到 → 退化成"还没有选歌"。
+        val albumTracks = listOf(
+            track(1, "怪塔儿哥", artist = "龍胆紫", album = "F.T.W"),
+            track(2, "另一首", artist = "龍胆紫", album = "F.T.W"),
+        )
+        val ctx = PlaybackFake(albumHits = mapOf("F.T.W" to albumTracks), libraryHits = emptyList())
+        val r = ctl(ctx, mapOf("action" to "play", "target" to "播放《F.T.W》"))
+        assertTrue("应成功:${r.summary}", r.success)
+        assertEquals("无同名单曲 → 放整张专辑", 2, ctx.played?.size)
+        assertTrue("要如实说明放的是专辑:${r.summary}", r.summary.contains("专辑"))
+    }
+
+    @Test
+    fun `点名了内容却被分发成 resume 时按播放处理 - resume 只在无目标时成立`() {
+        // 真机(2026-11-24):「播放单曲《F.T.W》」被弱模型分发成 action=resume,
+        // 目标被忽略、走"继续播放"分支回"还没有选歌"。点名了内容一律是 play。
+        val hit = track(7, "F.T.W", artist = "龍胆紫", album = "W.T.F")
+        val ctx = PlaybackFake(libraryHits = listOf(hit))
+        val r = ctl(ctx, mapOf("action" to "resume", "target" to "F.T.W"))
+        assertTrue("应成功:${r.summary}", r.success)
+        assertEquals(hit.id, ctx.played?.first()?.id)
+        assertEquals("不该走 resume", 0, ctx.resumedCount)
+    }
+
+    @Test
+    fun `连 action 都没填但带了目标时也按播放处理`() {
+        val hit = track(8, "晴天")
+        val ctx = PlaybackFake(libraryHits = listOf(hit))
+        val r = ctl(ctx, mapOf("target" to "晴天"))
+        assertTrue("应成功:${r.summary}", r.success)
+        assertEquals(hit.id, ctx.played?.first()?.id)
+    }
+
+    @Test
     fun `无法识别的动作给引导而不是静默成功`() {
         val ctx = PlaybackFake()
         val r = ctl(ctx, mapOf("action" to "dance"))

@@ -9,8 +9,8 @@ import com.shiyin.music.data.search.FuzzySearch
  * (2)一旦给了 web_search 又可能**什么都搜**(聊音乐感想也要搜一遍)。
  *
  * 分工:
- *  - [explicitQuery]:用户**明确要求**联网("帮我搜一下 X""网上查查 X")→ 返回查询词。
- *    这条是**确定性**的:调用方可以直接先搜好、把资料塞进上下文,不指望弱模型记得调工具。
+ *  - [explicitQuery]:识别用户是否明确要求联网；实际检索词与 URL 读取由 Agent
+ *    先理解意图后决定，禁止把整句提示词直接当关键词发送。
  *  - [looksTimeSensitive]:问法天然需要最新信息("最近/最新/今年/发行/巡演…")→ 只作为
  *    **提示**(判断仍交给模型),不强制联网 —— 避免"所有问题都联网"。
  *
@@ -18,7 +18,31 @@ import com.shiyin.music.data.search.FuzzySearch
  */
 object WebSearchPolicy {
 
-    /** 明确要求联网的说法。 */
+    fun containsHttpUrl(userText: String): Boolean =
+        Regex("(?i)https?://[^\\s，。！？]+").containsMatchIn(userText)
+
+    /** 用户明确要“从网页/网络抓歌词”：可跳过内置源，第一轮必须联网。 */
+    fun explicitLyricsWebIntent(userText: String): Boolean {
+        val t = FuzzySearch.normalize(userText)
+        if (t.isEmpty()) return false
+        val lyrics = listOf("歌词", "lrc", "lyrics").any { t.contains(it, ignoreCase = true) }
+        val web = listOf("网络", "网上", "网页", "链接", "抓取", "获取", "读取", "搜索", "搜一下", "找找").any {
+            t.contains(it, ignoreCase = true)
+        }
+        return lyrics && web
+    }
+
+    /** 首轮保留歌手约束；换词只调整资料类型，不丢歌手去扩大成泛搜。 */
+    fun lyricsQuery(title: String, artist: String, round: Int = 0): String {
+        val name = title.trim().removeSurrounding("《", "》")
+        val who = artist.trim().removeSurrounding("《", "》")
+        val suffixes = listOf("lrc 歌词", "完整歌词", "歌词 文本")
+        val suffix = suffixes[round.coerceIn(0, suffixes.lastIndex)]
+        val cleaned = name.replace(Regex("(?i)\\s*(?:lrc|完整歌词|歌词|文本)\\s*"), " ").trim()
+        return listOf(cleaned, who, suffix).filter { it.isNotBlank() }.joinToString(" ")
+            .replace(Regex("\\s+"), " ")
+    }
+
     private val EXPLICIT = listOf(
         "帮我搜", "帮我查", "给我搜", "给我查", "搜一下", "搜索一下", "搜搜看", "搜搜",
         "查一下", "查一查", "查查", "网上查", "网上搜", "上网查", "上网搜", "联网查", "联网搜",

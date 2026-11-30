@@ -113,6 +113,55 @@ object LlmClient {
         .build()
 
     /**
+     * SSE 停滞看门狗:readTimeout 只管"**完全没有字节**"——供应商若在流里周期性发
+     * 保活行(注释行/心跳,不进 data:),读超时被无限刷新,而模型后续 chunk 永远不到,
+     * 调用方永远停在"思考中"(2026-11-23 模拟器实测:sensenova 思考链流完后 tool_calls
+     * 始终不来,Agent 页挂了 3550 秒)。
+     *
+     * 看门狗盯**有意义数据**(content/reasoning/tool_calls/usage chunk)的到达时间,
+     * 停滞超过 [stallMs] 就触发 [onStall](生产里 = `Call.cancel()`,读循环抛
+     * IOException,走既有"网络异常→重试一次→报错"路径收口)。
+     * 线程是 daemon,任何路径都必须 [close](读循环的 finally 里)。
+     */
+    internal class StreamStallWatchdog(
+        private val stallMs: Long,
+        tickMs: Long = 2_000,
+        private val onStall: () -> Unit,
+    ) {
+        private val lastMeaningfulAt = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+        @Volatile private var closed = false
+        /** true = 本次结束是看门狗判的停滞(给调用方换成可读文案用)。 */
+        @Volatile var stalled = false; private set
+
+        private val thread = kotlin.concurrent.thread(isDaemon = true, name = "llm-sse-watchdog") {
+            while (!closed) {
+                try {
+                    Thread.sleep(tickMs)
+                } catch (_: InterruptedException) {
+                    if (closed) break
+                }
+                if (closed) break
+                val idleMs = (System.nanoTime() - lastMeaningfulAt.get()) / 1_000_000
+                if (idleMs > stallMs) {
+                    stalled = true
+                    onStall()
+                    break
+                }
+            }
+        }
+
+        /** 有意义的 chunk 到达(正文/思考/工具调用/用量)——保活行不算。 */
+        fun onMeaningful() {
+            lastMeaningfulAt.set(System.nanoTime())
+        }
+
+        fun close() {
+            closed = true
+            thread.interrupt()
+        }
+    }
+
+    /**
      * 调 [config] 指定的 LLM。成功返回 content + usage;失败/未配置/HTTP 非 2xx → null。
      * [temperature] 默认 0(结构化输出稳定)。
      * v1.3.3: 网络类异常(SocketException/IOException,如"Software caused connection
@@ -257,6 +306,7 @@ object LlmClient {
             lastError = "供应商未配置(缺 API Key 或模型名)"
             return@withContext null
         }
+        var watchdog: StreamStallWatchdog? = null
         try {
             android.util.Log.d(TAG, "LLM stream → ${config.endpoint} model=${config.model}")
             val msgArray = JsonArray().apply {
@@ -283,7 +333,8 @@ object LlmClient {
                 .post(body.toRequestBody(JSON))
                 .build()
 
-            val resp = client.newCall(req).execute()
+            val call = client.newCall(req)
+            val resp = call.execute()
             if (!resp.isSuccessful) {
                 val respBody = resp.body?.string()
                 val msg = errorMessage(respBody ?: "")
@@ -293,6 +344,10 @@ object LlmClient {
             val contentSb = StringBuilder()
             val reasoningSb = StringBuilder()
             var pt = 0; var ct = 0; var cacheTk = 0
+            // 停滞看门狗:保活字节会无限刷新 readTimeout(见 StreamStallWatchdog 说明)。
+            // 这一路用的是全局 client(120s),停滞阈值同口径。
+            val wd = StreamStallWatchdog(stallMs = 120_000) { call.cancel() }
+            watchdog = wd
             // SSE 逐行读:"data: {...}" 每行一个 chunk;"data: [DONE]" 结束。
             // v1.3.4 修"Agent 技能全中断":①用法:很多 OpenAI 兼容服务(tokenrouter 等)在
             // chat.completion 顶层返回 "usage": null —— asJsonObject 直接抛 JsonNull 强转异常,
@@ -300,7 +355,8 @@ object LlmClient {
             // ②delta:glm-5.3-free 等模型对无 reasoning 的 chunk 回 "content": null,
             // ?.asString 本身安全,但 delta 里 choices 为空数组时 firstOrNull 为 null,
             // 继续前须判空(否则下一行 getAsJsonObject 对 JsonNull 抛异常)。
-            java.io.BufferedReader(java.io.InputStreamReader(resp.body!!.byteStream(), Charsets.UTF_8)).useLines { lines ->
+            try {
+                java.io.BufferedReader(java.io.InputStreamReader(resp.body!!.byteStream(), Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
@@ -311,6 +367,7 @@ object LlmClient {
                     // 直接 getAsJsonObject 会强转 JsonNull 抛 ClassCastException,
                     // 被外层 catch 归成「网络异常」把成功响应变成失败。
                     chunk.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject?.let { u ->
+                        wd.onMeaningful()
                         pt = u.get("prompt_tokens")?.takeIf { it.isJsonPrimitive }?.asInt ?: pt
                         ct = u.get("completion_tokens")?.takeIf { it.isJsonPrimitive }?.asInt ?: ct
                         // v1.3.6: 缓存命中 token(OpenAI prompt_tokens_details.cached_tokens;
@@ -326,11 +383,15 @@ object LlmClient {
                     val reasoning = delta.get("reasoning_content")?.asString ?: delta.get("reasoning")?.asString
                     val content = delta.get("content")?.asString
                     if (reasoning != null || content != null) {
+                        wd.onMeaningful()
                         reasoning?.let { reasoningSb.append(it) }
                         content?.let { contentSb.append(it) }
                         onDelta(content, reasoning)
                     }
                 }
+                }
+            } finally {
+                wd.close()
             }
             lastError = null
             val content = contentSb.toString().ifBlank { null }
@@ -341,7 +402,12 @@ object LlmClient {
             // (用户点停止/离开页面)时,原样 rethrow 让取消正常传播;吞掉会把协程
             // 变成"正常完成",步骤面板永远停在中间态。
             if (e is kotlinx.coroutines.CancellationException) throw e
-            lastError = "网络异常: ${e.message ?: e.javaClass.simpleName}"
+            lastError = if (watchdog?.stalled == true) {
+                android.util.Log.w(TAG, "LLM stream 停滞(保活刷掉了读超时),看门狗取消")
+                "网络异常: 服务器响应停滞(120 秒没有新内容),请重试"
+            } else {
+                "网络异常: ${e.message ?: e.javaClass.simpleName}"
+            }
             android.util.Log.w(TAG, "LLM stream 异常: ${e.javaClass.simpleName}: ${e.message}")
             null
         }
@@ -568,6 +634,7 @@ object LlmClient {
             lastError = m
             return LlmToolResult.Err(null, m)
         }
+        var watchdog: StreamStallWatchdog? = null
         try {
             val body = JsonObject().apply {
                 addProperty("model", config.model)
@@ -593,9 +660,11 @@ object LlmClient {
                 .readTimeout(callSec, TimeUnit.SECONDS)
                 .build()
 
-            val resp = perCallClient.newCall(req).execute()
+            val call = perCallClient.newCall(req)
+            val resp = call.execute()
             if (!resp.isSuccessful) {
                 val respBody = resp.body?.string()
+                android.util.Log.w(TAG, "callWithToolsStream http=${resp.code} body=${respBody?.take(500)}")
                 val msg = errorMessage(respBody ?: "")
                 val m = "HTTP ${resp.code}" + if (msg.isNullOrBlank()) "" else ": ${msg.take(140)}"
                 lastError = m
@@ -606,6 +675,10 @@ object LlmClient {
             val reasoningSb = StringBuilder()
             val tcAcc = LinkedHashMap<Int, ToolCallAcc>()
             var pt = 0; var ct = 0; var cacheTk = 0
+            // 停滞看门狗:保活字节会无限刷新 readTimeout(见 StreamStallWatchdog 说明)。
+            val wd = StreamStallWatchdog(stallMs = callSec * 1000) { call.cancel() }
+            watchdog = wd
+            try {
             java.io.BufferedReader(java.io.InputStreamReader(resp.body!!.byteStream(), Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
                     if (!line.startsWith("data:")) continue
@@ -620,6 +693,7 @@ object LlmClient {
                     // catch(Exception) 归成「网络异常:…JsonNull」,成功响应变失败。这正是
                     // callWithToolsOnce 里已经修过的同一类 bug,这里补上。
                     chunk.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject?.let { u ->
+                        wd.onMeaningful()
                         pt = u.get("prompt_tokens")?.takeIf { it.isJsonPrimitive }?.asInt ?: pt
                         ct = u.get("completion_tokens")?.takeIf { it.isJsonPrimitive }?.asInt ?: ct
                         cacheTk = u.get("prompt_tokens_details")?.takeIf { it.isJsonObject }?.asJsonObject
@@ -649,11 +723,17 @@ object LlmClient {
                         }
                     }
                     if (reasoning != null || content != null) {
+                        wd.onMeaningful()
                         reasoning?.let { reasoningSb.append(it) }
                         content?.let { contentSb.append(it) }
                         onDelta(content, reasoning)
+                    } else if (delta.has("tool_calls")) {
+                        wd.onMeaningful()
                     }
                 }
+            }
+            } finally {
+                wd.close()
             }
             lastError = null
             val toolCalls = tcAcc.entries.sortedBy { it.key }.mapIndexedNotNull { i, e ->
@@ -678,7 +758,12 @@ object LlmClient {
             )
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            val m = "网络异常: ${e.message ?: e.javaClass.simpleName}"
+            val m = if (watchdog?.stalled == true) {
+                android.util.Log.w(TAG, "callWithToolsStream 停滞(保活刷掉了读超时),看门狗取消")
+                "网络异常: 服务器响应停滞(超过 ${callSec} 秒没有新内容),请重试"
+            } else {
+                "网络异常: ${e.message ?: e.javaClass.simpleName}"
+            }
             lastError = m
             return LlmToolResult.Err(null, m)
         }
@@ -727,6 +812,7 @@ object LlmClient {
                 return LlmToolResult.Err(resp.code, m)
             }
             if (!resp.isSuccessful) {
+                android.util.Log.w(TAG, "callWithTools http=${resp.code} body=${respBody.take(500)}")
                 val msg = errorMessage(respBody)
                 val m = "HTTP ${resp.code}" + if (msg.isNullOrBlank()) "" else ": ${msg.take(140)}"
                 lastError = m

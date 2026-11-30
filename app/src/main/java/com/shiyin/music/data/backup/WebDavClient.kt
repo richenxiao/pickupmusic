@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
  * Android 的 `HttpURLConnection.setRequestMethod` 只接受固定的几个方法，
  * **`PROPFIND` 会直接抛 ProtocolException**。OkHttp 支持任意方法。
  *
- * 凭据只存在 DataStore，**刻意不进备份文件** —— 否则备份包泄露等于泄露云盘账号。
+ * 凭据存在 DataStore；只有用户在云备份页选中「API Key 与凭据」并确认后才进入上传包。
  *
  * === v24 关键修正：文件必须落在应用专属子文件夹里 ===
  *

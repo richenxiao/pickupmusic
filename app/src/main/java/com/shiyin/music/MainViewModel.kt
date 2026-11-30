@@ -50,7 +50,7 @@ import java.util.Locale
 
 enum class Tab { Home, Search, Library }
 enum class ObStage { Perm, Scan, Done }
-enum class FilesView { Root, Clean, Trash, Folders, FolderContent, Ignored, Devices, About, Merges, ImageSources, ArtistManage, HiddenArtists, LyricsBook, LyricsSources, CloudBackup, PlaySettings, KaraokeSettings, Equalizer, Logs, DataManage, FilesManage, Artists, FuriganaManage }
+enum class FilesView { Root, Clean, Trash, Folders, FolderContent, Ignored, Devices, About, Merges, ImageSources, ArtistManage, HiddenArtists, LyricsBook, LyricsSources, CloudBackup, LocalBackup, PlaySettings, KaraokeSettings, Equalizer, Logs, DataManage, FilesManage, Artists, FuriganaManage }
 enum class LyState { Idle, Searching, Failed }
 enum class LyricsKind { Embedded, Sidecar, Online, Imported }
 
@@ -983,6 +983,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用系统浏览器/下载器打开外链（ACTION_VIEW）。 */
     fun openExternalUrl(url: String) {
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) {
+            showToast("无法打开链接", null)
+            return
+        }
         try {
             val i = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -4399,7 +4403,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         "playback_mode" -> "播放模式"
         "sleep_timer" -> "睡眠定时"
         "library_query" -> "查音乐库"
-        "lyrics_fetch", "save_lyrics" -> "找歌词"
+        "lyrics_fetch", "save_lyrics" -> if (skillKey == "save_lyrics") "保存歌词" else "查找内置歌词"
         "album_sort" -> "整理专辑曲序"
         "artist_fix", "track_rename" -> "修改曲目信息"
         "album_dates" -> "补全专辑日期"
@@ -4430,6 +4434,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // "上一轮动作"告诉模型。否则闲聊带进来就是污染源。
         val playbackRelated = com.shiyin.music.data.ai.PlaybackIntentGuard.classify(userText) !=
             com.shiyin.music.data.ai.PlaybackIntentGuard.Intent.NONE
+        // 歌词技能的目标恒为当前曲目；不能因为这不是播放命令就漏掉曲名/歌手。
+        val currentLyricsTarget = Regex("歌词|找词|lrc|lyrics", RegexOption.IGNORE_CASE).containsMatchIn(userText)
+        if (currentLyricsTarget) {
+            val locked = com.shiyin.music.data.ai.LyricsTargetResolver.lockContext(userText) { query ->
+                agentCtx.searchTracks(query, 8)
+            }
+            if (locked != null) {
+                appendLine(locked)
+            } else {
+                player.currentId?.let { trackById(it) }?.let {
+                    appendLine("[当前歌词目标] ${it.title} — ${it.artist}")
+                    appendLine("搜索时先带上曲名与歌手；内置源没有时换词检索并读取候选页原文，只保存核对一致的内容。")
+                }
+            }
+        }
         // 当前歌手也分:专辑页/歌手页的"当前歌手"是页面语境,可以带;
         // 但"由正在播放的曲目推断出的歌手"只在播放相关时才带(否则"听着 A 问 B"会串台)。
         (artistKey ?: if (playbackRelated) player.currentId?.let { trackById(it)?.artist } else null)
@@ -4680,11 +4699,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var agentDraft by mutableStateOf("")
     /** v1.3.3: 当前 Agent 执行协程——供打断(对标 Claude/ChatGPT 的停止按钮)。 */
     private var agentJob: kotlinx.coroutines.Job? = null
+    /** 每次发送/停止递增；旧回合迟到的流式回调按序号作废。 */
+    private var agentTurnSerial = 0
 
     /** v1.3.3: 用户主动打断当前 Agent 回复/执行(停止按钮)。 */
     fun stopAgent() {
         agentJob?.let { job ->
             if (job.isActive) {
+                agentTurnSerial += 1
                 job.cancel()
                 // 在当前消息尾部补一条打断提示(如果有进行中的消息);同时把步骤面板
                 // 里还在 RUNNING 的行标成终态——停止后波浪动画必须立刻停,不能继续转。
@@ -4692,12 +4714,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (last.role == "agent") {
                         val idx = agentMessages.size - 1
                         val stoppedSteps = last.steps?.map {
-                            if (it.status == com.shiyin.music.data.ai.AgentEngine.StepStatus.RUNNING)
-                                it.copy(status = com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED, error = "已手动停止")
-                            else it
+                            if (it.status == com.shiyin.music.data.ai.AgentEngine.StepStatus.RUNNING) {
+                                it.copy(
+                                    label = if (it.id == "intent" || it.label == "正在思考") "已停止思考" else it.label,
+                                    status = com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED,
+                                    error = "已手动停止",
+                                )
+                            } else it
                         }
                         val stoppedText = if (last.text.isBlank()) "已停止。" else "${last.text}\n\n（已手动停止）"
-                        agentMessages = agentMessages.replaceAt(idx, last.copy(text = stoppedText, steps = stoppedSteps ?: last.steps))
+                        agentMessages = agentMessages.replaceAt(idx, last.copy(
+                            text = stoppedText, steps = stoppedSteps ?: last.steps,
+                            processHistory = stopAgentProcessEvents(last.processHistory, System.currentTimeMillis()),
+                        ))
                     } else {
                         agentMessages = agentMessages + AgentMessage("agent", "已停止。")
                     }
@@ -4710,6 +4739,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 打开 Agent 设置面板(右上齿轮)。 */
     fun openAgentSettings() { agentSettingsOpen = true }
+
+    /** 开发阶段主动导出当前会话完整调试现场；不写 Key，发布前须收紧或移除入口。 */
+    fun exportAgentDebugChat() {
+        val msgs = agentMessages.map {
+            com.shiyin.music.data.log.AgentChatDump.Msg(
+                role = it.role,
+                text = it.text,
+                thinking = it.thinking,
+                steps = it.steps.orEmpty().map { s -> "${s.id}:${s.label}=${s.status}" } +
+                    it.processHistory.map { p -> "${p.type}:${p.label}=${p.status}(${p.durationMs}ms)" },
+                tokens = it.tokens,
+                thinkingMs = it.thinkingMs,
+            )
+        }
+        val trail = agentMessages.flatMap { it.processHistory }
+            .filter { it.type != "thinking" }
+            .map { "${it.type}:${it.label}=${it.status}(${it.durationMs}ms)" }
+        val samples = com.shiyin.music.data.log.AgentDiag.readAll(getApplication(), 20)
+        val provider = activeLlmConfig()
+        val text = com.shiyin.music.data.log.AgentChatDump.build(
+            messages = msgs,
+            toolTrail = trail,
+            samples = samples,
+            meta = com.shiyin.music.data.log.AgentChatDump.Meta(
+                appVersion = com.shiyin.music.BuildConfig.VERSION_NAME,
+                device = android.os.Build.MODEL ?: "unknown",
+                android = android.os.Build.VERSION.RELEASE ?: "unknown",
+                provider = provider?.displayName ?: "unconfigured",
+                model = provider?.model ?: "unconfigured",
+                skills = com.shiyin.music.data.ai.AgentEngine.skills.map { it.key } +
+                    listOf(com.shiyin.music.data.ai.AgentTools.WEB_SEARCH, com.shiyin.music.data.ai.AgentTools.WEB_FETCH),
+                diagEnabled = true,
+            ),
+            tsMs = System.currentTimeMillis(),
+        )
+        val file = com.shiyin.music.data.log.AgentChatDump.write(getApplication(), text, System.currentTimeMillis())
+        if (file != null) {
+            showToast("调试记录已导出：${file.name}")
+            android.util.Log.i("Agent", "chat dump: ${file.absolutePath}")
+        } else {
+            showToast("调试记录导出失败")
+        }
+    }
 
     // ── v1.3.9: Agent 对话持久化 + 管理 ────────────────────────────────────
     // 历史按「对话」组织（与 ChatGPT/Claude 一致）：一次对话 = 一行 agent_conversation。
@@ -4795,6 +4867,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         agentMessages = emptyList()
         agentConversationId = null
         agentEditFromIndex = -1
+        agentGreetingPlayed = false
+        agentGreetingIndex = -1
         agentHistoryOpen = false
         // v1.3.11:清屏也把记忆状态收掉——它属于刚才那一轮,不该跟着新对话留在界面上
         agentMemoryFlow.reset()
@@ -4864,8 +4938,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** v1.3.3: 思考耗时 ms(UI 折叠态显示"已思考 X 秒",真实计时不用长度估)。 */
         val thinkingMs: Long = 0L,
         /** v1.3.8: 中间状态历史(方案C折叠式)——记录 THINKING/TOOL 的时间顺序,
-         *  用于"查看思考过程"折叠区域。只在多轮交替或有 thinking summary 时显示入口。 */
+         *  用于"查看执行过程"折叠区域。只在多轮交替或有 thinking summary 时显示入口。 */
         val processHistory: List<ProcessStep> = emptyList(),
+        /** 已写库并读回一致的歌词；UI 不得从模型正文伪造。 */
+        val lyrics: com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome? = null,
+        /** 仅本轮新落定的多步回复启用入场；历史解码保持 false。 */
+        val animateEntrance: Boolean = false,
     )
 
     /** v1.3.8: Agent 消息的中间处理步骤(方案C折叠式)。 */
@@ -4874,7 +4952,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val label: String, // thinking: "思考中..." / tool: "正在搜索周杰伦的专辑信息..."
         val durationMs: Long = 0L, // 耗时
         val summary: String? = null, // thinking summary（如果模型支持）
+        val status: String = "DONE",
+        val detail: String? = null,
+        val sources: List<com.shiyin.music.data.ai.TavilyService.SearchSource> = emptyList(),
+        /** 一次工具调用的稳定编号；旧记录没有编号时保留空值。 */
+        val id: String = "",
+        /** 运行项开始时间；停止时用来结算真实耗时。 */
+        val startedAtMs: Long = 0L,
     )
+
+    private var agentWebEvidenceSources: List<com.shiyin.music.data.ai.TavilyService.SearchSource> = emptyList()
 
     /** 当前上下文 + 写回桥,供 AgentEngine 技能调用。实现 SkillContext 接口。 */
     private val agentCtx = object : com.shiyin.music.data.ai.AgentEngine.SkillContext {
@@ -4985,12 +5072,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         override suspend fun weeklyListeningStats() = this@MainViewModel.weeklyListeningStats()
         override fun trackById(id: Long): Track? = this@MainViewModel.trackById(id)
 
+        override fun webEvidenceSources(): List<com.shiyin.music.data.ai.TavilyService.SearchSource> =
+            this@MainViewModel.agentWebEvidenceSources
+
         /** v1.3.10 需求 A27:模型搜到的歌词落地到当前曲目(复用 .lrc 导入通道)。
          *  切回主线程写 Compose 状态(与播放类桥同惯例),并锚定"发指令时那首"。 */
-        override fun importLyricsForCurrentTrack(name: String, text: String) {
-            playbackMain.post {
-                val id = player.currentId ?: return@post
-                importLrcContent(name, text, id)
+        override suspend fun importLyricsForCurrentTrack(
+            name: String, text: String, targetId: Long,
+        ): com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome {
+            val target = trackById(targetId)
+                ?: return com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome(
+                    targetId, success = false, error = "找不到目标歌曲,没有保存歌词。",
+                )
+            val mismatch = com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome(
+                targetId, success = false, error = "目标歌曲已不在曲库中，没有写入其他歌曲。",
+            )
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                // 保存可以针对曲库中的任意曲目，不要求先播放；仅当前曲刚好是目标时更新预览。
+                if (player.currentId == targetId) {
+                    currentLyrics = LoadedLyrics(
+                        targetId, text, com.shiyin.music.data.lyrics.LrcParser.parse(text),
+                        name, LyricsKind.Imported, saved = false, offsetMs = 0,
+                    )
+                    triedAuto += targetId
+                    lyState = LyState.Idle
+                }
+                true
+            }
+            return try {
+                val row = withContext(Dispatchers.IO) {
+                    dao.upsertLyric(com.shiyin.music.data.db.SavedLyricEntity(
+                        targetId, text, name, 0L, System.currentTimeMillis(), autoSaved = 0,
+                    ))
+                    dao.lyricByMediaId(targetId)
+                }
+                if (row?.lyrics != text || row.source != name) {
+                    com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome(
+                        targetId, success = false, error = "歌词写入后核验不一致,未报告保存成功。",
+                    )
+                } else {
+                    val shown = kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (player.currentId == targetId) {
+                            currentLyrics = currentLyrics?.takeIf { it.mediaId == targetId }?.copy(saved = true)
+                        }
+                        true
+                    }
+                    if (!shown) mismatch else com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome(
+                        targetId, target.title, target.artist, name, row.lyrics,
+                        com.shiyin.music.data.lyrics.LrcParser.parse(row.lyrics).lines.size,
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome(
+                    targetId, success = false, error = "歌词写入失败,没有保存成功。",
+                )
             }
         }
 
@@ -5077,6 +5214,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用户在 Agent 页发指令。 */
     fun sendAgentMessage(text: String) {
+        // 手打「重试」与点重试按钮同义：重发上一条真实请求，不让模型把“重试”当新话题。
+        if (text.trim().equals("重试", ignoreCase = true) || text.trim().equals("retry", ignoreCase = true)) {
+            val lastAgent = agentMessages.indexOfLast { it.role == "agent" }
+            if (lastAgent >= 0) {
+                retryAgentMessage(lastAgent)
+                return
+            }
+        }
+        sendAgentMessage(text, confirmedPlan = null)
+    }
+
+    private fun sendAgentMessage(text: String, confirmedPlan: com.shiyin.music.data.ai.AgentEngine.IntentPlan?) {
         if (agentRunning || text.isBlank()) return
         // v1.3.15:新一轮 → 回合序号 +1,并记下原话(推荐槽位的 TTL 按回合算;
         // 技能还要在原话里兜底扫"用户到底点了哪个歌手")。
@@ -5097,6 +5246,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // v1.3.3b review#B6: 闸门过即置位——原 agentRunning=true 在消息 append 之后,
         // 双击/IME onSend 与按钮点击并发时两次都能过闸 → 同一句话发两条、烧双份 token。
         agentRunning = true
+        agentTurnSerial += 1
+        val turnSerial = agentTurnSerial
         // v1.3.2: 用户开始对话后,初始建议立即消失(不常驻);本轮结束后按结果给后续建议
         agentSuggestions = emptyList()
         // v1.3.10: 直接发消息 = 视作选了卡片上的「其他」答案,卡片随之收起(与卡片提示一致)。
@@ -5124,6 +5275,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val msgIdx = agentMessages.size
             // v1.3.8: 中间状态历史(方案C折叠式)——记录 THINKING/TOOL 的时间顺序
             val processHistory = mutableListOf<ProcessStep>()
+            agentWebEvidenceSources = emptyList()
+            val eventStarts = mutableMapOf<String, Long>()
+            val skillSequence = mutableMapOf<String, Int>()
+            var verifiedLyrics: com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome? = null
+            fun publishLive(text: String? = null, thinking: String? = null) {
+                val current = agentMessages.getOrNull(msgIdx) ?: return
+                agentMessages = agentMessages.replaceAt(
+                    msgIdx,
+                    current.copy(
+                        text = text ?: current.text,
+                        steps = steps.toList(),
+                        thinking = thinking ?: current.thinking,
+                        processHistory = processHistory.toList(),
+                        lyrics = verifiedLyrics,
+                    ),
+                )
+            }
+            fun beginEvent(id: String, type: String, label: String, detail: String? = null) {
+                eventStarts[id] = System.currentTimeMillis()
+                processHistory.add(ProcessStep(
+                    id = id, type = type, label = label, status = "RUNNING", detail = detail,
+                    startedAtMs = eventStarts[id] ?: System.currentTimeMillis(),
+                ))
+            }
+            fun finishEvent(id: String, status: String, summary: String? = null, detail: String? = null, sources: List<com.shiyin.music.data.ai.TavilyService.SearchSource> = emptyList()) {
+                val now = System.currentTimeMillis()
+                val updated = finishAgentProcessEvent(
+                    processHistory, id, status, eventStarts[id] ?: now, now, summary, detail, sources,
+                )
+                processHistory.clear()
+                processHistory.addAll(updated)
+            }
             // 占位一条 Agent 消息(后面替换)
             agentMessages = agentMessages + AgentMessage("agent", "", steps.toList())
             // v1.3.9 封口闸:终态消息(最终回答/失败文案)一旦写入,所有经 mainHandler
@@ -5131,7 +5314,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // (tool 执行完成 ≠ turn 完成;只有最终 assistant 文本落进消息列表才封口。)
             val turnSealed = java.util.concurrent.atomic.AtomicBoolean(false)
             fun seal() {
-                turnSealed.set(true)
                 val m = agentMessages.getOrNull(msgIdx)
                 val report = "turn sealed: msgIdx=$msgIdx textLen=${m?.text?.length ?: -1} steps=${steps.joinToString { "${it.id}:${it.status}" }}"
                 android.util.Log.i("Agent", report)
@@ -5203,7 +5385,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // v1.3.8(D2): 高频单条指令本地快速路径——命中即零 LLM 往返直接执行
                 // (golden path:「打开专辑 → 排成正确顺序」)。已收窄到 album_sort 一条;
                 // 其余技能的本地正则消歧删除,语义消歧交给工具 description。
-                val fastPlan = com.shiyin.music.data.ai.AgentEngine.fastPathPlan(text)
+                val fastPlan = confirmedPlan ?: com.shiyin.music.data.ai.AgentEngine.fastPathPlan(text)
 
                 // ── ① 检索 ───────────────────────────────────────────────────────
                 // 保持既有行为:非 fastPath 一律检索(相关性由门槛裁决);fastPath 不做无意义检索。
@@ -5267,72 +5449,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ).filter { it.isNotBlank() }.joinToString("\n")
                 }
 
-                // ── v1.3.12:用户**明确要求**联网 → 系统先把资料搜好 ────────────────
-                // "帮我搜一下 X" 是**确定性**信号,不该赌弱模型记不记得调 web_search:
-                // 它常常直接凭记忆答。这里先搜好塞进上下文,回答就建立在真实资料上。
-                var webBlock = ""
-                if (fastPlan == null) {
-                    // v1.4.0:「强制联网搜索」由 **tool_choice 强制模型调用联网工具**实现
-                    // （见 AgentTools.dispatch），不再拿需求原话直接去搜——那样绕过了模型
-                    // 对"该搜什么"的判断。这里只保留用户**明确要求联网**时的预搜。
-                    val preQuery = com.shiyin.music.data.ai.WebSearchPolicy.explicitQuery(text)
-                    preQuery?.let { q ->
-                        if (tavilyApiKey.isNotBlank()) {
-                            // v1.4.0: 预搜索也要在**实时步骤面板**里露面，否则用户只看到
-                            // "思考中"，不知道系统已经替他搜过（真机反馈：没见到联网搜索的图标）。
-                            mainHandler.post {
-                                if (turnSealed.get()) return@post
-                                steps.upsert(
-                                    "web", "联网搜索:$q",
-                                    com.shiyin.music.data.ai.AgentEngine.StepStatus.RUNNING,
-                                )
-                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList()))
-                            }
-                            val t0 = System.currentTimeMillis()
-                            val ctxText = runCatching {
-                                com.shiyin.music.data.ai.TavilyService.search(tavilyApiKey, q, includeAnswer = true)
-                            }.getOrNull()
-                            val ok = !ctxText.isNullOrBlank()
-                            val ms = System.currentTimeMillis() - t0
-                            android.util.Log.i("Agent", "web pre-search '$q' ok=$ok (${ms}ms)")
-                            com.shiyin.music.data.log.UsageLog.event(
-                                getApplication(), "Agent", "web pre-search ${if (ok) "ok" else "empty"}",
-                            )
-                            processHistory.add(ProcessStep(type = "tool", label = "联网搜索:$q", durationMs = ms))
-                            mainHandler.post {
-                                if (turnSealed.get()) return@post
-                                val st = if (ok) com.shiyin.music.data.ai.AgentEngine.StepStatus.DONE
-                                         else com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED
-                                val body = buildString {
-                                    append("关键词：").append(q)
-                                    if (!ctxText.isNullOrBlank()) append("\n\n检索到：\n").append(ctxText.take(1200))
-                                    else append("\n\n（没有返回资料）")
-                                }
-                                steps.upsert("web", "联网搜索:$q", st, detail = body)
-                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList()))
-                            }
-                            if (ok) {
-                                webBlock = "[联网资料] 用户明确要求联网,系统已替他搜好「$q」。回答以下面资料为准;资料没提的不要编,也不要拿记忆补:\n" +
-                                    ctxText!!.take(3000)
-                            }
-                        }
-                    }
-                }
+                // 联网统一由 Agent 分发：先理解用户意图，再选择 web_search 或 web_fetch。
+                // 不在此处把整句自然语言提前发给 Tavily；URL 后的追问也不是关键词。
+                val explicitWeb = com.shiyin.music.data.ai.WebSearchPolicy.explicitQuery(text) != null ||
+                    com.shiyin.music.data.ai.WebSearchPolicy.explicitLyricsWebIntent(text)
                 // v1.3.12:把"该不该联网"的判断也**贴着本条消息**说给模型听。
                 // 弱模型对一整段通则的遵从度很低,但一句针对当前这句的提示往往管用;
                 // 同时也不让它"因为拿到了 web 工具就什么都搜"(观点/感想明确劝住)。
                 val webHint = when {
-                    webBlock.isNotBlank() -> ""   // 已经搜好了,不用再提示
+                    explicitWeb && com.shiyin.music.data.ai.WebSearchPolicy.containsHttpUrl(text) ->
+                        "[系统] 用户给了明确链接，先 web_fetch 读取它；不要拿整句话或 URL 做搜索关键词。读取失败再基于当前曲目换源搜索。"
+                    explicitWeb && com.shiyin.music.data.ai.WebSearchPolicy.explicitLyricsWebIntent(text) ->
+                        "[系统] 用户明确要求从网络获取歌词。即使他说“不要用工具匹配”，也只是跳过内置歌词匹配；本轮必须调用 web_search 或 web_fetch，不能口头答应后直接结束。只搜索曲名、歌手与歌词类型。"
+                    explicitWeb ->
+                        "[系统] 用户明确要求联网。先理解他要查的对象，只把提炼后的实体与必要事实词交给 web_search，不要把整句提示词或语气追问扔进搜索。"
                     com.shiyin.music.data.ai.WebSearchPolicy.looksTimeSensitive(text) ->
                         "[系统] 这条问题涉及最新/时效信息 —— 先 web_search 核实再回答,不要凭记忆答。"
                     com.shiyin.music.data.ai.WebSearchPolicy.looksOpinion(text) ->
                         "[系统] 这是音乐观点/感想,直接聊即可,不要为它联网。"
                     else -> ""
                 }
-                // 交给模型的完整动态上下文:领域事实 + 播放状态/上一轮动作 + (可选)预搜资料 + 联网提示
-                val agentContext = listOf(domainContext, webBlock, webHint)
+                // 交给模型的完整动态上下文:领域事实 + 播放状态/上一轮动作 + 联网提示
+                val agentContext = listOf(domainContext, webHint)
                     .filter { it.isNotBlank() }.joinToString("\n")
 
+                var dispatched = false
+                var dispatchedSkills = emptyList<com.shiyin.music.data.ai.AgentEngine.SkillResult>()
                 var chatReply: String? = null
                 var planDraft: com.shiyin.music.data.ai.AgentEngine.IntentPlan? =
                     fastPlan?.let { com.shiyin.music.data.ai.AgentEngine.IntentPlan(it.skillKey, it.args, emptyList()) }
@@ -5350,11 +5492,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         userText = text,
                         contextBlock = agentContext,
                         memoryBlock = memoryBlock,
-                        forceSearch = agentForceSearch,
+                        forceSearch = agentForceSearch || explicitWeb,
+                        maxSearchRounds = if (Regex("歌词|找词|lrc|lyrics", RegexOption.IGNORE_CASE).containsMatchIn(text)) 3 else 2,
+                        onWebEvidence = { sources -> agentWebEvidenceSources = sources },
                         history = history,
                         onThinking = { th ->
                             mainHandler.post {
-                                if (turnSealed.get()) return@post
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                 intentThinking = th
                                 // v1.4.0: 把流式思考同步写进「思考」步骤的可展开正文,
                                 // 使步骤面板里能展开看到推理过程（不只是"思考中 · Ns"）。
@@ -5364,34 +5508,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     detail = th,
                                 )
                                 agentMessages = agentMessages.replaceAt(
-                                    msgIdx, liveAgentMsg(steps.toList(), thinking = th),
+                                    msgIdx, liveAgentMsg(steps.toList(), thinking = th).copy(
+                                        processHistory = processHistory.toList(), lyrics = verifiedLyrics,
+                                    ),
                                 )
                             }
                         },
                         onContent = { full ->
                             mainHandler.post {
-                                if (turnSealed.get()) return@post
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                 val clean = full.trimStart()
                                 streamedReply = clean
-                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList(), text = clean))
+                                agentMessages = agentMessages.replaceAt(
+                                    msgIdx, liveAgentMsg(steps.toList(), text = clean).copy(
+                                        processHistory = processHistory.toList(), lyrics = verifiedLyrics,
+                                    ),
+                                )
                             }
                         },
                         onSearch = { q ->
                             mainHandler.post {
-                                if (turnSealed.get()) return@post
-                                steps.upsert("web", "联网搜索:$q", com.shiyin.music.data.ai.AgentEngine.StepStatus.RUNNING)
-                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList()))
-                                // v1.3.8: 记录 TOOL 状态(搜索工具调用)
-                                processHistory.add(ProcessStep(
-                                    type = "tool",
-                                    label = "正在搜索:$q",
-                                    durationMs = 0L, // 搜索完成后再更新耗时
-                                ))
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
+                                val id = "web"
+                                val label = "联网搜索：$q"
+                                val now = System.currentTimeMillis()
+                                eventStarts.putIfAbsent(id, now)
+                                processHistory.clear()
+                                processHistory.addAll(beginOrReuseAgentWebEvent(processHistory, label, now))
+                                steps.upsert(id, label, com.shiyin.music.data.ai.AgentEngine.StepStatus.RUNNING)
+                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList()).copy(processHistory = processHistory.toList(), lyrics = verifiedLyrics))
                             }
                         },
-                        onSearchComplete = { q, success, snippet ->
+                        onSearchComplete = { q, success, snippet, sources ->
                             mainHandler.post {
-                                if (turnSealed.get()) return@post
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                 val status = if (success) com.shiyin.music.data.ai.AgentEngine.StepStatus.DONE
                                              else com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED
                                 // v1.4.0: 展开正文 = 关键词 + 本次检索到的资料（模型据此的判断
@@ -5400,8 +5550,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     append("关键词：").append(q)
                                     if (snippet.isNotBlank()) append("\n\n检索到：\n").append(snippet)
                                 }
-                                steps.upsert("web", "联网搜索:$q", status, detail = body)
-                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList()))
+                                val id = "web"
+                                agentWebEvidenceSources = (agentWebEvidenceSources + sources).distinctBy { it.url }.takeLast(6)
+                                val displaySources = sources.map { it.copy(content = "", rawContent = "") }
+                                val oldDetail = processHistory.lastOrNull { it.id == id }?.detail
+                                val mergedDetail = listOfNotNull(oldDetail, body).joinToString("\n\n")
+                                finishEvent(id, if (success) "DONE" else "FAILED", detail = mergedDetail, sources = displaySources)
+                                steps.upsert(id, "联网搜索：$q", status, detail = mergedDetail)
+                                agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList()).copy(processHistory = processHistory.toList(), lyrics = verifiedLyrics))
+                            }
+                        },
+                        onSkill = { invocation ->
+                            val skill = com.shiyin.music.data.ai.AgentEngine.skillByKey(invocation.key)
+                                ?: return@dispatch null
+                            skill.execute(agentCtx, invocation.args, config, tavilyApiKey) { _, _ -> }
+                        },
+                        onSkillStart = { invocation ->
+                            mainHandler.post {
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
+                                val seq = (skillSequence[invocation.key] ?: 0) + 1
+                                skillSequence[invocation.key] = seq
+                                val id = "skill:${invocation.key}:$seq"
+                                val skill = com.shiyin.music.data.ai.AgentEngine.skillByKey(invocation.key)
+                                val label = skill?.panelSteps(invocation.args)?.firstOrNull()?.label
+                                    ?: humanActionLabel(invocation.key)
+                                beginEvent(id, "skill:${invocation.key}", label)
+                                skill?.panelSteps(invocation.args)?.forEach { ps ->
+                                    steps.upsert(id, label, com.shiyin.music.data.ai.AgentEngine.StepStatus.RUNNING)
+                                }
+                                publishLive()
+                            }
+                        },
+                        onSkillComplete = { invocation, result, durationMs ->
+                            mainHandler.post {
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
+                                val seq = skillSequence[invocation.key] ?: 1
+                                val id = "skill:${invocation.key}:$seq"
+                                finishEvent(
+                                    id, if (result.success) "DONE" else "FAILED",
+                                    summary = result.summary.take(500),
+                                )
+                                steps.upsert(
+                                    id, humanActionLabel(invocation.key),
+                                    if (result.success) com.shiyin.music.data.ai.AgentEngine.StepStatus.DONE
+                                    else com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED,
+                                    explicitError = if (result.success) null else result.summary,
+                                )
+                                result.lyrics?.takeIf { it.success && it.savedText.isNotBlank() }?.let {
+                                    verifiedLyrics = it
+                                }
+                                android.util.Log.i("Agent", "skill complete: ${invocation.key} success=${result.success} duration=${durationMs}ms")
+                                publishLive()
                             }
                         },
                     )
@@ -5414,6 +5613,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     }
+                    dispatched = true
+                    dispatchedSkills = disp.skillResults
+                    agentWebEvidenceSources = (agentWebEvidenceSources + disp.webSources)
+                        .distinctBy { it.url }.takeLast(8)
                     chatReply = disp.chatReply
                     clarifyReq = disp.clarify
                     routeTokens = disp.promptTokens to disp.completionTokens
@@ -5423,7 +5626,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if ((dispatchThinking?.isNotBlank() == true && dispatchThinking.length > 20) || dispatchThinkingMs > 500) {
                         processHistory.add(ProcessStep(
                             type = "thinking",
-                            label = "思考中...",
+                            label = "已思考",
                             durationMs = dispatchThinkingMs,
                             summary = if (dispatchThinking != null && dispatchThinking.length <= 200) dispatchThinking else null,
                         ))
@@ -5435,7 +5638,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         android.util.Log.i("Agent", "dispatch: 供应商不支持 tools,回退旧 route 链路")
                         // 领域上下文由 route() 内部自己按 ctx 组装(与 domainContext 同源);
                         // 这里只需把**记忆块**递进去 —— 回退链路也必须拿到同一份记忆。
-                        val r = routeOnce(text, history, config, steps, msgIdx, mainHandler, "", memoryBlock) { th, rp ->
+                        val r = routeOnce(
+                            text, history, config, steps, msgIdx, mainHandler, "", memoryBlock,
+                            isStale = { turnSerial != agentTurnSerial || turnSealed.get() },
+                        ) { th, rp ->
                             intentThinking = th; streamedReply = rp
                         }
                         if (r == null) {
@@ -5454,13 +5660,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         dispatchThinking = r.thinking ?: intentThinking
                         dispatchThinkingMs = r.thinkingMs
                     } else if (disp.failed) {
-                        // v1.4.0: 只给"人话类别 + 下一步动作"，不再把供应商的原始异常串
-                        // （含完整地址）摆到对话里。disp.error 已是 UsageLogError 的类别。
+                        // 失败同样是终态：步骤与过程历史都不能把 RUNNING 带进下一轮。
+                        val finalizedSteps = com.shiyin.music.data.ai.finalizeStepStatuses(steps.toList(), false)
+                        steps.clear(); steps.addAll(finalizedSteps)
                         agentMessages = agentMessages.replaceAt(
                             msgIdx, AgentMessage(
                                 "agent",
                                 "这轮没能走通：${disp.error ?: "原因未知"}。可以重试，或换一个模型服务商。",
                                 steps.toList(),
+                                thinking = dispatchThinking,
+                                thinkingMs = dispatchThinkingMs,
+                                processHistory = finalizeAgentProcessEvents(
+                                    processHistory, eventStarts, success = false,
+                                    nowMs = System.currentTimeMillis(),
+                                ),
                             ),
                         )
                         seal()
@@ -5470,6 +5683,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             planDraft = com.shiyin.music.data.ai.AgentEngine.IntentPlan(it.key, it.args, emptyList())
                         }
                     }
+                }
+
+                if (dispatched && planDraft == null) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        val finalized = com.shiyin.music.data.ai.finalizeStepStatuses(
+                            steps.toList(), dispatchedSkills.all { it.success },
+                        )
+                        steps.clear()
+                        steps.addAll(finalized)
+                        val current = agentMessages.getOrNull(msgIdx) ?: return@withContext
+                        agentMessages = agentMessages.replaceAt(
+                            msgIdx,
+                            current.copy(
+                                text = chatReply ?: streamedReply.orEmpty(),
+                                steps = steps.toList(),
+                                tokens = routeTokens,
+                                thinking = dispatchThinking,
+                                thinkingMs = dispatchThinkingMs,
+                                processHistory = finalizeAgentProcessEvents(
+                                    processHistory, eventStarts,
+                                    success = dispatchedSkills.all { it.success } && chatReply != null,
+                                    nowMs = System.currentTimeMillis(),
+                                ),
+                                lyrics = verifiedLyrics,
+                                animateEntrance = verifiedLyrics != null,
+                            ),
+                        )
+                        turnSealed.set(true)
+                        seal()
+                        refreshAgentTokens()
+                    }
+                    return@launch
                 }
 
                 // ── v1.3.12:"要播放"却被路由成"查库" → 纠正一次 ───────────────────────
@@ -5498,13 +5743,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         history = history,
                         onThinking = { th ->
                             mainHandler.post {
-                                if (turnSealed.get()) return@post
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                 intentThinking = th
                             }
                         },
                         onContent = { full ->
                             mainHandler.post {
-                                if (turnSealed.get()) return@post
+                                if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                 streamedReply = full.trimStart()
                             }
                         },
@@ -5590,8 +5835,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 //   · 需要用户拿主意时**追问**,不吐兜底句式(需求方明确反感"无限兜底")。
                 var execArgs = plan.args
                 if (skill.key in com.shiyin.music.data.ai.AgentEngine.PLAYBACK_EXEC_SKILLS) {
-                    val guardTarget = plan.args["target"]?.takeIf { it.isNotBlank() }
-                        ?: plan.args["title"]?.takeIf { it.isNotBlank() }
+                    // ⓪ 弱模型把「播放《F.T.W》」分发成**裸 play(不填 target)** → 技能只能走
+                    //    "继续播放"分支回"还没有选歌"(2026-11-24 真机实测,确认卡补发后仍复现)。
+                    //    用户原话里有《》点名就直接补回参数——补全信息,不是否决模型。
+                    if (execArgs["target"].isNullOrBlank()) {
+                        val target = com.shiyin.music.data.ai.PlaybackIntentGuard.quotedTarget(text)
+                            ?: com.shiyin.music.data.ai.PlaybackIntentGuard.explicitPlaybackTarget(text)
+                        target?.let { execArgs = execArgs + ("target" to it) }
+                    }
+                    val guardTarget = execArgs["target"]?.takeIf { it.isNotBlank() }
+                        ?: execArgs["title"]?.takeIf { it.isNotBlank() }
 
                     // ① 用户自己说清楚了(「我说的是单曲」/「放整张专辑」)→ 按他说的定死 scope,
                     //    **不再问一遍**(真机:用户已明说单曲,系统却还弹选择卡片 → 读起来像没在听)。
@@ -5612,6 +5865,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             agentClarify = com.shiyin.music.data.ai.AgentTools.ClarifyRequest(
                                 question = "「$guardTarget」在库里既是单曲也是专辑,放哪个?",
                                 options = listOf("播放单曲 $guardTarget", "播放整张专辑 $guardTarget"),
+                                optionInvocations = mapOf(
+                                    "播放单曲 $guardTarget" to com.shiyin.music.data.ai.AgentTools.SkillInvocation(
+                                        "playback_control",
+                                        mapOf("action" to "play", "target" to guardTarget, "scope" to "track"),
+                                    ),
+                                    "播放整张专辑 $guardTarget" to com.shiyin.music.data.ai.AgentTools.SkillInvocation(
+                                        "playback_control",
+                                        mapOf("action" to "play", "target" to guardTarget, "scope" to "album"),
+                                    ),
+                                ),
                             )
                             val streamed0 = (streamedReply ?: agentMessages.getOrNull(msgIdx)?.text).orEmpty()
                             if (streamed0.isBlank()) agentMessages = agentMessages.removeAt(msgIdx)
@@ -5648,14 +5911,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             history = history,
                             onThinking = { th ->
                                 mainHandler.post {
-                                    if (turnSealed.get()) return@post
+                                    if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                     intentThinking = th
                                     agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList(), thinking = th))
                                 }
                             },
                             onContent = { full ->
                                 mainHandler.post {
-                                    if (turnSealed.get()) return@post
+                                    if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                                     val clean = full.trimStart()
                                     streamedReply = clean
                                     agentMessages = agentMessages.replaceAt(msgIdx, liveAgentMsg(steps.toList(), text = clean))
@@ -5680,6 +5943,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             agentClarify = com.shiyin.music.data.ai.AgentTools.ClarifyRequest(
                                 question = "这句要不要当成播放指令?",
                                 options = listOf("播放它", "不用放,只是聊聊"),
+                                // 「播放它」只是给人看的按钮;发送时必须带上被确认的目标,
+                                // 否则模型收到四个字、又分发一次裸 play → "还没有选歌"。
+                                optionMessages = mapOf(
+                                    "播放它" to com.shiyin.music.data.ai.AgentTools.confirmedPlaybackMessage(text, guardTarget),
+                                ),
                             )
                             val streamed1 = streamedReply?.takeIf { it.isNotBlank() }
                                 ?: agentMessages.getOrNull(msgIdx)?.text?.takeIf { it.isNotBlank() }
@@ -5733,7 +6001,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         "未搜到相关资料" else null
                     // v1.3.3b review#B2: 技能协程在 IO 线程回调——state 写入投递主线程。
                     mainHandler.post {
-                        if (turnSealed.get()) return@post
+                        if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
                         steps.upsert(effectiveRow, id, st, explicitError = bizErr)
                         agentMessages = agentMessages.replaceAt(msgIdx, AgentMessage("agent", "", steps.toList(), lastTokens))
                     }
@@ -5781,6 +6049,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     "agent", finalText, steps.toList(), lastTokens,
                     thinking = finalThinking, thinkingMs = dispatchThinkingMs,
                     processHistory = processHistory.toList(),
+                    lyrics = result.lyrics?.takeIf { it.success && it.savedText.isNotBlank() } ?: verifiedLyrics,
+                    animateEntrance = verifiedLyrics != null || result.lyrics?.success == true,
                 ))
                 // 终态落钉:此后的中间态回调(迟到的 mainHandler.post)一律作废。
                 seal()
@@ -5813,9 +6083,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 agentMessages = agentMessages.replaceAt(msgIdx, AgentMessage("agent", "Agent 执行出错:${e.message ?: e.javaClass.simpleName}"))
                 seal()
             } finally {
-                agentRunning = false
-                // v1.3.9: 一轮结束落库对话（完成/失败/被打断都在此收口）。
-                persistAgentConversation()
+                // 所有出口共用最后一道清扫；即使停止协程，也不能遗留 RUNNING 到下一轮。
+                turnSealed.set(true)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    val current = agentMessages.getOrNull(msgIdx)
+                    if (current != null) {
+                        val success = current.processHistory.none { it.status == "FAILED" } &&
+                            current.steps.orEmpty().none {
+                                it.status == com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED
+                            }
+                        val finalizedSteps = com.shiyin.music.data.ai.finalizeStepStatuses(
+                            current.steps.orEmpty(), success,
+                        )
+                        val needsSweep = current.processHistory.any { it.status == "RUNNING" } ||
+                            current.steps.orEmpty() != finalizedSteps
+                        if (needsSweep) {
+                            agentMessages = agentMessages.replaceAt(
+                                msgIdx,
+                                current.copy(
+                                    steps = current.steps?.let { finalizedSteps },
+                                    processHistory = finalizeAgentProcessEvents(
+                                        current.processHistory, eventStarts, success, System.currentTimeMillis(),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    agentRunning = false
+                    persistAgentConversation()
+                }
                 // v1.3.10 需求 A21(P2):**回合后记忆提取**(兜底)——独立单用途调用判断这轮有没有
                 // 值得长期记住的东西,再交 MemoryManager 的确定性规则裁决落库。
                 // 放在 finally:闲聊/技能/clarify/失败四条路径都会跑到。
@@ -5843,6 +6139,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         webContext: String = "",
         /** v1.3.11:记忆块——回退链路必须与主链路拿到同一份记忆,否则同一句话两个答案。 */
         memoryBlock: String = "",
+        /** 回合已停止/被新回合替换时，迟到回调不得再写 UI。 */
+        isStale: () -> Boolean = { false },
         onState: (thinking: String?, streamedReply: String?) -> Unit = { _, _ -> },
     ): com.shiyin.music.data.ai.AgentEngine.Route? {
         // v1.3.4: onThinking 传的是增量碎片——live 展开要看完整链,本地累积;
@@ -5860,6 +6158,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // 不统一);失败才落面板行透传原因。
                 if (st == com.shiyin.music.data.ai.AgentEngine.StepStatus.FAILED) {
                     mainHandler.post {
+                        if (isStale()) return@post
                         steps.upsert("intent", "思考中", st)
                         agentMessages = agentMessages.replaceAt(msgIdx, routeMsg(steps.toList()))
                     }
@@ -5871,6 +6170,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             onThinking = { th ->
                 thinkAcc = if (th == null) "" else (thinkAcc ?: "") + th
                 mainHandler.post {
+                    if (isStale()) return@post
                     onState(thinkAcc, null)
                     agentMessages = agentMessages.replaceAt(msgIdx, routeMsg(steps.toList()))
                 }
@@ -5878,6 +6178,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             onContent = { partial ->
                 // sensenova 等模型的回复常以 \n\n 开头——不 trim 气泡顶会渲染一整行空白。
                 mainHandler.post {
+                    if (isStale()) return@post
                     val clean = partial.trimStart()
                     routeText = clean
                     onState(null, clean)
@@ -5924,13 +6225,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearAgentSuggestions() { agentSuggestions = emptyList() }
 
     /**
-     * v1.3.10: 用户点选了选择卡片里的某一项——**原样**作为用户消息发出,卡片收起。
+     * v1.3.10: 用户点选了选择卡片里的某一项——作为用户消息发出,卡片收起。
      * 不发系统包装文案:对话记录里出现的就应该是用户当时选的那句话,历史才读得通。
+     *
+     * 显示文案与实际发送文本允许不同([AgentTools.ClarifyRequest.optionMessages]):
+     * 确认卡的「播放它」必须携带被确认的目标再发,否则模型再分发一次裸 play。
      */
     fun chooseAgentClarify(option: String) {
-        if (agentClarify == null) return
+        val req = agentClarify ?: return
         agentClarify = null
-        sendAgentMessage(option)
+        val direct = (req.optionInvocations[option]
+            ?: com.shiyin.music.data.ai.AgentTools.confirmedPlaybackInvocation(req.messageFor(option)))?.let {
+            com.shiyin.music.data.ai.AgentEngine.IntentPlan(it.key, it.args, emptyList())
+        }
+        sendAgentMessage(req.messageFor(option), confirmedPlan = direct)
     }
 
     /**
@@ -5944,15 +6252,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAgentForAlbum(key: String) {
+        // Agent 是独立页面：专辑详情必须立即让位，不能继续盖在它上面（旧版看似点不动）。
+        closeOverlayForRouteChange()
         agentOpen = true
         val name = albumOrder(key).firstOrNull()?.album ?: key
-        if (agentMessages.isEmpty()) {
-            agentMessages = agentMessages + AgentMessage("agent", "你想让我对《$name》做什么呢?")
+        if (agentMessages.none { it.role == "user" }) {
+            agentMessages = listOf(AgentMessage("agent", "你想让我对《$name》做什么呢?"))
+            agentConversationId = null
+            agentEditFromIndex = -1
+            agentRecIntent = null
+            agentClarify = null
         }
         agentSuggestions = listOf(
             "把《$name》排成正确顺序",
             "介绍一下《$name》这张专辑",
         )
+    }
+
+    /** 离开 Agent：尚未发过用户消息的专辑入口只是临时上下文，不落历史、不跨退出残留。 */
+    fun closeAgent() {
+        if (!agentRunning && agentMessages.none { it.role == "user" }) {
+            agentMessages = emptyList()
+            agentConversationId = null
+            agentSuggestions = emptyList()
+            agentClarify = null
+            agentDraft = ""
+            agentEditFromIndex = -1
+            agentRecIntent = null
+        } else {
+            persistAgentConversation()
+        }
+        agentSettingsOpen = false
+        agentHistoryOpen = false
+        agentOpen = false
     }
 
 
@@ -8038,27 +8370,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 阶段①文案自带时长预期——在等待开始前告诉用户"这要等很久",不是卡死。
             lyProgressText = "联网搜索歌词,约需 10-60 秒…"
             try {
-                // 阶段①: Tavily 搜歌词站资料,供 LLM 对照(搜不到也能凭模型知识生成)。
-                val webContext = runCatching {
-                    com.shiyin.music.data.ai.TavilyService.search(tavilyApiKey, "${track.title} ${track.artist} 歌词")
-                }.getOrNull() ?: ""
-                // 阶段②: LLM 生成;优先 LRC(带时间戳),资料没时间轴就纯文本——两者都导入。
-                lyProgressText = "AI 生成歌词…"
+                // 阶段①: Tavily 搜歌词站资料；没有真实网页资料时不允许模型凭记忆补词。
+                val outcome = runCatching {
+                    var found: com.shiyin.music.data.ai.TavilyService.SearchOutcome? = null
+                    for (round in 0..2) {
+                        val query = com.shiyin.music.data.ai.WebSearchPolicy.lyricsQuery(track.title, track.artist, round)
+                        val candidate = com.shiyin.music.data.ai.TavilyService.searchWithSources(
+                            tavilyApiKey, query, includeAnswer = true,
+                        )
+                        if (candidate?.context != null) { found = candidate; break }
+                    }
+                    found
+                }.getOrNull()
+                val sources = outcome?.sources.orEmpty().toMutableList()
+                // 只有摘要时读取候选页；来源原文必须与下面的保存校验使用同一份。
+                sources.filter { it.rawContent.length < 2_000 }
+                    .sortedByDescending {
+                        LlmLyricsGuard.hasSyncedLyrics(it.title + "\n" + it.content + "\n" + it.rawContent)
+                    }
+                    .take(2).forEach { candidate ->
+                    val fetched = runCatching {
+                        com.shiyin.music.data.ai.TavilyService.extractDetailed(tavilyApiKey, listOf(candidate.url))
+                    }.getOrNull()
+                    if (fetched != null && fetched.sources.isNotEmpty()) sources += fetched.sources
+                }
+                val webContext = buildString {
+                    outcome?.context?.let { append(it) }
+                    sources.filter { it.rawContent.isNotBlank() }.forEach {
+                        append("\n\n【已读取页面】(${it.url})\n").append(it.rawContent)
+                    }
+                }.take(16_000)
+                if (webContext.isBlank()) {
+                    lyFailReason = "没有搜索到可核实的网页歌词，未凭记忆补写。"
+                    lyState = LyState.Failed
+                    return@launch
+                }
+                // 只抽取目标曲目，禁止模型用记忆或估算补出一份“完整”歌词。
+                lyProgressText = "核对网页歌词…"
                 val config = activeLlmConfig() ?: run {
                     lyFailReason = "未配置大模型(Agent 右上「设置」里填 API Key)"
                     lyState = LyState.Failed
                     return@launch
                 }
                 val prompt = """
-                    请写出歌曲《${track.title}》(歌手:${track.artist})的完整歌词。
-                    输出要求:
-                    1. 优先输出带时间轴的 LRC 格式,每行形如 [mm:ss.xx]歌词文本;
-                       资料里没有精确时间轴时,**用你对歌曲结构的常识估算时间戳**
-                       (前奏约 10-30 秒开始唱,每句间隔按歌词长度估),不要直接输出纯文本
-                    2. 输出**完整歌词**——从第一句到最后一句,一句不落;
-                       某句确实不确定时仍要输出该句(尽力回忆),不要整段省略
-                    3. 只输出歌词本身,不要任何解释、前缀或代码围栏
-                    ${if (webContext.isBlank()) "(没有搜索到资料,凭你记忆中的完整歌词输出;记忆里确实没有这首时才允许省略)" else "参考资料(以此为准;资料没覆盖的段落凭你的记忆补齐,不要省略):\n$webContext"}
+                    请只从下面网页资料中抽取《${track.title}》(歌手:${track.artist})这一首歌的真实歌词。
+                    1. 禁止混入其他歌曲、跨网页拼接、凭记忆续写、改写或补全缺失段落;
+                    2. 优先输出网页资料中带时间戳的 LRC；只有资料确实没有时间轴时才输出纯文本。
+                       网页资料为空或没有目标歌曲歌词时，必须如实说明缺少，禁止输出任何歌词;
+                       资料没有完整歌词也如实说明缺少，不要编造，绝不能用常识估算时间戳;
+                    3. 只输出目标歌曲的歌词本身，不要解释、前缀或代码围栏。
+                    网页资料(只可采用与目标曲名和歌手一致的部分):
+                    $webContext
                 """.trimIndent()
                 // v1.3.x 修补: maxTokens 4096→8192——长歌(百行级)整首生成 4096 会
                 // 截断,截断的半首歌词"只有几句"的直接来源之一。
@@ -8073,8 +8435,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         getApplication(), llmActiveProvider, "lyrics_agent", resp.promptTokens, resp.completionTokens,
                     )
                 }
-                val raw = resp.content?.trim()?.takeIf { it.isNotBlank() } ?: run {
+                val raw = com.shiyin.music.data.lyrics.LyricsTextCleaner.clean(resp.content.orEmpty())
+                    .takeIf { it.isNotBlank() } ?: run {
                     lyFailReason = "模型没有返回歌词内容"
+                    lyState = LyState.Failed
+                    return@launch
+                }
+                LlmLyricsGuard.trackRelevanceIssue(raw, track.title, track.artist)?.let {
+                    lyFailReason = it
+                    lyState = LyState.Failed
+                    return@launch
+                }
+                val matchedSource = LlmLyricsGuard.bestEvidenceSource(track.title, track.artist, sources)
+                LlmLyricsGuard.sourceGroundingIssue(raw, track.title, track.artist, sources)?.let {
+                    lyFailReason = it
+                    lyState = LyState.Failed
+                    return@launch
+                }
+                if (!LlmLyricsGuard.hasSyncedLyrics(raw) &&
+                    LlmLyricsGuard.hasSyncedEvidence(track.title, track.artist, sources)
+                ) {
+                    lyFailReason = "已找到带时间戳的 LRC，未用纯文字版本抢先保存。"
                     lyState = LyState.Failed
                     return@launch
                 }
@@ -8099,10 +8480,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     lyState = LyState.Failed
                     return@launch
                 }
-                currentLyrics = LoadedLyrics(track.id, raw, parsed, "agent websearch", LyricsKind.Online, saved = false, offsetMs = 0)
+                val sourceLabel = matchedSource?.url?.removePrefix("https://")?.removePrefix("http://")?.substringBefore('/')
+                    ?: "agent websearch"
+                currentLyrics = LoadedLyrics(track.id, raw, parsed, sourceLabel, LyricsKind.Online, saved = false, offsetMs = 0)
                 lyState = LyState.Idle
                 lySheet = true
-                autoSaveRecognizedLyrics(track.id, raw, "agent websearch")
+                autoSaveRecognizedLyrics(track.id, raw, sourceLabel)
             } finally {
                 lyProgressText = null
             }
@@ -8614,8 +8997,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 上传当前备份到云端（文件名带时间戳，便于保留多份）。 */
-    fun cloudUpload() {
+    /** 上传当前备份到云端；分类与本地导出共用同一个裁剪入口。 */
+    fun cloudUpload(categories: Set<String>) {
         if (cloudBusy) return
         val c = webDav() ?: run { cloudMsg = "请先填写地址与账号"; return }
         cloudBusy = true; cloudMsg = "正在打包上传…"
@@ -8623,12 +9006,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val name = "pickupmusic-backup-" + java.text.SimpleDateFormat(
                 "yyyyMMdd-HHmmss", java.util.Locale.CHINA,
             ).format(java.util.Date()) + ".zip"
-            val bytes = withContext(Dispatchers.IO) { runCatching { exportBackupZip() }.getOrNull() }
+            val bytes = withContext(Dispatchers.IO) { runCatching { exportBackupZip(categories) }.getOrNull() }
             if (bytes == null) {
                 cloudMsg = "打包失败"; cloudBusy = false; return@launch
             }
             val err = withContext(Dispatchers.IO) { c.upload(name, bytes) }
-            cloudMsg = err ?: "已上传 $name（${"%.1f".format(bytes.size / 1024.0 / 1024.0)} MB）"
+            val secretNote = if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in categories) " · 含 API Key 与凭据（明文）" else ""
+            cloudMsg = err ?: "已上传 $name（${"%.1f".format(bytes.size / 1024.0 / 1024.0)} MB）$secretNote"
             com.shiyin.music.data.log.UsageLog.event(
                 getApplication(), "云备份",
                 if (err == null) "上传成功 ${"%.1f".format(bytes.size / 1024.0 / 1024.0)}MB"
@@ -8697,6 +9081,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 snapshotBeforeRestore()
                 cloudMsg = "恢复完成：${importBackupZip(bytes)}"
+                // 云盘配置不在通用设置 flow 里，恢复成功后同步当前页的运行态。
+                loadWebDavConfig()
             } catch (e: Exception) {
                 cloudMsg = "恢复失败：${e.message}"
             } finally {
@@ -9933,6 +10319,8 @@ internal fun decodeAgentMessages(json: String): List<MainViewModel.AgentMessage>
         get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
     fun com.google.gson.JsonObject.lng(k: String): Long? =
         get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
+    fun com.google.gson.JsonObject.bool(k: String): Boolean? =
+        get(k)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
     val arr = com.google.gson.JsonParser.parseString(json).asJsonArray
     arr.mapNotNull { el ->
         if (!el.isJsonObject) return@mapNotNull null
@@ -9950,6 +10338,7 @@ internal fun decodeAgentMessages(json: String): List<MainViewModel.AgentMessage>
                         com.shiyin.music.data.ai.AgentEngine.StepStatus.valueOf(so.str("status") ?: "")
                     }.getOrDefault(com.shiyin.music.data.ai.AgentEngine.StepStatus.PENDING),
                     error = so.str("error"),
+                    detail = so.str("detail"),
                 )
             },
             tokens = o.get("tokens")?.takeIf { it.isJsonObject }?.asJsonObject?.let { t ->
@@ -9962,12 +10351,34 @@ internal fun decodeAgentMessages(json: String): List<MainViewModel.AgentMessage>
                 if (!pe.isJsonObject) return@mapNotNull null
                 val po = pe.asJsonObject
                 MainViewModel.ProcessStep(
+                    id = po.str("id") ?: "",
                     type = po.str("type") ?: "thinking",
                     label = po.str("label") ?: "",
                     durationMs = po.lng("durationMs") ?: 0L,
                     summary = po.str("summary"),
+                    status = po.str("status") ?: "DONE",
+                    detail = po.str("detail"),
+                    sources = po.get("sources")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { se ->
+                        if (!se.isJsonObject) return@mapNotNull null
+                        val so = se.asJsonObject
+                        val url = so.str("url")?.takeIf {
+                            it.startsWith("https://", true) || it.startsWith("http://", true)
+                        } ?: return@mapNotNull null
+                        com.shiyin.music.data.ai.TavilyService.SearchSource(so.str("title").orEmpty(), url)
+                    } ?: emptyList(),
                 )
             } ?: emptyList(),
+            lyrics = o.get("lyrics")?.takeIf { it.isJsonObject }?.asJsonObject?.let { lo ->
+                com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome(
+                    mediaId = lo.lng("mediaId") ?: return@let null,
+                    title = lo.str("title").orEmpty(),
+                    artist = lo.str("artist").orEmpty(),
+                    source = lo.str("source").orEmpty(),
+                    savedText = lo.str("savedText").orEmpty(),
+                    lineCount = lo.lng("lineCount")?.toInt() ?: 0,
+                    success = lo.bool("success") ?: false,
+                ).takeIf { it.success && it.savedText.isNotBlank() }
+            },
         )
     }
 }.getOrElse {

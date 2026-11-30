@@ -8,6 +8,26 @@ import org.junit.Test
 
 class FuzzySearchTest {
 
+    @Test
+    fun `标题括注合作歌手与别名不影响按主歌名检索`() {
+        val track = com.google.gson.Gson().fromJson(
+            """{"id":9,"title":"发不了了 (feat. Ijapa)","artist":"九维","album":"趣味小常识","folder":"Music"}""",
+            com.shiyin.music.data.Track::class.java,
+        ) as com.shiyin.music.data.Track
+        assertEquals(9L, FuzzySearch.search(listOf(track), "发不了了").single().track.id)
+        val aliasTrack = com.google.gson.Gson().fromJson(
+            """{"id":9,"title":"发不了了 alias.北京停水","artist":"九维","album":"趣味小常识","folder":"Music"}""",
+            com.shiyin.music.data.Track::class.java,
+        ) as com.shiyin.music.data.Track
+        assertEquals(9L, FuzzySearch.search(listOf(aliasTrack), "北京停水").single().track.id)
+        val featAliasTrack = com.google.gson.Gson().fromJson(
+            """{"id":9,"title":"发不了了 alias.北京停水 (feat. Ijapa)","artist":"九维","album":"趣味小常识","folder":"Music"}""",
+            com.shiyin.music.data.Track::class.java,
+        ) as com.shiyin.music.data.Track
+        assertEquals(9L, FuzzySearch.search(listOf(featAliasTrack), "北京停水").single().track.id)
+        assertEquals(9L, FuzzySearch.search(listOf(track), "趣味小常识").single().track.id)
+    }
+
     private fun ranges(q: String, f: String): List<IntRange> =
         FuzzySearch.match(q, f)?.ranges ?: emptyList()
 

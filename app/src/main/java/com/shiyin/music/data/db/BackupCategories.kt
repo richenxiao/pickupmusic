@@ -52,7 +52,7 @@ enum class BackupCategory(val id: String, val group: BackupGroup, val label: Str
     ;
 
     companion object {
-        /** 默认全选。 */
+        /** 默认全选；不想上传密钥时由用户显式关闭 [SECRETS]。 */
         val ALL: Set<String> = entries.map { it.id }.toSet()
 
         /**

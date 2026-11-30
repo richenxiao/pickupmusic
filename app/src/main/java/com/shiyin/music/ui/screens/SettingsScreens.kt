@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,6 +82,11 @@ import com.shiyin.music.ui.components.shadowMd
 import com.shiyin.music.ui.components.shadowSm
 import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.Caprasimo
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -123,6 +129,7 @@ fun SettingsHost(
         FilesView.FuriganaManage -> FuriganaManageScreen(vm, scrollStates)
         FilesView.LyricsSources -> LyricsSourcesScreen(vm, scrollStates)
         FilesView.CloudBackup -> CloudBackupScreen(vm, scrollStates)
+        FilesView.LocalBackup -> LocalBackupScreen(vm, scrollStates)
         FilesView.PlaySettings -> PlaySettingsScreen(vm, scrollStates)
         FilesView.KaraokeSettings -> KaraokeSettingsScreen(vm, scrollStates)
         FilesView.Equalizer -> EqualizerScreen(vm, scrollStates)
@@ -139,7 +146,8 @@ fun SettingsHost(
  * 为什么是 WebDAV：零 SDK 依赖（就是 HTTP）、国内可用（坚果云）、
  * 且与本项目"用户自配地址 + 凭据"的既有范式一致（写真源就是这么做的）。
  *
- * 凭据只存 DataStore，**刻意不进备份文件** —— 否则备份包泄露等于云盘账号泄露。
+ * 云盘与 API Key 凭据归入可选的「设置与凭据 → API Key 与凭据」分类，
+ * 只有用户选中并确认后才进备份包；恢复时不覆盖本机已配置的密钥。
  *
  * v22 第3版重做(用户两轮打回:①"杂乱无比,按钮乱摆,小字标注乱来不严谨";
  * ②"说是云备份结果都在扯坚果云,装了坚果云APP却无法联动"):
@@ -152,6 +160,121 @@ fun SettingsHost(
  */
 /** 坚果云 WebDAV 固定地址（预设档位「坚果云」回填用）。 */
 private const val JIANGUO_WEBDAV = "https://dav.jianguoyun.com/dav/"
+
+/** 本地与云端共用同一套分类、分组和实际大小，避免两处开关口径漂移。 */
+@Composable
+private fun BackupCategorySelector(
+    selected: Set<String>,
+    sizes: Map<String, Long>,
+    onChange: (Set<String>) -> Unit,
+) {
+    val c = LocalOrganic.current
+    Column(Modifier.fillMaxWidth()) {
+        for (group in com.shiyin.music.data.db.BackupGroup.entries) {
+            val items = com.shiyin.music.data.db.BackupCategory.entries.filter { it.group == group }
+            if (items.isEmpty()) continue
+            val groupBytes = items.filter { it.id in selected }.sumOf { sizes[it.id] ?: 0L }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    group.title,
+                    style = body(11.5f, FontWeight.ExtraBold, c.a700).copy(letterSpacing = 1.sp),
+                    modifier = Modifier.weight(1f),
+                )
+                if (groupBytes > 0) {
+                    Text(fmtBytes(groupBytes), style = body(10.5f, FontWeight.SemiBold, c.n500))
+                }
+            }
+            for (cat in items) {
+                val on = cat.id in selected
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(cat.label, style = body(13.5f, FontWeight.Normal, c.text), modifier = Modifier.weight(1f))
+                    Text(
+                        sizes[cat.id]?.let { fmtBytes(it) } ?: "…",
+                        style = body(11.5f, FontWeight.Normal, c.n600),
+                        modifier = Modifier.padding(end = 10.dp),
+                    )
+                    OrganicSwitch(on) {
+                        onChange(if (on) selected - cat.id else selected + cat.id)
+                    }
+                }
+            }
+        }
+        val total = sizes.filterKeys { it in selected }.values.sum()
+        Text(
+            "合计 " + fmtBytes(total),
+            style = body(12f, FontWeight.SemiBold, if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in selected) c.a700 else c.n600),
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** 备份页统一摘要卡：标题、状态/大小胶囊，展开后才显示细节。 */
+@Composable
+private fun BackupSectionCard(
+    icon: ImageVector,
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = LocalOrganic.current
+    val shape = RoundedCornerShape(24.dp)
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "backupCardChevron",
+    )
+    Column(
+        Modifier.fillMaxWidth().shadowSm(shape).clip(shape).background(c.surface)
+            .border(1.dp, c.divider, shape),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickableNoRipple(onClick = onToggle)
+                .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OIcon(icon, 19.dp, c.n700)
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, style = body(15f, FontWeight.SemiBold, c.text))
+            }
+            trailing?.invoke()
+            OIcon(
+                Lucide.ChevronDown, 18.dp, c.n600,
+                Modifier.graphicsLayer { rotationZ = rotation },
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(100)),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+                Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
+            }
+        }
+    }
+}
+
+/** 从 pickupmusic-backup-YYYYMMDD-HHmmss.zip 中提取人类可读日期和时间。 */
+private fun backupStamp(name: String): Pair<String, String> {
+    val m = Regex("""(\d{4})(\d{2})(\d{2})[-_](\d{2})(\d{2})(\d{2})""").find(name)
+        ?: return name.removeSuffix(".zip") to ""
+    val (y, mo, d, h, mi) = listOf(1, 2, 3, 4, 5).map { m.groupValues[it] }
+    return "${y}年${mo.trimStart('0')}月${d.trimStart('0')}日" to "$h:$mi"
+}
 
 @Composable
 private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String, ScrollState>) {
@@ -192,6 +315,20 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
             }
         }
     }
+    var cloudCats by remember { mutableStateOf(com.shiyin.music.data.db.BackupCategory.ALL) }
+    var cloudCatSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var confirmCloudSecrets by remember { mutableStateOf(false) }
+    var serverExpanded by remember { mutableStateOf(false) }
+    var contentExpanded by remember { mutableStateOf(false) }
+    var historyExpanded by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { cloudCatSizes = vm.backupCategorySizes() }
+    val cloudSelectedBytes = cloudCatSizes.filterKeys { it in cloudCats }.values.sum()
+    val testFeedback = vm.cloudMsg?.takeIf {
+        it.startsWith("连接成功") || it.startsWith("连接失败") || it.startsWith("认证失败") ||
+            it.startsWith("服务器返回") || it.startsWith("目录不存在") || it.startsWith("父目录不存在") ||
+            it.startsWith("云端空间") || it.startsWith("写入失败") || it.startsWith("请先")
+    }
+    val testOk = testFeedback?.startsWith("连接成功") == true
     val tfColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
         focusedBorderColor = c.accent, unfocusedBorderColor = c.n400,
@@ -212,25 +349,20 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                 "就写成 …/dav/文件夹名/（该文件夹需已存在）。\n\n" +
                 "坚果云等网盘要求在网页端生成「应用密码」，不要填登录密码。" +
                 "「测试连接」会真的写一个临时文件再删掉，通过即代表备份能成。\n\n" +
-                "备份文件包含 API Key，明文存储，请勿放在公开位置。",
+                "备份内容与本地备份使用同一套分类开关。选择「API Key 与凭据」后，上传前会再次确认；" +
+                "这类内容以明文保存在备份包中，请勿放在公开位置。恢复时，本机已配置的密钥不会被覆盖。",
         ) { vm.navFilesBack() }
 
-        // ── 服务器配置 ──────────────────────────────────────────────────
-        SectionLabel("服务器")
-        Column(
-            Modifier.fillMaxWidth().shadowSm(RoundedCornerShape(28.dp))
-                .clip(RoundedCornerShape(28.dp)).background(c.surface)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        BackupSectionCard(
+            icon = Lucide.ArrowUpDown,
+            title = "服务器连接",
+            expanded = serverExpanded,
+            onToggle = { serverExpanded = !serverExpanded },
         ) {
-            // 2026-10-22（用户两轮澄清后的定稿）：渠道选择器做成**与输入框同规格的长条**
-            // （同高、同圆角边框），点开下拉选 坚果云 / 已保存的渠道 / 新增自定义。
-            // 选「新增自定义」→ 长条就地变成**渠道名称输入框**（下面的地址/账号/密码不动，
-            // 由「保存凭据」一并把这条渠道存下来）；反悔就再点右侧箭头、选回坚果云。
             var dropOpen by remember { mutableStateOf(false) }
             var namingNew by remember { mutableStateOf(false) }
             var newName by remember { mutableStateOf("") }
-            val menuShape = RoundedCornerShape(4.dp)   // 与 OutlinedTextField 默认形状一致
+            val fieldShape = RoundedCornerShape(16.dp)
 
             @Composable
             fun channelMenu() {
@@ -238,7 +370,6 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                     expanded = dropOpen,
                     onDismissRequest = { dropOpen = false },
                     containerColor = c.surface,
-                    // 与长条同宽（下拉默认按内容宽度收窄，需求要求"跟这个长条一样长"）
                     modifier = Modifier.fillMaxWidth(0.82f),
                 ) {
                     androidx.compose.material3.DropdownMenuItem(
@@ -254,8 +385,6 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text(prof.name, style = body(13f, FontWeight.Normal, c.text)) },
                             trailingIcon = {
-                                // 2026-10-22 用户："云备份自己设置的渠道也要允许删除啊"
-                                // ⇒ 自定义渠道右侧加一个删除钮（点了走二次确认）。
                                 Box(
                                     Modifier.size(32.dp).clip(CircleShape)
                                         .clickableNoRipple { pendingDeleteProfile = prof.name },
@@ -271,12 +400,9 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                         )
                     }
                     androidx.compose.material3.DropdownMenuItem(
-                        // 用户："不需要省略号，同时也不需要加橙色，正常灰色就行"
                         text = { Text("＋ 新增自定义", style = body(13f, FontWeight.Normal, c.text)) },
                         onClick = {
                             namingNew = true; newName = ""
-                            // 定稿："自定义的时候不要默认填入坚果云的网站"
-                            // —— 只清掉坚果云的默认地址（用户自己填过的地址不动）。
                             if (url == JIANGUO_WEBDAV) url = ""
                             dropOpen = false
                         },
@@ -284,168 +410,234 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                 }
             }
 
-            Box(Modifier.fillMaxWidth()) {
-                if (namingNew) {
-                    OutlinedTextField(
-                        value = newName, onValueChange = { newName = it },
-                        label = { Text("渠道名称", style = body(12f, FontWeight.Normal, c.n600)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        textStyle = body(13f, FontWeight.Normal, c.text), colors = tfColors,
-                        trailingIcon = {
-                            Box(
-                                Modifier.size(36.dp).clip(CircleShape).clickable { dropOpen = true },
-                                contentAlignment = Alignment.Center,
-                            ) { OIcon(Lucide.ChevronDown, 18.dp, c.n500) }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.fillMaxWidth()) {
+                    if (namingNew) {
+                        OutlinedTextField(
+                            value = newName, onValueChange = { newName = it },
+                            label = { Text("渠道名称", style = body(12f, FontWeight.Normal, c.n600)) },
+                            singleLine = true, shape = fieldShape,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = body(13f, FontWeight.Normal, c.text), colors = tfColors,
+                            trailingIcon = {
+                                Box(
+                                    Modifier.size(36.dp).clip(CircleShape).clickable { dropOpen = true },
+                                    contentAlignment = Alignment.Center,
+                                ) { OIcon(Lucide.ChevronDown, 18.dp, c.n500) }
+                            },
+                        )
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().height(52.dp).clip(fieldShape)
+                                .background(c.surface)
+                                .border(1.dp, c.n400, fieldShape)
+                                .clickable { dropOpen = true }
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(selectedProfile, style = body(13.5f, FontWeight.SemiBold, c.text), modifier = Modifier.weight(1f))
+                            OIcon(Lucide.ChevronDown, 18.dp, c.n500)
+                        }
+                    }
+                    channelMenu()
+                }
+                OutlinedTextField(
+                    value = url, onValueChange = { url = it },
+                    label = { Text("服务器地址", style = body(12f, FontWeight.Normal, c.n600)) },
+                    placeholder = { Text("https://dav.jianguoyun.com/dav/", style = body(13f, FontWeight.Normal, c.n500)) },
+                    singleLine = true, shape = fieldShape, modifier = Modifier.fillMaxWidth(),
+                    textStyle = body(13f, FontWeight.Normal, c.text), colors = tfColors,
+                )
+                OutlinedTextField(
+                    value = user, onValueChange = { user = it },
+                    label = { Text("账号", style = body(12f, FontWeight.Normal, c.n600)) },
+                    singleLine = true, shape = fieldShape, modifier = Modifier.fillMaxWidth(),
+                    textStyle = body(13f, FontWeight.Normal, c.text), colors = tfColors,
+                )
+                OutlinedTextField(
+                    value = pass, onValueChange = { pass = it },
+                    label = { Text("密码 / 应用密码", style = body(12f, FontWeight.Normal, c.n600)) },
+                    singleLine = true, shape = fieldShape, modifier = Modifier.fillMaxWidth(),
+                    textStyle = body(13f, FontWeight.Normal, c.text),
+                    visualTransformation = if (passVisible) androidx.compose.ui.text.input.VisualTransformation.None
+                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).clickable { passVisible = !passVisible },
+                            contentAlignment = Alignment.Center,
+                        ) { OIcon(if (passVisible) Lucide.EyeOff else Lucide.Eye, 16.dp, c.n500) }
+                    },
+                    colors = tfColors,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton(
+                        when {
+                            vm.cloudBusy -> "处理中…"
+                            testOk -> "✓ 连接成功"
+                            testFeedback != null -> "测试失败 · 重试"
+                            else -> "测试连接"
+                        },
+                        onClick = { vm.cloudTest() },
+                        modifier = Modifier.weight(1f),
+                        bg = null, textColor = c.text, borderColor = c.divider,
+                    )
+                    PillButton(
+                        "保存凭据",
+                        onClick = {
+                            if (namingNew) {
+                                if (newName.isBlank()) {
+                                    vm.showToast("请先填写渠道名称", null)
+                                } else {
+                                    vm.saveWebDavProfile(newName, url, user, pass)
+                                    selectedProfile = newName.trim()
+                                    namingNew = false
+                                }
+                            }
+                            vm.saveWebDavConfig(url, user, pass)
+                            serverExpanded = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        bg = c.accent, textColor = Color.White,
+                    )
+                }
+                // 测试结果就地显示在按钮下方：不滚动、不切页也能确认连接是否成功。
+                testFeedback?.let {
+                    Text(
+                        it,
+                        style = body(11.5f, FontWeight.SemiBold, if (testOk) c.a700 else DANGER_RED)
+                            .copy(lineHeight = 18.sp),
+                    )
+                }
+            }
+        }
+
+        BackupSectionCard(
+            icon = Lucide.Boxes,
+            title = "备份内容",
+            expanded = contentExpanded,
+            onToggle = { contentExpanded = !contentExpanded },
+        ) {
+            BackupCategorySelector(
+                selected = cloudCats,
+                sizes = cloudCatSizes,
+                onChange = { cloudCats = it },
+            )
+        }
+
+        PillButton(
+            if (vm.cloudBusy) "正在处理…"
+            else if (cloudCats.isEmpty()) "请至少选择一项备份内容"
+            else "立即备份 · ${fmtBytes(cloudSelectedBytes)}",
+            onClick = {
+                if (cloudCats.isEmpty()) {
+                    vm.showToast("请至少选择一项备份内容", null)
+                } else if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in cloudCats) {
+                    confirmCloudSecrets = true
+                } else {
+                    vm.cloudUpload(cloudCats)
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            bg = if (cloudCats.isEmpty()) c.n300 else c.accent,
+            textColor = Color.White,
+            fontSize = 15f,
+            icon = Lucide.ArrowUpDown,
+            padV = 0.dp,
+        )
+        vm.cloudMsg?.takeIf { it != testFeedback }?.let {
+            Text(
+                it,
+                style = body(11.5f, FontWeight.Normal, if (it.startsWith("已上传")) c.a700 else c.n600)
+                    .copy(lineHeight = 18.sp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            )
+        }
+
+        BackupSectionCard(
+            icon = Lucide.History,
+            title = "云端备份",
+            expanded = historyExpanded,
+            onToggle = { historyExpanded = !historyExpanded },
+            trailing = {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).clickable(enabled = !vm.cloudBusy) { vm.cloudRefresh() },
+                    contentAlignment = Alignment.Center,
+                ) { OIcon(Lucide.RefreshCw, 17.dp, c.accent) }
+            },
+        ) {
+            if (vm.cloudFiles.isEmpty()) {
+                Text(
+                    if (vm.cloudBusy) "正在读取云端列表…" else "还没有云端备份",
+                    style = body(12.5f, FontWeight.Normal, c.n600),
+                )
+            } else {
+                val sorted = vm.cloudFiles.sortedByDescending { it.name }
+                for ((idx, f) in sorted.withIndex()) {
+                    val (date, time) = backupStamp(f.name)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable(enabled = !vm.cloudBusy) { vm.cloudRequestRestore(f.name) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val timeText = if (time.isBlank()) "" else "$time · "
+                                Text(
+                                    "$date $timeText${"%.1f".format(f.size / 1024.0 / 1024.0)} MB",
+                                    style = body(13.5f, FontWeight.SemiBold, c.text),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                if (idx == 0) {
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(6.dp)).background(c.accent)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) { Text("最新", style = body(9.5f, FontWeight.Bold, Color.White)) }
+                                }
+                            }
+                        }
+                        Text("恢复", style = body(12.5f, FontWeight.Bold, c.accent))
+                    }
+                    if (idx < sorted.lastIndex) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+                    }
+                }
+            }
+        }
+
+        Box(Modifier.height(114.dp))
+    }
+
+    // 含密钥的上传必须让用户在最后一个动作上再次确认；「不包含」只改本次云端选择。
+    if (confirmCloudSecrets) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmCloudSecrets = false },
+            containerColor = c.surface,
+            title = { Text("上传 API Key 与凭据？", style = body(15f, FontWeight.ExtraBold, c.text)) },
+            text = {
+                Text(
+                    "本次备份将以明文包含拾光供应商、Tavily 等 API Key，以及云备份账号凭据。请只上传到你信任的非公开位置。",
+                    style = body(12.5f, FontWeight.Normal, c.n700).copy(lineHeight = 19.sp),
+                )
+            },
+            confirmButton = {
+                com.shiyin.music.ui.components.DialogActionsRow(
+                    listOf(
+                        com.shiyin.music.ui.components.DialogAction("取消") { confirmCloudSecrets = false },
+                        com.shiyin.music.ui.components.DialogAction("本次不包含") {
+                            cloudCats -= com.shiyin.music.data.db.BackupCategory.SECRETS.id
+                            confirmCloudSecrets = false
+                            vm.cloudUpload(cloudCats)
+                        },
+                        com.shiyin.music.ui.components.DialogAction("确认上传", emphasized = true) {
+                            confirmCloudSecrets = false
+                            vm.cloudUpload(cloudCats)
                         },
                     )
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().height(56.dp)
-                            .clip(menuShape)
-                            .border(1.dp, c.n400, menuShape)
-                            .clickable { dropOpen = true }
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            selectedProfile,
-                            style = body(13f, FontWeight.Normal, c.text),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OIcon(Lucide.ChevronDown, 18.dp, c.n500)
-                    }
-                }
-                channelMenu()
-            }
-            OutlinedTextField(
-                value = url, onValueChange = { url = it },
-                label = { Text("服务器地址", style = body(12f, FontWeight.Normal, c.n600)) },
-                placeholder = { Text("例如 https://dav.jianguoyun.com/dav/", style = body(13f, FontWeight.Normal, c.n500)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                textStyle = body(13f, FontWeight.Normal, c.text), colors = tfColors,
-            )
-            OutlinedTextField(
-                value = user, onValueChange = { user = it },
-                label = { Text("账号", style = body(12f, FontWeight.Normal, c.n600)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                textStyle = body(13f, FontWeight.Normal, c.text), colors = tfColors,
-            )
-            OutlinedTextField(
-                value = pass, onValueChange = { pass = it },
-                label = { Text("密码 / 应用密码", style = body(12f, FontWeight.Normal, c.n600)) },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-                textStyle = body(13f, FontWeight.Normal, c.text),
-                visualTransformation = if (passVisible) androidx.compose.ui.text.input.VisualTransformation.None
-                    else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                trailingIcon = {
-                    Box(
-                        Modifier.size(36.dp).clip(CircleShape).clickable { passVisible = !passVisible },
-                        contentAlignment = Alignment.Center,
-                    ) { OIcon(if (passVisible) Lucide.EyeOff else Lucide.Eye, 16.dp, c.n500) }
-                },
-                colors = tfColors,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                PillButton(
-                    "保存凭据",
-                    onClick = {
-                        // 正在新增渠道：把这条渠道（名称 + 当前地址/账号/密码）一并存下来
-                        if (namingNew) {
-                            if (newName.isBlank()) {
-                                vm.showToast("请先填写渠道名称", null)
-                            } else {
-                                vm.saveWebDavProfile(newName, url, user, pass)
-                                selectedProfile = newName.trim()
-                                namingNew = false
-                            }
-                        }
-                        vm.saveWebDavConfig(url, user, pass)
-                    },
-                    bg = c.accent, textColor = Color.White,
                 )
-            }
-        }
-
-        // ── 操作 ───────────────────────────────────────────────────────
-        SectionLabel("备份")
-        Column(
-            Modifier.fillMaxWidth().shadowSm(RoundedCornerShape(28.dp))
-                .clip(RoundedCornerShape(28.dp)).background(c.surface)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(
-                    if (vm.cloudBusy) "处理中…" else "测试连接",
-                    onClick = { vm.cloudTest() },
-                    bg = null, textColor = c.text, borderColor = c.divider,
-                )
-                PillButton(
-                    "备份到云端",
-                    onClick = { vm.cloudUpload() },
-                    bg = c.accent, textColor = Color.White,
-                )
-            }
-            vm.cloudMsg?.let {
-                Text(it, style = body(12f, FontWeight.Normal, c.a700).copy(lineHeight = 18.sp))
-            }
-        }
-
-        // ── 云端备份列表 ────────────────────────────────────────────────
-        if (vm.cloudFiles.isNotEmpty()) {
-            SectionLabel("云端备份 · ${vm.cloudFiles.size} 个")
-            // 2026-10-23 用户："云端备份不要一起排列，而是按日期：2026年X月X日 → 下面挂
-            // 当天那几个备份" ⇒ 按**文件名里的日期**（pickupmusic-backup-YYYYMMDD-HHmmss）
-            // 分组，日期作小标题、当天文件缩进列出，各自一个「恢复」。
-            val dateOf: (com.shiyin.music.data.backup.WebDavXml.Entry) -> String = { e ->
-                val m = Regex("""(\d{4})(\d{2})(\d{2})""").find(e.name)
-                if (m != null) "${m.groupValues[1]}年${m.groupValues[2].trimStart('0')}月${m.groupValues[3].trimStart('0')}日"
-                else "更早"
-            }
-            val grouped = vm.cloudFiles
-                .sortedByDescending { it.name }
-                .groupBy(dateOf)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for ((date, files) in grouped) {
-                    Column(
-                        Modifier.fillMaxWidth().shadowSm(RoundedCornerShape(16.dp))
-                            .clip(RoundedCornerShape(16.dp)).background(c.surface)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(date, style = body(14.5f, FontWeight.ExtraBold, c.text))
-                        for ((idx, f) in files.withIndex()) {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable(enabled = !vm.cloudBusy) { vm.cloudRequestRestore(f.name) }
-                                    .padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "— ${f.name}",
-                                        style = body(13f, FontWeight.Normal, c.text),
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (f.size > 0) {
-                                        Text(
-                                            "%.1f MB".format(f.size / 1024.0 / 1024.0),
-                                            style = body(11f, FontWeight.Normal, c.n500),
-                                        )
-                                    }
-                                }
-                                Text("恢复", style = body(12.5f, FontWeight.Bold, c.accent))
-                            }
-                            if (idx < files.lastIndex) {
-                                Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Box(Modifier.height(114.dp))
+            },
+        )
     }
 
     // v22: 云端恢复也要**先预览再写库** —— 与本地恢复同一道闸。
@@ -465,6 +657,12 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                     Text(p.summary(), style = body(12f, FontWeight.Normal, c.n700).copy(lineHeight = 18.sp))
                     p.lossNote()?.let {
                         Text("⚠ $it", style = body(11.5f, FontWeight.Bold, c.a700).copy(lineHeight = 17.sp))
+                    }
+                    if (p.hasSecrets) {
+                        Text(
+                            "此备份含 API Key 与云盘凭据；本机已配置的密钥不会被覆盖。",
+                            style = body(11.5f, FontWeight.Bold, c.a700).copy(lineHeight = 17.sp),
+                        )
                     }
                     Text(
                         "合并恢复：同主键覆盖，其余保留。写库前会自动存一份本地快照。",
@@ -1228,92 +1426,36 @@ private fun FilesManageScreen(vm: MainViewModel, scrollStates: MutableMap<String
  * v1.3.x: 「数据管理」子页 —— 从设置一级界面整体搬下来（用户："数据管理也要跟
  * 播放一样，是点进去才有更多设置的"）。
  *
- * 内容与一级界面时期逐字一致：识别缓存（占用 + 清理）、备份与恢复（导出/恢复 +
- * 状态行 + 本地快照）、云备份入口、日志入口。备份相关的状态与启动器跟着一起搬
- * ——它们只服务这一页，留在一级界面只会让那个 Composable 继续背着一堆用不到的变量。
+ * 一级只放「本地备份」「云备份」两个入口；分类、快照与恢复细节进入各自子页。
  */
 @Composable
 private fun DataManageScreen(vm: MainViewModel, scrollStates: MutableMap<String, ScrollState>) {
     val c = LocalOrganic.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // v1.2.0 阶段三：备份/恢复的提示文本（导出成功/导入统计/失败）
-    var backupMsg by remember { mutableStateOf<String?>(null) }
-    // v22: 恢复前的预览与确认（原来选完文件直接覆盖写库，误点一个旧备份就冲掉当前数据）
-    var pendingRestore by remember { mutableStateOf<ByteArray?>(null) }
-    var pendingPreview by remember { mutableStateOf<com.shiyin.music.data.db.BackupPreviewer.Preview?>(null) }
-    var restoreBusy by remember { mutableStateOf(false) }
-    // v1.5.0 A60：备份内容分类（二级：父类分组 + 子项开关），默认全选。
-    var backupCats by remember { mutableStateOf(com.shiyin.music.data.db.BackupCategory.ALL) }
-    var catSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    // 2026-10-22：本页「缓存」新增"伴唱缓存"一行 —— 顺手刷新它的占用读数
-    //（与播放-伴唱页同一份数据；那边进页也会刷）。
     var pendingClearStems by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        catSizes = vm.backupCategorySizes()
         vm.refreshKaraokeSettings()
+        vm.loadWebDavConfig()
     }
-    // v22: 最近一次导出的文件，用于「分享」
-    var lastExport by remember { mutableStateOf<java.io.File?>(null) }
-
-    fun shareFile(file: java.io.File) {
-        try {
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                context, "${context.packageName}.coverprovider", file,
-            )
-            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                type = "application/zip"
-                putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(android.content.Intent.createChooser(send, "分享备份"))
-        } catch (e: Exception) {
-            backupMsg = "分享失败：${e.message}"
-        }
-    }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val bytes = vm.exportBackupZip(backupCats)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                // v22: 备份里**含 API Key / 供应商配置**（定调：要进，否则换机最痛），
-                // 所以导出后必须明确提醒一句"含密钥"，让用户知道这个文件不能随便发。
-                backupMsg = "已备份（${"%.1f".format(bytes.size / 1024.0 / 1024.0)} MB）· " +
-                    "含 API Key（明文），请勿放在公开位置"
-                lastExport = null
-            } catch (e: Exception) { backupMsg = "备份失败：${e.message}" }
-        }
-    }
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("无法读取备份文件")
-                // v22: 先预览、不写库 —— 让用户看清会恢复什么、会跳过多少条
-                pendingPreview = vm.previewBackup(bytes)
-                pendingRestore = bytes
-                backupMsg = null
-            } catch (e: Exception) { backupMsg = "无法读取备份：${e.message}" }
-        }
-    }
-
     Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollStateOf(scrollStates, "datamanage"))
-            .padding(horizontal = 20.dp)
-            .padding(top = 22.dp),
+        Modifier.fillMaxSize().verticalScroll(scrollStateOf(scrollStates, "datamanage"))
+            .padding(horizontal = 20.dp).padding(top = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         SubPageHeader("数据管理") { vm.navFilesBack() }
-
+        SectionLabel("备份与恢复")
+        Column(
+            Modifier.fillMaxWidth().shadowSm(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp)).background(c.surface)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            CardEntryRow(Lucide.Shield, c.n700, "本地备份", null, divider = true) {
+                vm.navFilesTo(FilesView.LocalBackup)
+            }
+            CardEntryRow(
+                Lucide.ArrowUpDown, c.n700, "云备份", null, divider = false,
+                trailingText = if (vm.webDavUrl.isBlank()) "未配置" else "已配置",
+            ) { vm.navFilesTo(FilesView.CloudBackup) }
+        }
         // ── 缓存 ──────────────────────────────────────────────────────────
         SectionLabel("缓存")
         Column(
@@ -1378,6 +1520,18 @@ private fun DataManageScreen(vm: MainViewModel, scrollStates: MutableMap<String,
             )
         }
 
+        SectionLabel("记录")
+        Column(
+            Modifier.fillMaxWidth().shadowSm(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp)).background(c.surface)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            CardEntryRow(
+                Lucide.History, c.n700, "日志", null, divider = false,
+                trailingText = "保留 ${com.shiyin.music.data.log.UsageLog.KEEP_DAYS} 天",
+            ) { vm.navFilesTo(FilesView.Logs) }
+        }
+
         // 清空伴唱缓存：与播放-伴唱页同一套二次确认（不可逆，防误触）
         if (pendingClearStems) {
             androidx.compose.material3.AlertDialog(
@@ -1406,181 +1560,202 @@ private fun DataManageScreen(vm: MainViewModel, scrollStates: MutableMap<String,
             )
         }
 
-        // ── 本地备份 ──────────────────────────────────────────────────────
-        SectionLabel("本地备份")
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .shadowSm(RoundedCornerShape(28.dp))
-                .clip(RoundedCornerShape(28.dp))
-                .background(c.surface)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        ) {
-            // v22: 备份范围从"修正数据"扩到**用户资产** —— 歌单（含「我的喜欢」）、
-            // 手动导入的歌词、手动曲序、忽略的文件夹、全部设置与 API Key 都进了备份包。
-            // 包格式升级为 zip（本地手选的歌手写真/专辑封面要跟着走，否则换机后是裂图）。
-            SettingsRowScaffold(
-                title = "备份与恢复",
-                // 默认那行"歌单 · 歌词 · 排序 · 设置与密钥 · 本地图片"是**二级界面的
-                // 内容摘要**，按规矩不在入口行重复；状态信息改到行下方（见下）。
-                leading = { OIcon(Lucide.Shield, 19.dp, c.n700) },
-                trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // v1.3.x UI 一致性:三个动作改用项目统一的**描边胶囊按钮**
-                    // (PillButton bg=null+borderColor)——原 c.n100 实心浅块在米色卡片上
-                    // 读作"白按钮",与新设计语言(云备份页/各处次要按钮)不一致。
-                    if (lastExport != null) {
-                        PillButton(
-                            "分享", onClick = { lastExport?.let { shareFile(it) } },
-                            bg = null, textColor = c.text, borderColor = c.divider,
-                            fontSize = 12.5f, padH = 14.dp, padV = 7.dp,
-                        )
-                    }
-                    PillButton(
-                        "备份",
-                        onClick = {
-                            backupMsg = null
-                            exportLauncher.launch(
-                                "pickupmusic-backup-" + java.text.SimpleDateFormat(
-                                    "yyyyMMdd-HHmm", java.util.Locale.CHINA,
-                                ).format(java.util.Date()) + ".zip"
-                            )
-                        },
-                        bg = null, textColor = c.text, borderColor = c.divider,
-                        fontSize = 12.5f, padH = 14.dp, padV = 7.dp,
-                    )
-                    PillButton(
-                        "恢复",
-                        onClick = {
-                            backupMsg = null
-                            // v22: 不过滤 MIME —— 有些文件来源会把 .zip 报成
-                            // application/octet-stream，按 application/zip 过滤会让用户
-                            // **在选择器里看不到自己的备份文件**。反正读入端
-                            // （BackupArchive.read）本来就自动识别 zip / 纯 JSON。
-                            importLauncher.launch(arrayOf("*/*"))
-                        },
-                        bg = null, textColor = c.text, borderColor = c.divider,
-                        fontSize = 12.5f, padH = 14.dp, padV = 7.dp,
-                    )
-                }
-                },
+        Box(Modifier.height(114.dp))
+    }
+}
+
+@Composable
+private fun LocalBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String, ScrollState>) {
+    val c = LocalOrganic.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // v1.2.0 阶段三：备份/恢复的提示文本（导出成功/导入统计/失败）
+    var backupMsg by remember { mutableStateOf<String?>(null) }
+    // v22: 恢复前的预览与确认（原来选完文件直接覆盖写库，误点一个旧备份就冲掉当前数据）
+    var pendingRestore by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingPreview by remember { mutableStateOf<com.shiyin.music.data.db.BackupPreviewer.Preview?>(null) }
+    var restoreBusy by remember { mutableStateOf(false) }
+    // v1.5.0 A60：备份内容分类（二级：父类分组 + 子项开关），默认全选。
+    var backupCats by remember { mutableStateOf(com.shiyin.music.data.db.BackupCategory.ALL) }
+    var catSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var contentExpanded by remember { mutableStateOf(false) }
+    var snapshotsExpanded by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        catSizes = vm.backupCategorySizes()
+    }
+    val selectedBytes = catSizes.filterKeys { it in backupCats }.values.sum()
+    // v22: 最近一次导出的文件，用于「分享」
+    var lastExport by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun shareFile(file: java.io.File) {
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "${context.packageName}.coverprovider", file,
             )
-            // ── v1.5.0 A60：备份内容分类（拍板：每项一个开关 + 实时大小，
-            //    体积由用户自己权衡；相关项归父类，如"拾光 Agent → 聊天记录/记忆"）──
-            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                for (group in com.shiyin.music.data.db.BackupGroup.entries) {
-                    val items = com.shiyin.music.data.db.BackupCategory.entries.filter { it.group == group }
-                    if (items.isEmpty()) continue
-                    // 2026-10-23 用户：分组栏名（曲库整理/歌词与注音/拾光 Agent…）用主题
-                    // 强调色，与下面的功能子项（c.text 主文字色）区分开——原来同用灰
-                    // 字（n600），栏名与子项在视觉上一片、分不出层级。
-                    Text(
-                        group.title,
-                        style = body(11.5f, FontWeight.ExtraBold, c.a700).copy(letterSpacing = 1.sp),
-                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                    )
-                    for (cat in items) {
-                        val on = cat.id in backupCats
-                        val size = catSizes[cat.id]
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(cat.label, style = body(13.5f, FontWeight.Normal, c.text), modifier = Modifier.weight(1f))
-                            Text(
-                                size?.let { fmtBytes(it) } ?: "…",
-                                style = body(11.5f, FontWeight.Normal, c.n600),
-                                modifier = Modifier.padding(end = 10.dp),
-                            )
-                            OrganicSwitch(on) {
-                                backupCats = if (on) backupCats - cat.id else backupCats + cat.id
-                            }
-                        }
-                    }
-                }
-                val total = catSizes.filterKeys { it in backupCats }.values.sum()
-                Text(
-                    "合计 " + fmtBytes(total),
-                    style = body(12f, FontWeight.SemiBold, if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in backupCats) c.a700 else c.n600),
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            // 状态信息**单独占一行**：这一行右侧并排三个胶囊按钮，副标题位置只剩很窄
-            // 一条，"已备份 12.3 MB · 含密钥，请妥善保管"这种必然被省略号截断——而
-            // "含密钥"恰恰是最不能被截断的一句。放到整行宽度下就没有截断问题。
-            (if (restoreBusy) "正在恢复…" else backupMsg)?.let { msg ->
-                Text(
-                    msg,
-                    style = body(11.5f, FontWeight.Normal, if (backupMsg != null) c.a700 else c.n600),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                )
-            }
-            // v22: 本地自动快照（每次启动超过 24h 自动写一份，滚动保留 3 份）——
-            // 防手滑/防误操作，与"云备份"互补。
-            val snaps = vm.listSnapshots()
-            if (snaps.isNotEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(bottom = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        "本地快照（最多保留 3 份）",
-                        style = body(11f, FontWeight.Normal, c.n600),
-                    )
-                    for (f in snaps) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(c.n200)
-                                .clickable {
-                                    scope.launch {
-                                        try {
-                                            pendingPreview = vm.previewBackup(f.readBytes())
-                                            pendingRestore = f.readBytes()
-                                        } catch (e: Exception) { backupMsg = "快照读取失败：${e.message}" }
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                f.name.removeSuffix(".zip") +
-                                    "（${"%.1f".format(f.length() / 1024.0 / 1024.0)} MB）",
-                                style = body(11.5f, FontWeight.Normal, c.text),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text("恢复", style = body(11.5f, FontWeight.Bold, c.accent))
-                        }
-                    }
-                }
-            }
+            context.startActivity(android.content.Intent.createChooser(send, "分享备份"))
+        } catch (e: Exception) {
+            backupMsg = "分享失败：${e.message}"
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val bytes = vm.exportBackupZip(backupCats)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                // v22: 备份里**含 API Key / 供应商配置**（定调：要进，否则换机最痛），
+                // 所以导出后必须明确提醒一句"含密钥"，让用户知道这个文件不能随便发。
+                backupMsg = "已备份（${"%.1f".format(bytes.size / 1024.0 / 1024.0)} MB）" +
+                    if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in backupCats) {
+                        " · 含 API Key（明文），请勿放在公开位置"
+                    } else ""
+                lastExport = null
+            } catch (e: Exception) { backupMsg = "备份失败：${e.message}" }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("无法读取备份文件")
+                // v22: 先预览、不写库 —— 让用户看清会恢复什么、会跳过多少条
+                pendingPreview = vm.previewBackup(bytes)
+                pendingRestore = bytes
+                backupMsg = null
+            } catch (e: Exception) { backupMsg = "无法读取备份：${e.message}" }
+        }
+    }
+
+    val snaps = vm.listSnapshots()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollStateOf(scrollStates, "localbackup"))
+            .padding(horizontal = 20.dp)
+            .padding(top = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        SubPageHeader(
+            "本地备份",
+            help = "关于本地备份" to
+                "备份会打包成一个 zip 文件，保存位置由你在系统文件选择器中决定。\n\n" +
+                "内容按分类选择：曲库整理、歌词与注音、拾光 Agent、封面与写真、设置与凭据。" +
+                "「API Key 与凭据」含明文密钥，请勿放在公开位置。\n\n" +
+                "恢复前会先预览并自动保存一份本地快照；合并恢复时同主键覆盖，其余保留。",
+        ) { vm.navFilesBack() }
+
+        BackupSectionCard(
+            icon = Lucide.Shield,
+            title = "备份内容",
+            expanded = contentExpanded,
+            onToggle = { contentExpanded = !contentExpanded },
+        ) {
+            BackupCategorySelector(
+                selected = backupCats,
+                sizes = catSizes,
+                onChange = { backupCats = it },
+            )
         }
 
-        // ── 云端与记录 ────────────────────────────────────────────────────
-        SectionLabel("云端与记录")
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .shadowSm(RoundedCornerShape(28.dp))
-                .clip(RoundedCornerShape(28.dp))
-                .background(c.surface)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+        PillButton(
+            if (restoreBusy) "正在恢复…"
+            else if (backupCats.isEmpty()) "请至少选择一项备份内容"
+            else "立即备份 · ${fmtBytes(selectedBytes)}",
+            onClick = {
+                if (backupCats.isEmpty()) {
+                    vm.showToast("请至少选择一项备份内容", null)
+                } else {
+                    backupMsg = null
+                    exportLauncher.launch(
+                        "pickupmusic-backup-" + java.text.SimpleDateFormat(
+                            "yyyyMMdd-HHmm", java.util.Locale.CHINA,
+                        ).format(java.util.Date()) + ".zip"
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            bg = if (backupCats.isEmpty()) c.n300 else c.accent,
+            textColor = Color.White,
+            fontSize = 15f,
+            icon = Lucide.Download,
+            padV = 0.dp,
+        )
+        PillButton(
+            "从文件恢复",
+            onClick = {
+                backupMsg = null
+                importLauncher.launch(arrayOf("*/*"))
+            },
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            bg = null, textColor = c.text, borderColor = c.divider,
+            fontSize = 14f,
+            icon = Lucide.FolderInput,
+            padV = 0.dp,
+        )
+        backupMsg?.let { msg ->
+            Text(
+                msg,
+                style = body(11.5f, FontWeight.Normal, c.a700).copy(lineHeight = 18.sp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            )
+        }
+
+        BackupSectionCard(
+            icon = Lucide.History,
+            title = "本地快照",
+            expanded = snapshotsExpanded,
+            onToggle = { snapshotsExpanded = !snapshotsExpanded },
         ) {
-            // v22: 云备份入口（WebDAV：坚果云 / Nextcloud / 群晖）。
-            // 图标用 ArrowUpDown（上传/下载），与「备份与恢复」的 Shield 区分开。
-            // "有没有配置"是一眼要看的状态 → 走右侧尾注，不占一整行小字。
-            CardEntryRow(
-                Lucide.ArrowUpDown, c.n700, "云备份（WebDAV）",
-                null, divider = true,
-                trailingText = if (vm.webDavUrl.isBlank()) "未配置" else "已配置",
-            ) { vm.navFilesTo(FilesView.CloudBackup) }
-            // v1.3.x: 使用日志（开发排查用）—— 记录本机使用事件，按天分文件。
-            // 只记"发生了什么"（页面/技能/识别/备份），不记歌词内容与密钥。
-            CardEntryRow(
-                Lucide.History, c.n700, "日志",
-                null, divider = false,
-                trailingText = "保留 ${com.shiyin.music.data.log.UsageLog.KEEP_DAYS} 天",
-            ) { vm.navFilesTo(FilesView.Logs) }
+            if (snaps.isEmpty()) {
+                Text(
+                    "还没有自动快照。恢复备份前也会自动生成一份。",
+                    style = body(12.5f, FontWeight.Normal, c.n600),
+                )
+            } else {
+                for ((idx, f) in snaps.withIndex()) {
+                    val (date, time) = backupStamp(f.name)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable {
+                                scope.launch {
+                                    try {
+                                        pendingPreview = vm.previewBackup(f.readBytes())
+                                        pendingRestore = f.readBytes()
+                                    } catch (e: Exception) {
+                                        backupMsg = "快照读取失败：${e.message}"
+                                    }
+                                }
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            val timeText = if (time.isBlank()) "" else " $time"
+                            Text(
+                                "$date$timeText · ${"%.1f".format(f.length() / 1024.0 / 1024.0)} MB",
+                                style = body(13.5f, FontWeight.SemiBold, c.text),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text("恢复", style = body(12.5f, FontWeight.Bold, c.accent))
+                    }
+                    if (idx < snaps.lastIndex) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+                    }
+                }
+            }
         }
 
         Box(Modifier.height(114.dp))
@@ -1601,6 +1776,12 @@ private fun DataManageScreen(vm: MainViewModel, scrollStates: MutableMap<String,
                     )
                     p.lossNote()?.let {
                         Text("⚠ $it", style = body(11.5f, FontWeight.Bold, c.a700).copy(lineHeight = 17.sp))
+                    }
+                    if (p.hasSecrets) {
+                        Text(
+                            "此备份含 API Key 与云盘凭据；本机已配置的密钥不会被覆盖。",
+                            style = body(11.5f, FontWeight.Bold, c.a700).copy(lineHeight = 17.sp),
+                        )
                     }
                     if (p.remapSkipped) {
                         Text(

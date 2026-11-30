@@ -51,4 +51,46 @@ class AgentConversationCodecTest {
         assertEquals(1, msgs[0].processHistory.size)
         assertEquals(2000L, msgs[0].processHistory[0].durationMs)
     }
+
+    @Test
+    fun `歌词附件按真实保存结果往返旧消息没有附件`() {
+        val json = """[{"role":"agent","text":"已保存","lyrics":{"mediaId":42,"title":"Pretender","artist":"Official髭男dism","source":"联网","savedText":"[00:01.00]第一行\n[00:02.00]第二行","lineCount":2,"success":true}},{"role":"agent","text":"旧消息"}]"""
+        val msgs = decodeAgentMessages(json)
+        val lyrics = msgs[0].lyrics
+        assertEquals(42L, lyrics?.mediaId)
+        assertEquals("联网", lyrics?.source)
+        assertEquals("[00:01.00]第一行\n[00:02.00]第二行", lyrics?.savedText)
+        assertEquals(2, lyrics?.lineCount)
+        assertEquals(null, msgs[1].lyrics)
+    }
+
+    @Test
+    fun `过程历史保留技能真实状态耗时与结果`() {
+        val json = """[{"role":"agent","text":"完成","processHistory":[{"id":"skill:save_lyrics:1","type":"skill:save_lyrics","label":"保存找到的歌词","durationMs":321,"status":"DONE","summary":"写入 6 行","detail":"来源：联网"}]}]"""
+        val step = decodeAgentMessages(json).single().processHistory.single()
+        assertEquals("skill:save_lyrics:1", step.id)
+        assertEquals("DONE", step.status)
+        assertEquals(321L, step.durationMs)
+        assertEquals("来源：联网", step.detail)
+    }
+
+    @Test
+    fun `旧过程记录没有事件编号也能读取`() {
+        val json = """[{"role":"agent","text":"完成","processHistory":[{"type":"web","label":"搜索"}]}]"""
+        assertEquals("", decodeAgentMessages(json).single().processHistory.single().id)
+    }
+
+    @Test
+    fun `真实网页来源保留非 http 链接不展示`() {
+        val json = """[{"role":"agent","text":"完成","processHistory":[{"type":"web","label":"搜索","sources":[{"title":"原网页","url":"https://example.com/song"},{"title":"不安全","url":"javascript:alert(1)"}]}]}]"""
+        val sources = decodeAgentMessages(json).single().processHistory.single().sources
+        assertEquals(1, sources.size)
+        assertEquals("https://example.com/song", sources.single().url)
+    }
+
+    @Test
+    fun `失败歌词结果不会被解码成可展示附件`() {
+        val msgs = decodeAgentMessages("""[{"role":"agent","text":"未保存","lyrics":{"mediaId":42,"title":"歌","savedText":"并非写入内容","success":false}}]""")
+        assertEquals(null, msgs.single().lyrics)
+    }
 }

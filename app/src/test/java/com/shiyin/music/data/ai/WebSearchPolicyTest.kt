@@ -15,6 +15,30 @@ import org.junit.Test
  */
 class WebSearchPolicyTest {
 
+    @Test
+    fun `链接后的追问不得被当成搜索关键词或预搜索内容`() {
+        val text = "https://sonichits.com/video/example 这个链接就有歌词啊，你进不去？"
+        assertNull(WebSearchPolicy.explicitQuery(text))
+        assertNull(WebSearchPolicy.explicitQuery(text))
+        assertTrue(WebSearchPolicy.containsHttpUrl(text))
+    }
+
+    @Test
+    fun `明确要网络抓歌词时跳过内置匹配直接强制联网`() {
+        assertTrue(WebSearchPolicy.explicitLyricsWebIntent(
+            "那你找找雨爱这首歌的歌词吧，不要用工具匹配，我单纯用这首为未被封禁的歌，测试你从网络获取歌词的能力",
+        ))
+        assertTrue(WebSearchPolicy.explicitLyricsWebIntent("帮我去网页读取这首歌的歌词"))
+        assertFalse(WebSearchPolicy.explicitLyricsWebIntent("给当前歌找歌词"))
+        assertFalse(WebSearchPolicy.explicitLyricsWebIntent("这首歌歌词写得真好"))
+    }
+
+    @Test
+    fun `歌词查询由曲名歌手与资料类型组成而不是整句提示词`() {
+        assertEquals("轮回 龍胆紫 lrc 歌词", WebSearchPolicy.lyricsQuery("轮回", "龍胆紫"))
+        assertNull(WebSearchPolicy.explicitQuery("这个链接就有歌词啊，你进不去？"))
+    }
+
     // ── 明确要求联网:必须抽出查询词(回归测试 9) ────────────────────────
 
     @Test

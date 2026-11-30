@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 object AgentTools {
 
     const val WEB_SEARCH = "web_search"
+    const val WEB_FETCH = "web_fetch"
 
     /**
      * 供应商"不认 tools 参数"时返回的状态码。只有这两个码能解读为"请求形状被拒":
@@ -40,10 +41,29 @@ object AgentTools {
                 add("properties", JsonObject().apply {
                     add("query", JsonObject().apply {
                         addProperty("type", "string")
-                        addProperty("description", "搜索查询词,要包含必要的实体名(歌手/专辑/作品等)")
+                        addProperty("description", "搜索查询词。找歌词时必须带目标曲名与歌手，首轮再加 lrc/歌词；首轮无结果或错歌时保留歌手，改用 完整歌词 或 歌词 文本 换词检索。不要把 URL 当查询词，URL 请交给 web_fetch。")
                     })
                 })
                 add("required", JsonArray().apply { add("query") })
+            })
+        })
+    }
+
+    /** 用户提供链接或搜索结果需要深读时，读取真实页面而非猜测摘要。 */
+    private fun webFetchTool(): JsonObject = JsonObject().apply {
+        addProperty("type", "function")
+        add("function", JsonObject().apply {
+            addProperty("name", WEB_FETCH)
+            addProperty("description", "读取指定 http/https 网页的正文。用户给了链接时必须直接读取该链接，不要把链接拆成关键词搜索；搜索只有摘要或疑似空壳页时也用它深读候选页面。找歌词时，拿到完整正文后再调用 save_lyrics，并在 source_url 填本工具返回的真实页面 URL。")
+            add("parameters", JsonObject().apply {
+                addProperty("type", "object")
+                add("properties", JsonObject().apply {
+                    add("url", JsonObject().apply {
+                        addProperty("type", "string")
+                        addProperty("description", "要读取的完整 http/https 页面链接，一次一个页面")
+                    })
+                })
+                add("required", JsonArray().apply { add("url") })
             })
         })
     }
@@ -113,7 +133,7 @@ object AgentTools {
         maxTokens: Int = 4096,
         maxSearchRounds: Int = 4,
         onSearch: (String) -> Unit = {},
-        onSearchComplete: (String, Boolean, String) -> Unit = { _, _, _ -> },
+        onSearchComplete: (String, Boolean, String, List<TavilyService.SearchSource>) -> Unit = { _, _, _, _ -> },
     ): WebLoopResult {
         val tools = JsonArray().apply { add(webSearchTool()) }
         val messages = JsonArray().apply {
@@ -209,11 +229,12 @@ object AgentTools {
                             searchRounds++
                             onSearch(q)
                             searches += q
-                            val ctx = runCatchingCancellable {
-                                TavilyService.search(tavilyKey, q, includeAnswer = true)
+                            val outcome = runCatchingCancellable {
+                                TavilyService.searchWithSources(tavilyKey, q, includeAnswer = true)
                             }.getOrNull()
+                            val ctx = outcome?.context
                             val success = ctx != null
-                            onSearchComplete(q, success, ctx.orEmpty().take(1200))
+                            onSearchComplete(q, success, ctx.orEmpty().take(1200), outcome?.sources.orEmpty())
                             (ctx ?: "(本次搜索没有返回资料)").also { contexts += it }
                         }
                     }
@@ -247,12 +268,63 @@ object AgentTools {
     data class SkillInvocation(val key: String, val args: Map<String, String>)
 
     /** 模型要求澄清(第三态):不执行任何技能,把问题交还给用户。 */
-    /** 追问用户的选项卡片。[optionNotes] 与 [options] 一一对应(选项下方小字,可空)。 */
+    /**
+     * 追问用户的选项卡片。[optionNotes] 与 [options] 一一对应(选项下方小字,可空)。
+     *
+     * [optionMessages]:选项点选后**实际发送**的文本与显示文案不同的映射。
+     * 真机 bug:确认卡显示「播放它」是给人看的,但直接把这四个字发给模型,它看不到
+     * 被确认的原话目标,会再分发一次裸 `play`(无 target)→"还没有选歌"。所以确认型
+     * 卡片在这里把映射带上(「播放它」→「播放《F.T.W》」),点选时发送后者。
+     * 无映射的选项(推荐卡、普通澄清)原样发送显示文案。
+     */
     data class ClarifyRequest(
         val question: String,
         val options: List<String>,
         val optionNotes: List<String> = emptyList(),
-    )
+        val optionMessages: Map<String, String> = emptyMap(),
+        /** 已确认的结构化动作；不依赖选项文案格式，也不再交给弱模型重解释。 */
+        val optionInvocations: Map<String, SkillInvocation> = emptyMap(),
+    ) {
+        /** 点选后实际要发的消息:有映射用映射,否则原样发选项文案。 */
+        fun messageFor(option: String): String = optionMessages[option]?.takeIf { it.isNotBlank() } ?: option
+    }
+
+    /**
+     * 播放确认卡(「这句要不要当成播放指令?」)点「播放它」时实际发送的完整指令。
+     *
+     * 目标优先用模型已抽出的 target;模型没抽出来(裸 action=play)时,从用户原话里
+     * 剥掉英文祈使前缀(「play F.T.W」→「F.T.W」)再补上;原话本来就是中文播放指令
+     * 的(「放一下晴天」)原样重放,不重复包装。
+     */
+    internal fun confirmedPlaybackMessage(originalText: String, target: String?): String {
+        val original = originalText.trim()
+        val cleaned = target?.trim()?.removeSurrounding("《", "》")?.trim().orEmpty()
+        if (cleaned.isNotEmpty()) return "播放《$cleaned》"
+        val stripped = original.replaceFirst(Regex("^\\s*play\\s+", RegexOption.IGNORE_CASE), "").trim()
+        if (stripped.isNotEmpty() && stripped != original) return "播放《$stripped》"
+        if (stripped.isEmpty()) return original
+        return if (PlaybackIntentGuard.classify(original) == PlaybackIntentGuard.Intent.NONE) "播放 $original" else original
+    }
+
+    /**
+     * 已点名的播放选项不必再让模型解释一遍。解析失败仍返回 null，走正常模型分发；
+     * 最终查找仍由播放技能读取真实曲库完成。
+     */
+    internal fun confirmedPlaybackInvocation(text: String): SkillInvocation? {
+        val t = text.trim()
+        val target = PlaybackIntentGuard.quotedTarget(t)
+            ?: Regex("^播放(?:单曲|整张(?:专辑)?)\\s+(.+)$").find(t)?.groupValues?.get(1)?.trim()
+            ?: return null
+        if (target.isBlank() || !t.startsWith("播放")) return null
+        val scope = when (PlaybackIntentGuard.userScope(t)) {
+            PlaybackIntentGuard.SCOPE_ALBUM -> PlaybackIntentGuard.SCOPE_ALBUM
+            else -> PlaybackIntentGuard.SCOPE_TRACK
+        }
+        return SkillInvocation(
+            "playback_control",
+            mapOf("action" to "play", "target" to target, "scope" to scope),
+        )
+    }
 
     /**
      * 分发结果。**失败与降级都是返回值的一部分**,调用方不读 [LlmClient.lastError]
@@ -275,6 +347,10 @@ object AgentTools {
         val toolsSupported: Boolean = true,
         val failed: Boolean = false,
         val error: String? = null,
+        /** 已经执行过的技能结果；多步链路最终正文到来时用于合并真实附件与步骤。 */
+        val skillResults: List<AgentEngine.SkillResult> = emptyList(),
+        /** 本轮抓取到的完整网页；与搜索摘要区分，供写库前逐行核验。 */
+        val webSources: List<TavilyService.SearchSource> = emptyList(),
     )
 
     /**
@@ -313,13 +389,15 @@ object AgentTools {
                 "0. 【强制联网】用户已开启「强制联网搜索」:" +
                     "凡是**具体事实**(歌手 / 专辑 / 歌曲 / 发行年份 / 榜单 / 巡演 / 近况等)," +
                     "或任何你**没有十足把握**的内容,一律**先调 web_search 再回答**,不要凭记忆作答。" +
+                    "若用户消息里直接给了 http/https 链接，强制联网表示先用 web_fetch 读取它，不能把整句话或链接当搜索关键词。" +
                     "宁可搜了没查到,也不要猜。",
             )
         }
         // v1.3.10 需求 A27(去 workflow 化):旧写法是"关键词 → 对应工具"的映射表
         // ("排曲序/改歌名/…→调用对应工具"),把模型降级成了规则分发器。改成**能力优先**:
         // 工具清单与参数在 tools 里,由模型自己判断用哪个、必要时连续调用多个。
-        appendLine("1. 用你认为合适的工具达成用户目标:工具清单与参数见 tools,**自己判断该用哪个**;必要时**连续调用多个**(例:先查库里有什么再决定播哪首;先搜内置歌词源 → 都没有再上网搜 → 找到后用 save_lyrics 落地)。调用工具后不要再用文字描述你打算怎么做,系统会执行。")
+        appendLine("1. 用你认为合适的工具达成用户目标:工具清单与参数见 tools,**自己判断该用哪个**;必要时**连续调用多个**(例:先搜内置歌词源 → 都没有再上网搜 → 用 web_fetch 读取候选页原文 → 确认曲名歌手后用 save_lyrics 落地)。调用工具后不要再用文字描述你打算怎么做,系统会执行。找歌词的搜索词必须带目标曲名与歌手,首轮带 lrc/歌词;空结果、只有摘要、或结果属于同名其他歌曲时换词再搜或直接深读,不要拿错歌凑数。确实找不到完整可核验的歌词时明确说没找到/只能确认残缺内容,不要保存。用户只要找或展示歌词时，不要自动播放、保存或罗列曲库清单。")
+        appendLine("1a. 用户贴来的歌词/LRC 是原文内容，不是保存命令；没有明确要求保存或整理时，用代码围栏完整回显原文，说明收到了这一段即可，不要追问是否截断或自动进入保存流程。涉及某首歌是否在本地、属于哪张专辑、要把歌词保存到哪首歌时，必须先调用 library_query 或带歌名调用 save_lyrics 真查；不得凭印象断言不在库里，也不要把曲库检索清单直接当最终回复。找歌词和展示歌词不要求先播放，只有保存到本地歌曲时才确定目标。")
         // v1.3.12(真机 bug):弱模型把"语义上和歌有关"当成"用户要我播放"——上一轮刚放过
         // Pretender,这一轮「秋天就喜欢听些苦情歌」又放了一遍。规则 2 原有措辞挡不住,
         // 这里把**执行意图门槛**写死:感想≠命令,上一轮的动作不构成本轮的执行理由。
@@ -330,7 +408,7 @@ object AgentTools {
         // 主因。现在改成:不确定**必须**用工具问;同时保留"能推断就别问"防止走向另一个极端。
         appendLine("4. 不确定用户要哪一种(两种以上理解都说得通、且从上下文推断不出来)时:**用 clarify 提一个选择题,不要用正文反问**——正文里的选择用户点不了。能从上下文合理推断的直接做,不要打断他;寒暄、确认、征求许可也不要问。")
         appendLine("5. 各工具能做什么、参数怎么填,以工具描述为准。")
-        appendLine("6. 你只能做到工具列表里的事。用户想听歌/暂停/切歌 → 直接调 playback_control 执行,不要只说「要不要我帮你播放」却不调用工具;工具列表之外的能力(如改系统设置、删文件)不要承诺,明说做不到即可。**幂等:点名的那首歌如果已经在播放,不要重新从头放——直接说「已经在放了」(进度见 [当前播放]);只有用户明确说「重新播放/从头/再放一遍」才重来。** **要播放就用 playback_control:绝不要用 library_query 罗列一堆检索结果当回答**——用户说「播放/放一下 X」时他要的是听,不是清单。")
+        appendLine("6. 你只能做到工具列表里的事。用户想听歌/暂停/切歌 → 直接调 playback_control 执行,不要只说「要不要我帮你播放」却不调用工具;**「播放《歌名》」这类推荐卡点击也要带上《》里的完整歌名(action=play,target=歌名),绝不能丢掉歌名当成继续播放。**工具列表之外的能力(如改系统设置、删文件)不要承诺,明说做不到即可。**幂等:点名的那首歌如果已经在播放,不要重新从头放——直接说「已经在放了」(进度见 [当前播放]);只有用户明确说「重新播放/从头/再放一遍」才重来。** **要播放就用 playback_control:绝不要用 library_query 罗列一堆检索结果当回答**——用户说「播放/放一下 X」时他要的是听,不是清单。")
         appendLine("7. [当前上下文] 只有在用户的话确实指向它时才能用。用户问的对象(歌名/歌手/专辑)与上下文对不上时,就当上下文不存在——**不要**把当前播放的歌硬套到用户的问题上,更不要基于这种错配编答案。特别是:用户正在听 A、但问的是 B 的事(如「B 演唱会为什么经典」「B 什么时候出道」)时,当前播放与上一轮动作**一律不存在**——不把 A 混进搜索词,不把 A 的答案当成 B 的答案。")
         // v1.3.10 自主选曲:一句话点到即止。具体怎么用写在各工具的 description 里
         // (那里是模型"读"的地方,不会变成对用户的演示);规则本身不过度说教。
@@ -388,7 +466,10 @@ object AgentTools {
                 })
             })
         }
-        if (includeWebSearch) add(webSearchTool())
+        if (includeWebSearch) {
+            add(webSearchTool())
+            add(webFetchTool())
+        }
         add(clarifyTool())
     }
 
@@ -481,6 +562,8 @@ object AgentTools {
      *  DeepSeek 强制「带 tool_calls 的 assistant 消息必须紧接其 tool 响应」,顺序不能错。 */
     private fun assistantToolEcho(calls: List<LlmToolCall>): JsonObject = JsonObject().apply {
         addProperty("role", "assistant")
+        // 部分 OpenAI 兼容供应商要求带 tool_calls 的 assistant 消息仍有显式 content。
+        addProperty("content", "")
         add("tool_calls", JsonArray().apply {
             calls.forEach { tc ->
                 add(JsonObject().apply {
@@ -495,10 +578,78 @@ object AgentTools {
         })
     }
 
-    private fun toolResult(id: String, text: String): JsonObject = JsonObject().apply {
+    private fun toolResult(id: String, text: String, maxChars: Int = 4000): JsonObject = JsonObject().apply {
         addProperty("role", "tool")
         addProperty("tool_call_id", id)
-        addProperty("content", text.take(4000))
+        addProperty("content", text.take(maxChars))
+    }
+
+    private fun lyricsTargetOf(contextBlock: String): Pair<String, String>? =
+        Regex("""\[(?:当前|本地)歌词目标] (.+?) — ([^\n。]+)""").find(contextBlock)
+            ?.let { it.groupValues[1] to it.groupValues[2] }
+
+    /** 用户明确要“看一遍歌词”时，本地直接展示已核验 LRC，不让模型复述全文。 */
+    private fun directSyncedLyrics(
+        userText: String,
+        contextBlock: String,
+        sources: List<TavilyService.SearchSource>,
+    ): Pair<TavilyService.SearchSource, String>? {
+        if (!Regex("看|展示|显示|列出|输出").containsMatchIn(userText)) return null
+        val (title, artist) = lyricsTargetOf(contextBlock) ?: return null
+        val source = com.shiyin.music.data.lyrics.LlmLyricsGuard.bestEvidenceSource(title, artist, sources)
+            ?: return null
+        // rawContent 可能为空（搜索摘要型来源），正文可能在 content/摘要里，逐字段尝试。
+        val text = listOf(source.rawContent, source.content, source.title)
+            .firstNotNullOfOrNull { com.shiyin.music.data.lyrics.LlmLyricsGuard.syncedLyricsText(it) }
+            ?: return null
+        return source to text
+    }
+
+    /** 歌词正文只保留在本地核验/展示/保存；发给模型的工具结果不再包含正文。
+     *  只陈述**已核实的事实**：有时间戳正文才说"已取到"，没有就必须明说没取到，
+     *  不得让模型拿着一句预设话术对用户声称"正文在上面"。 */
+    private fun lyricsModelSafeText(
+        action: String,
+        outcomeText: String?,
+        sources: List<TavilyService.SearchSource>,
+    ): String {
+        if (sources.isEmpty()) return outcomeText
+            ?: "检索完成：$action。没有找到可核验的歌词来源。请如实告知用户未能取得歌词，不要声称已取到正文。"
+        val synced = sources.count {
+            com.shiyin.music.data.lyrics.LlmLyricsGuard.hasSyncedLyrics(
+                it.title + "\n" + it.content + "\n" + it.rawContent,
+            )
+        }
+        return buildString {
+            append("检索完成：").append(action)
+            append("。找到 ").append(sources.size).append(" 个候选来源")
+            if (synced > 0) {
+                append("，其中 ").append(synced).append(" 个页面含有带时间戳的歌词正文")
+                appendLine("；正文已保留在本地供核验、展示或保存，不再回灌给你。")
+            } else {
+                appendLine("，但没有任何一个来源提取到带时间戳的完整歌词正文。")
+                appendLine("必须如实告诉用户「没能取到可核验的完整歌词」，禁止声称「正文已取到/在上面」。")
+            }
+            sources.take(3).forEach {
+                append("- ").append(it.title.ifBlank { "未命名来源" }).append("：").append(it.url).append('\n')
+            }
+        }.trimEnd()
+    }
+
+    private fun mergedWebEvidence(
+        existing: List<TavilyService.SearchSource>,
+        incoming: List<TavilyService.SearchSource>,
+    ): List<TavilyService.SearchSource> = (existing + incoming)
+        .groupBy { it.url }
+        .mapValues { (_, same) -> same.maxBy { it.rawContent.length + it.content.length } }
+        .values.toList()
+
+    private fun MutableList<TavilyService.SearchSource>.mergeWebEvidence(
+        incoming: List<TavilyService.SearchSource>,
+    ) {
+        val merged = mergedWebEvidence(this, incoming)
+        clear()
+        addAll(merged)
     }
 
     /**
@@ -516,16 +667,22 @@ object AgentTools {
         tavilyKey: String,
         userText: String,
         contextBlock: String = "",
-        /** v1.3.11:记忆块(独立于 [contextBlock] 的领域上下文)——见 AgentEngine.contextSections。 */
         memoryBlock: String = "",
-        /** v1.4.0:用户开启的「强制联网搜索」——见 [dispatchSystemPrompt]。 */
         forceSearch: Boolean = false,
         history: List<Pair<String, String>> = emptyList(),
         maxSearchRounds: Int = 2,
         onThinking: (String?) -> Unit = {},
         onContent: (String) -> Unit = {},
         onSearch: (String) -> Unit = {},
-        onSearchComplete: (String, Boolean, String) -> Unit = { _, _, _ -> },
+        onSearchComplete: (String, Boolean, String, List<TavilyService.SearchSource>) -> Unit = { _, _, _, _ -> },
+        onSkill: (suspend (SkillInvocation) -> AgentEngine.SkillResult?)? = null,
+        onSkillStart: (SkillInvocation) -> Unit = {},
+        onSkillComplete: (SkillInvocation, AgentEngine.SkillResult, Long) -> Unit = { _, _, _ -> },
+        toolCall: (suspend (LlmProviderConfig, JsonArray, JsonArray?, String, (String?, String?) -> Unit) -> LlmToolResult)? = null,
+        searchCall: (suspend (String, String) -> String?)? = null,
+        fetchCall: (suspend (String, String) -> TavilyService.ExtractOutcome)? = null,
+        searchSourcesCall: (suspend (String, String) -> TavilyService.SearchOutcome?)? = null,
+        onWebEvidence: (List<TavilyService.SearchSource>) -> Unit = {},
     ): DispatchResult {
         val tools = buildTools(includeWebSearch = tavilyKey.isNotBlank())
         val messages = JsonArray().apply {
@@ -547,30 +704,48 @@ object AgentTools {
         val contentSb = StringBuilder()
         var pt = 0; var ct = 0; var cache = 0
         var searchRounds = 0
+        var fetchRounds = 0
         var rounds = 0
+        var skillRounds = 0
+        val results = mutableListOf<AgentEngine.SkillResult>()
+        val fetchedSources = mutableListOf<TavilyService.SearchSource>()
+        val lyricsSearchNeeded = Regex("歌词|找词|lrc|lyrics", RegexOption.IGNORE_CASE)
+            .containsMatchIn("$userText\n$contextBlock")
+        val lyricsMultiStep = lyricsSearchNeeded && onSkill != null
         // 硬轮次上限,与"成功搜索次数"解耦:弱模型若每轮都返回空 query / 不存在的工具名,
         // searchRounds 恒为 0 → 没有独立刹车就会无限烧钱(与 runWebSearchLoop 同因)。
         val hardCap = maxSearchRounds + 3
+        val hardRoundCap = if (onSkill != null) maxSearchRounds + 10 else hardCap
 
         fun snap() = DispatchResult(
             thinking = thinkSb.toString().ifBlank { null },
             thinkingMs = System.currentTimeMillis() - started,
             promptTokens = pt, completionTokens = ct, cacheTokens = cache,
+            webSources = fetchedSources.toList(),
         )
 
-        while (rounds < hardCap) {
+        while (rounds < hardRoundCap) {
             rounds++
             // v1.4.0:「强制联网搜索」= 强制**模型调用联网工具**，不是拿需求原话直接去搜。
             // 只在第一轮强制：由模型自己判断"该搜什么"；工具返回后放开成 auto，
             // 它可以选择再搜一轮，或者直接回答。
             val hasWebSearch = tavilyKey.isNotBlank() && (tools?.size() ?: 0) > 0
-            val forceThisRound = forceSearch && rounds == 1 && hasWebSearch
+            val forceThisRound = forceSearch && hasWebSearch && searchRounds == 0 && fetchRounds == 0
             val toolChoice = if (forceThisRound) {
-                """{"type":"function","function":{"name":"web_search"}}"""
+                val forcedTool = if (WebSearchPolicy.containsHttpUrl(userText)) WEB_FETCH else WEB_SEARCH
+                """{"type":"function","function":{"name":"$forcedTool"}}"""
             } else {
                 "\"auto\""
             }
-            val resp = when (val r = LlmClient.callWithToolsStream(
+            val resp = when (val r = toolCall?.invoke(config, messages, tools, toolChoice) { c, reason ->
+                if (c == null && reason == null) {
+                    thinkSb.clear(); contentSb.clear()
+                    onThinking(null); onContent("")
+                } else {
+                    reason?.let { thinkSb.append(it); onThinking(thinkSb.toString()) }
+                    c?.let { contentSb.append(it); onContent(contentSb.toString()) }
+                }
+            } ?: LlmClient.callWithToolsStream(
                 config, messages, tools, maxTokens = 4096,
                 onDelta = { c, reason ->
                     // (null,null) = 重试轮开始,清空缓冲(重试会从头重发全量)
@@ -595,7 +770,13 @@ object AgentTools {
                     // 既读不懂、又把服务商地址暴露在界面上。
                     return snap().copy(
                         failed = true,
-                        error = com.shiyin.music.data.log.UsageLogError.reasonOf(r.message),
+                        error = if (r.httpCode == 400 &&
+                            (r.message.contains("security", true) || r.message.contains("Inappropriate", true))
+                        ) {
+                            "HTTP 400（模型服务商安全拦截）"
+                        } else {
+                            com.shiyin.music.data.log.UsageLogError.reasonOf(r.message)
+                        },
                     )
                 }
             }
@@ -606,11 +787,17 @@ object AgentTools {
                 // v1.3.13:清单外的自创颜文字在此删掉(见 KaomojiPolicy)——提示词里的
                 // "会被系统删掉"说的就是这一行,纪律与实现必须对应得上。
                 val finalText = KaomojiPolicy.sanitize(contentSb.toString().trim())
-                if (finalText.isNotBlank()) return snap().copy(chatReply = finalText)
+                if (forceThisRound) {
+                    // 明确联网要求下，“我去搜”不是结果。清掉口头承诺，继续强制工具调用。
+                    android.util.Log.w("Agent", "dispatch: 强制联网轮只返回正文，继续要求实际工具调用")
+                    contentSb.clear()
+                    continue
+                }
+                if (finalText.isNotBlank()) return snap().copy(chatReply = finalText, skillResults = results.toList())
                 // v1.3.9: 模型既没调工具也没吐正文(推理模型偶发:正文全进思考链、content
                 // 为空)。这**不是终态**——直接返回 null 会让用户停在中间步骤永远等不到
                 // 回答。回灌一条追问让模型再给最终回答;硬上限兜底防死循环烧钱。
-                if (rounds < hardCap) {
+                if (rounds < hardRoundCap) {
                     android.util.Log.w("Agent", "dispatch: 第 $rounds 轮无工具调用且无正文,追问要求最终回答")
                     messages.add(JsonObject().apply {
                         addProperty("role", "assistant")
@@ -638,39 +825,188 @@ object AgentTools {
                 return snap().copy(clarify = req)
             }
             val skillCall = resp.toolCalls.firstOrNull { AgentEngine.skillByKey(it.name) != null }
-            if (skillCall != null) {
-                return snap().copy(skill = SkillInvocation(skillCall.name, parseArgs(skillCall.argumentsJson)))
+            if (skillCall?.name == "library_query" && Regex("保存|存入|写入|收藏").containsMatchIn(userText)) {
+                // 保存任务里模型错选查库时，查到的条目只是中间证据，不能直接收尾念清单。
+                // 沿用多步工具链把真实结果回灌；后续成功保存由 save_lyrics 直接收尾。
+                android.util.Log.w("Agent", "dispatch: 保存任务误选 library_query，改为回灌继续")
             }
-            val searchCalls = resp.toolCalls.filter { it.name == WEB_SEARCH }
+            val libraryAsLyricsStep = skillCall?.name == "library_query" &&
+                (lyricsMultiStep || Regex("保存|存入|写入|收藏").containsMatchIn(userText))
+            if (skillCall != null && (onSkill == null || skillCall.name in AgentEngine.PLAYBACK_EXEC_SKILLS ||
+                    skillCall.name !in setOf("lyrics_fetch", "save_lyrics") && !libraryAsLyricsStep)) {
+                return snap().copy(
+                    skill = SkillInvocation(skillCall.name, parseArgs(skillCall.argumentsJson)),
+                    skillResults = results.toList(),
+                )
+            }
+            val searchCalls = resp.toolCalls.filter { it.name == WEB_SEARCH || it.name == WEB_FETCH }
 
-            // 到这里只剩 web_search(或模型编造的工具名)。先把 assistant 回显出去,
-            // 再逐条给 tool 响应——顺序必须成对,否则严格网关(DeepSeek)下一轮 400。
+            // 联网与歌词技能都按原 tool_call_id 回灌；assistant 必须只回显一次。
+            // 少了这一条时下一轮会裸发 role=tool，严格供应商会以 HTTP 400 拒绝。
             messages.add(assistantToolEcho(resp.toolCalls))
             for (tc in resp.toolCalls) {
+                val skillName = AgentEngine.skillByKey(tc.name)?.key
+                if (skillName in setOf("lyrics_fetch", "save_lyrics") ||
+                    skillName == "library_query" && libraryAsLyricsStep) {
+                    if (skillRounds >= 6) return snap().copy(failed = true, error = "技能调用轮数超出上限")
+                    skillRounds++
+                    val invocation = SkillInvocation(tc.name, parseArgs(tc.argumentsJson))
+                    onSkillStart(invocation)
+                    val t0 = System.currentTimeMillis()
+                    val result = onSkill?.invoke(invocation)
+                        ?: return snap().copy(skill = invocation, skillResults = results.toList())
+                    onSkillComplete(invocation, result, System.currentTimeMillis() - t0)
+                    results += result
+                    // 保存成功就是任务终点：真实技能结果作为回复，不能再让模型重复写入
+                    // 或把整首歌词复述进正文。只约束保存，不影响用户主动要求展示歌词。
+                    if (skillName == "save_lyrics" && result.success) {
+                        return snap().copy(chatReply = result.summary, skillResults = results.toList())
+                    }
+                    messages.add(toolResult(tc.id, result.summary.ifBlank { "(工具未返回结果)" }))
+                    continue
+                }
                 val text = when {
+                    tc.name == WEB_FETCH -> {
+                        val url = parseArgs(tc.argumentsJson)["url"].orEmpty()
+                        val validUrl = TavilyService.validHttpUrl(url)
+                        when {
+                            validUrl == null -> "(链接无效：只支持 http/https，未读取。)"
+                            fetchRounds >= 3 -> "(已达网页读取次数上限，请基于已有资料回答；不能确认歌词就说未找到。)"
+                            else -> {
+                                fetchRounds++
+                                onSearch("读取网页：$validUrl")
+                                val outcome = fetchCall?.invoke(tavilyKey, validUrl)
+                                    ?: TavilyService.extractDetailed(tavilyKey, listOf(validUrl))
+                                val sources = outcome.sources
+                                val pageContext = outcome.context
+                                val fallbackContext = if (pageContext != null) null else if (lyricsSearchNeeded && searchRounds < maxSearchRounds) {
+                                    val target = lyricsTargetOf(contextBlock)
+                                    val q = target?.let { (title, artist) -> WebSearchPolicy.lyricsQuery(title, artist) }
+                                    if (q == null) null else {
+                                        searchRounds++
+                                        onSearch(q)
+                                        val alternate = searchSourcesCall?.invoke(tavilyKey, q)
+                                            ?: runCatchingCancellable { TavilyService.searchWithSources(tavilyKey, q, includeAnswer = true) }.getOrNull()
+                                        fetchedSources.mergeWebEvidence(alternate?.sources.orEmpty())
+                                        onWebEvidence(fetchedSources.toList())
+                                        onSearchComplete(q, alternate?.context != null, alternate?.context?.take(1200).orEmpty(), alternate?.sources.orEmpty())
+                                        buildString {
+                                            append("指定页面读取失败：${outcome.error ?: "没有正文"}\n")
+                                            append("已自动搜索其他来源，以下是搜索资料，不冒充已读取原网页：\n")
+                                            append(alternate?.context ?: "其他来源也没有返回可核验资料。")
+                                        }
+                                    }
+                                } else null
+                                fetchedSources.mergeWebEvidence(sources)
+                                onWebEvidence(fetchedSources.toList())
+                                onSearchComplete(
+                                    "读取网页：$validUrl", pageContext != null,
+                                    pageContext?.take(1200) ?: outcome.error.orEmpty(), sources,
+                                )
+                                val direct = if (lyricsSearchNeeded && resp.toolCalls.size == 1) {
+                                    directSyncedLyrics(userText, contextBlock, fetchedSources)
+                                } else null
+                                if (direct != null) {
+                                    val (source, lrc) = direct
+                                    val host = source.url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+                                    val title = lyricsTargetOf(contextBlock)?.first.orEmpty()
+                                    return snap().copy(
+                                        chatReply = "《$title》的带时间戳歌词（来源：$host）：\n```lrc\n$lrc\n```",
+                                        skillResults = results.toList(),
+                                    )
+                                }
+                                val fetchText = pageContext ?: "(${outcome.error ?: "网页没有提取到可读正文"})" + fallbackContext.orEmpty()
+                                if (lyricsSearchNeeded) {
+                                    lyricsModelSafeText("读取网页：$validUrl", fetchText, sources)
+                                } else fetchText
+                            }
+                        }
+                    }
                     tc.name != WEB_SEARCH -> "(不支持的工具: ${tc.name})"
-                    searchRounds >= maxSearchRounds -> "(已达搜索次数上限,请用现有资料回答)"
+                    searchRounds >= maxSearchRounds -> "(已达搜索次数上限，请用现有资料回答；不能确认歌词就说未找到。)"
                     else -> {
                         val q = parseQuery(tc.argumentsJson)
                         if (q.isNullOrBlank()) "(缺少 query 参数)"
                         else {
                             searchRounds++
                             onSearch(q)
-                            val ctx = runCatchingCancellable { TavilyService.search(tavilyKey, q, includeAnswer = true) }
-                                .getOrNull()
-                            val success = ctx != null
-                            // v1.4.0: 把本次检索到的资料一并回传，供步骤面板展开显示。
-                            onSearchComplete(q, success, ctx.orEmpty().take(1200))
-                            ctx ?: "(本次搜索没有返回资料)"
+                            var outcome = searchSourcesCall?.invoke(tavilyKey, q) ?: if (searchCall == null) {
+                                runCatchingCancellable { TavilyService.searchWithSources(tavilyKey, q, includeAnswer = true) }.getOrNull()
+                            } else null
+                            var ctx = if (searchCall != null) {
+                                searchCall.invoke(tavilyKey, q)
+                            } else outcome?.context
+                            if (lyricsSearchNeeded && ctx == null) {
+                                val target = lyricsTargetOf(contextBlock)
+                                if (target != null) {
+                                    for (round in 0..2) {
+                                        val retry = WebSearchPolicy.lyricsQuery(target.first, target.second, round)
+                                        if (retry == q || searchRounds >= maxSearchRounds) continue
+                                        searchRounds++
+                                        onSearch(retry)
+                                        outcome = searchSourcesCall?.invoke(tavilyKey, retry) ?: if (searchCall == null) {
+                                            runCatchingCancellable { TavilyService.searchWithSources(tavilyKey, retry, includeAnswer = true) }.getOrNull()
+                                        } else null
+                                        ctx = if (searchCall != null) searchCall.invoke(tavilyKey, retry) else outcome?.context
+                                        if (ctx != null) break
+                                    }
+                                }
+                            }
+                            var resultText = ctx ?: "(本次搜索没有返回资料，可保留目标歌手换用“完整歌词/歌词 文本”再搜；不得用同名其他歌曲代替。)"
+                            val sources = outcome?.sources.orEmpty()
+                            fetchedSources.mergeWebEvidence(sources)
+                            if (sources.isNotEmpty()) onWebEvidence(fetchedSources.toList())
+                            if (lyricsSearchNeeded && sources.isNotEmpty() && fetchRounds < 3) {
+                                val fullText = StringBuilder(ctx.orEmpty())
+                                sources.filter { it.rawContent.length < 2_000 }
+                                    .sortedByDescending {
+                                        com.shiyin.music.data.lyrics.LlmLyricsGuard.hasSyncedLyrics(
+                                            it.title + "\n" + it.content + "\n" + it.rawContent,
+                                        )
+                                    }
+                                    .take(2).forEach { candidate ->
+                                    if (fetchRounds >= 3) return@forEach
+                                    fetchRounds++
+                                    onSearch("读取网页：${candidate.url}")
+                                    val fetched = fetchCall?.invoke(tavilyKey, candidate.url)
+                                        ?: TavilyService.extractDetailed(tavilyKey, listOf(candidate.url))
+                                    fetchedSources.mergeWebEvidence(fetched.sources)
+                                    if (fetched.sources.isNotEmpty()) {
+                                        onWebEvidence(fetchedSources.toList())
+                                        fetched.context?.let { fullText.append("\n\n【已读取完整网页，请只从这里抽取同曲歌词】\n").append(it) }
+                                    } else {
+                                        fullText.append("\n\n【候选页读取失败】${candidate.url}：${fetched.error ?: "没有正文"}")
+                                    }
+                                    onSearchComplete(
+                                        "读取网页：${candidate.url}", fetched.context != null,
+                                        fetched.context?.take(1200) ?: fetched.error.orEmpty(), fetched.sources,
+                                    )
+                                }
+                                resultText = fullText.toString().ifBlank { resultText }
+                            }
+                            onSearchComplete(q, ctx != null, resultText.take(1200), sources)
+                            val direct = if (resp.toolCalls.size == 1) {
+                                directSyncedLyrics(userText, contextBlock, fetchedSources + sources)
+                            } else null
+                            if (direct != null) {
+                                val (source, lrc) = direct
+                                val host = source.url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+                                val title = lyricsTargetOf(contextBlock)?.first.orEmpty()
+                                return snap().copy(
+                                    chatReply = "《$title》的带时间戳歌词（来源：$host）：\n```lrc\n$lrc\n```",
+                                    skillResults = results.toList(),
+                                )
+                            }
+                            if (lyricsSearchNeeded) lyricsModelSafeText(q, resultText, sources) else resultText
                         }
                     }
                 }
-                messages.add(toolResult(tc.id, text))
+                messages.add(toolResult(tc.id, text, if (tc.name in setOf(WEB_SEARCH, WEB_FETCH)) 16_000 else 4000))
             }
-            if (searchCalls.isEmpty()) {
-                // 全是编造的工具名:回灌了错误说明,让模型下一轮自纠(轮次上限兜底)
+            if (searchCalls.isEmpty() && skillCall == null) {
                 android.util.Log.w("Agent", "dispatch: 模型调了未知工具 ${resp.toolCalls.map { it.name }}")
             }
+            contentSb.clear()
         }
         return snap().copy(failed = true, error = "工具调用轮数超出上限")
     }

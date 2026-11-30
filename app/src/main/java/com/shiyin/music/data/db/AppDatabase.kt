@@ -474,6 +474,9 @@ interface ShiyinDao {
     @Query("SELECT * FROM saved_lyrics")
     fun lyricsFlow(): Flow<List<SavedLyricEntity>>
 
+    @Query("SELECT * FROM saved_lyrics WHERE mediaId = :mediaId")
+    suspend fun lyricByMediaId(mediaId: Long): SavedLyricEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLyric(e: SavedLyricEntity)
 

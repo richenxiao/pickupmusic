@@ -44,7 +44,9 @@ open class FakeSkillContext : AgentEngine.SkillContext {
     /** v1.3.10: 全库入口(discover_music 的候选池)。需要它的测试覆写成自己的曲目列表。 */
     override fun listAllTracks(): List<Track> = emptyList()
     /** v1.3.10 需求 A27:模型搜到的歌词落地(save_lyrics 技能)。需要断言写入的测试覆写它。 */
-    override fun importLyricsForCurrentTrack(name: String, text: String) = Unit
+    override suspend fun importLyricsForCurrentTrack(name: String, text: String, targetId: Long) =
+        AgentEngine.LyricsImportOutcome(mediaId = targetId)
+    override fun webEvidenceSources(): List<TavilyService.SearchSource> = emptyList()
     override suspend fun sortArtistAlbumsByDate(artistName: String): AgentEngine.AlbumDateOutcome =
         AgentEngine.AlbumDateOutcome(0, "fake")
     override fun logUsage(promptTokens: Int, completionTokens: Int, cacheTokens: Int) = Unit

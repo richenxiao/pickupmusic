@@ -63,6 +63,15 @@ class StepStatusFinalizerTest {
     }
 
     @Test
+    fun `收尾后思考行不能继续写着正在思考`() {
+        val running = Step("intent", "正在思考", StepStatus.RUNNING)
+        assertEquals("已思考", finalizeStepStatuses(listOf(running), success = true).single().label)
+        assertEquals("已停止思考", finalizeStepStatuses(listOf(running), success = false).single().label)
+        val stale = Step("intent", "正在思考", StepStatus.DONE)
+        assertEquals("已完成但文案仍是正在思考", "已思考", finalizeStepStatuses(listOf(stale), success = true).single().label)
+    }
+
+    @Test
     fun `失败时没有可标的行为就不硬造 - 空列表与全是 PENDING 都返回空`() {
         assertTrue("技能没声明步骤 → 不硬造行", finalizeStepStatuses(emptyList(), success = false).isEmpty())
         assertTrue(
