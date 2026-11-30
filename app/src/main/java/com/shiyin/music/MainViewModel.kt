@@ -902,6 +902,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var equalizerOn by mutableStateOf(false); private set
     /** 均衡器各频段增益(mB)。默认全 0=平坦;长度即段数(超设备支持段数的忽略)。 */
     var equalizerBands by mutableStateOf(listOf(0, 0, 0, 0, 0)); private set
+    /** 播放页底栏中间快捷动作（1..4，有序）。默认仅歌曲信息。 */
+    var playerShortcuts by mutableStateOf(listOf(com.shiyin.music.ui.PlayerShortcutAction.INFO)); private set
 
     // ── v22: 检查更新（本项目没有服务器，版本信息只在 GitHub Releases）────────
     var updateState by mutableStateOf(com.shiyin.music.data.update.UpdateState()); private set
@@ -2749,6 +2751,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 allowConcurrentPlayback = s.allowConcurrentPlayback
                 equalizerOn = s.equalizerOn
                 equalizerBands = s.equalizerBands
+                playerShortcuts = com.shiyin.music.ui.PlayerShortcutAction.decode(s.playerShortcuts)
                 // 下发给服务进程的 ExoPlayer 生效(音量均衡/焦点/均衡器)。
                 player.applyAudioSettings(
                     s.volumeNormalize, s.monoAudio, s.allowConcurrentPlayback, s.equalizerOn,
@@ -7800,6 +7803,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setMonoAudio(v: Boolean) = viewModelScope.launch { settingsStore.setMonoAudio(v) }
     fun setAllowConcurrentPlayback(v: Boolean) = viewModelScope.launch { settingsStore.setAllowConcurrentPlayback(v) }
     fun setEqualizerOn(v: Boolean) = viewModelScope.launch { settingsStore.setEqualizerOn(v) }
+
+    fun updatePlayerShortcuts(list: List<com.shiyin.music.ui.PlayerShortcutAction>) {
+        val valid = list.distinct().take(4).ifEmpty { listOf(com.shiyin.music.ui.PlayerShortcutAction.INFO) }
+        playerShortcuts = valid
+        viewModelScope.launch { settingsStore.setPlayerShortcuts(valid.map { it.id }) }
+    }
 
     /** 均衡器某频段增益(mB)——设置页滑块拖动时调用(乐观更新内存,异步落库)。 */
     fun setEqualizerBand(index: Int, mB: Int) {

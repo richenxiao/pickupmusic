@@ -149,6 +149,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     private val keyEqualizerOn = booleanPreferencesKey("equalizer_on")
     /** 均衡器各频段增益(mB,逗号分隔;长度=段数)。 */
     private val keyEqualizerBands = stringPreferencesKey("equalizer_bands")
+    /** 播放页底部自选快捷按钮：有序 action id，CSV；固定左右按钮不在此列。 */
+    private val keyPlayerShortcuts = stringPreferencesKey("player_shortcuts")
 
     data class Settings(
         val dark: Boolean,
@@ -219,6 +221,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
         val equalizerOn: Boolean,
         /** 均衡器各频段增益(mB)。 */
         val equalizerBands: List<Int>,
+        /** 播放页底栏自选动作 id（有序，1..4 个）。 */
+        val playerShortcuts: String,
         /** v1.5.0: 「按原始比例显示封面」(默认 false=统一方形)。 */
         val coverOriginalRatio: Boolean,
         /** v22: 检查更新状态(最近检查结果 + 已忽略版本)。 */
@@ -285,6 +289,7 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
             equalizerBands = (p[keyEqualizerBands] ?: "")
                 .split(",").mapNotNull { it.trim().toIntOrNull() }
                 .takeIf { it.size == 5 } ?: listOf(0, 0, 0, 0, 0),
+            playerShortcuts = p[keyPlayerShortcuts] ?: "info",
             updateState = com.shiyin.music.data.update.UpdateStateCodec.decode(p[keyUpdateState] ?: ""),
         )
     }
@@ -474,6 +479,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     suspend fun setMonoAudio(v: Boolean) = context.dataStore.edit { it[keyMonoAudio] = v }
     suspend fun setAllowConcurrentPlayback(v: Boolean) = context.dataStore.edit { it[keyAllowConcurrent] = v }
     suspend fun setEqualizerOn(v: Boolean) = context.dataStore.edit { it[keyEqualizerOn] = v }
+    suspend fun setPlayerShortcuts(ids: List<String>) =
+        context.dataStore.edit { it[keyPlayerShortcuts] = ids.joinToString(",") }
     suspend fun setEqualizerBands(v: List<Int>) =
         context.dataStore.edit { it[keyEqualizerBands] = v.joinToString(",") }
     suspend fun setLyricsColorMode(mode: String) =

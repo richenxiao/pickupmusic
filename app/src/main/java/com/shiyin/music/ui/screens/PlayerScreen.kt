@@ -720,41 +720,34 @@ fun PlayerScreen(vm: MainViewModel) {
                 }
             }
 
-            // v1.5 Spotify-style bottom row: playback device (left) / queue (right)
+            // 固定两端 + 中间自选（1..4）同一行，40dp 方形热区，纯线性图标、无底色。
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // v1.2.0 #9: 不再显示当前设备状态——切换后状态刷新不可靠
-                // （getAudioDevicesForAttributes 在部分 ROM 返回候选而非活跃设备，
-                // prefer-非手机 会一直指 BT；延迟重读也救不回来）。改为恒显 Speaker
-                // 图标 + 调起系统 Output Switcher（与 MiniPlayer 一致），设备状态由
-                // 系统弹框自身展示。
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { SystemOutputSwitcherDialogController.showDialog(ctx) }
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OIcon(Lucide.Speaker, 18.dp, c.n600)
+                PlayerBarIcon(Lucide.Speaker) {
+                    SystemOutputSwitcherDialogController.showDialog(ctx)
                 }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { vm.trackInfoOpen = true }
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.CircleInfo, 19.dp, c.n600) }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.ListQueue, 18.dp, c.n600) }
+                vm.playerShortcuts.forEach { action ->
+                    PlayerBarIcon(action.icon) {
+                        when (action) {
+                            com.shiyin.music.ui.PlayerShortcutAction.INFO -> vm.trackInfoOpen = true
+                            com.shiyin.music.ui.PlayerShortcutAction.SAVE_TO_PLAYLIST -> vm.saveSheetFor = track.id
+                            com.shiyin.music.ui.PlayerShortcutAction.ALBUM ->
+                                if (track.album != com.shiyin.music.data.NO_ALBUM) vm.goAlbumOf(track.id, highlight = false)
+                            com.shiyin.music.ui.PlayerShortcutAction.ARTIST -> vm.goArtistOf(track.id)
+                            com.shiyin.music.ui.PlayerShortcutAction.SLEEP -> vm.pMenuView = "timer"
+                            com.shiyin.music.ui.PlayerShortcutAction.SPEED -> vm.pMenuView = "speed"
+                            com.shiyin.music.ui.PlayerShortcutAction.KEY -> vm.pMenuView = "key"
+                            com.shiyin.music.ui.PlayerShortcutAction.KARAOKE ->
+                                if (vm.karaokeEnabled) vm.pMenuView = "karaoke"
+                            com.shiyin.music.ui.PlayerShortcutAction.LYRICS_SOURCE -> vm.lyricsSourcePicker = true
+                            com.shiyin.music.ui.PlayerShortcutAction.HIDE_TRACK -> vm.toggleTrackHidden(track.id)
+                        }
+                    }
+                }
+                PlayerBarIcon(Lucide.ListQueue) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
             }
 
             LyricsPeekCard(vm, artBg, artFg, dimC, btnBg)
@@ -796,6 +789,19 @@ fun PlayerScreen(vm: MainViewModel) {
             ) { OIcon(Lucide.MoreVertical, 18.dp, c.text) }
         }
     }
+}
+
+/** 底栏统一按钮：40dp 方形热区、圆角方形水波纹、纯线性图标，无背景光圈。 */
+@androidx.compose.runtime.Composable
+private fun PlayerBarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val c = LocalOrganic.current
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { OIcon(icon, 19.dp, c.n600) }
 }
 
 @Composable

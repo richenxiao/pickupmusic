@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -57,6 +58,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -2259,6 +2261,7 @@ private fun FuriganaManageScreen(vm: MainViewModel, scrollStates: MutableMap<Str
 @Composable
 private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<String, ScrollState>) {
     val c = LocalOrganic.current
+    var shortcutConfigOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
@@ -2298,6 +2301,11 @@ private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<Strin
                 OrganicSwitch(vm.allowConcurrentPlayback) { vm.setAllowConcurrentPlayback(!vm.allowConcurrentPlayback) }
             }
             CardEntryRow(
+                Lucide.Sliders, c.n700, "播放页底部快捷按钮", null,
+                divider = true,
+            ) { shortcutConfigOpen = true }
+            PlayerShortcutPreview(vm)
+            CardEntryRow(
                 Lucide.SlidersVertical, c.n700, "均衡器", null,
                 divider = true,
             ) { vm.navFilesTo(FilesView.Equalizer) }
@@ -2313,6 +2321,124 @@ private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<Strin
         }
         Box(Modifier.height(114.dp))
     }
+    if (shortcutConfigOpen) PlayerShortcutConfigDialog(vm) { shortcutConfigOpen = false }
+}
+
+/** 设置页实时预览：固定左右按钮 + 有序自选按钮，同一行且图标样式完全一致。 */
+@Composable
+private fun PlayerShortcutPreview(vm: MainViewModel) {
+    val c = LocalOrganic.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val stepPx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+    var dragId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var dragOffset by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+
+    @Composable
+    fun fixedIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            OIcon(icon, 19.dp, c.n600)
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        fixedIcon(Lucide.Speaker)
+        vm.playerShortcuts.forEach { action ->
+            androidx.compose.runtime.key(action.id) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                        .pointerInput(vm.playerShortcuts) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    dragId = action.id
+                                    dragOffset = 0f
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragOffset += amount.x
+                                    val list = vm.playerShortcuts
+                                    val idx = list.indexOf(action)
+                                    if (idx < 0) return@detectDragGesturesAfterLongPress
+                                    if (dragOffset > stepPx * .5f && idx < list.lastIndex) {
+                                        val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
+                                        vm.updatePlayerShortcuts(next)
+                                        dragOffset -= stepPx
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    } else if (dragOffset < -stepPx * .5f && idx > 0) {
+                                        val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
+                                        vm.updatePlayerShortcuts(next)
+                                        dragOffset += stepPx
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onDragEnd = { dragId = null; dragOffset = 0f },
+                                onDragCancel = { dragId = null; dragOffset = 0f },
+                            )
+                        }
+                        .graphicsLayer {
+                            val dragging = action.id == dragId
+                            scaleX = if (dragging) 1.15f else if (dragId != null) .94f else 1f
+                            scaleY = scaleX
+                            translationX = if (dragging) dragOffset else 0f
+                            alpha = if (dragId != null && !dragging) .65f else 1f
+                        }
+                        .zIndex(if (action.id == dragId) 2f else 0f),
+                    contentAlignment = Alignment.Center,
+                ) { OIcon(action.icon, 19.dp, c.n600) }
+            }
+        }
+        fixedIcon(Lucide.ListQueue)
+    }
+}
+
+@Composable
+private fun PlayerShortcutConfigDialog(vm: MainViewModel, onDismiss: () -> Unit) {
+    val c = LocalOrganic.current
+    val selected = vm.playerShortcuts
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("播放页底部快捷按钮", style = body(17f, FontWeight.ExtraBold, c.text)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                com.shiyin.music.ui.PlayerShortcutAction.entries.forEach { action ->
+                    if (action == com.shiyin.music.ui.PlayerShortcutAction.KARAOKE && !vm.karaokeEnabled) return@forEach
+                    val on = action in selected
+                    val canToggle = on || selected.size < 4
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = canToggle) {
+                                val next = if (on) selected - action else selected + action
+                                vm.updatePlayerShortcuts(next)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OIcon(action.icon, 19.dp, if (canToggle) c.n700 else c.n400)
+                        Text(
+                            action.label,
+                            style = body(14f, FontWeight.Medium, if (canToggle) c.text else c.n400),
+                            modifier = Modifier.weight(1f).padding(start = 12.dp),
+                        )
+                        androidx.compose.material3.Checkbox(
+                            checked = on,
+                            enabled = canToggle && !(on && selected.size == 1),
+                            onCheckedChange = null,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("完成", style = body(14f, FontWeight.SemiBold, c.a700))
+            }
+        },
+        containerColor = c.surface,
+    )
 }
 
 // ── v1.5.0 设置 · 播放 · 伴唱（2026-10-17 需求要求出"正式版"）─────────────────

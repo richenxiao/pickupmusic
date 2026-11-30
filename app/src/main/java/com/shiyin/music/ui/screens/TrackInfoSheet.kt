@@ -10,7 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -66,26 +67,30 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track) {
         Box(Modifier.align(Alignment.CenterHorizontally).size(width = 42.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(c.n400))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surface).padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1.3f)) {
-                Text("第一次听", style = body(11f, FontWeight.Normal, c.n600))
-                Text(
-                    history.firstListenedAt?.let { firstListeningPeriod(it) } ?: "等待第一次有效收听",
-                    style = body(18f, FontWeight.Bold, c.text),
-                    modifier = Modifier.padding(top = 5.dp),
-                    maxLines = 1,
-                )
+            Column(Modifier.weight(1f).height(78.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("第一次听", style = body(11f, FontWeight.Normal, c.n600))
+                    Text(
+                        history.firstListenedAt?.let { firstListeningPeriod(it) } ?: "等待第一次有效收听",
+                        style = body(18f, FontWeight.Bold, c.text),
+                        modifier = Modifier.padding(top = 5.dp),
+                        maxLines = 1,
+                    )
+                }
                 Text(
                     history.firstListenedAt?.let { DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it)) } ?: "尚无有效收听记录",
                     style = body(11f, FontWeight.Normal, c.n600),
-                    modifier = Modifier.padding(top = 5.dp),
                 )
             }
-            Box(Modifier.height(74.dp).padding(horizontal = 14.dp).background(c.n400).size(width = 1.dp, height = 74.dp))
-            Column(Modifier.weight(.85f)) {
-                Text("累计播放", style = body(11f, FontWeight.Normal, c.n600))
-                Text("${history.playCount}次", style = body(20f, FontWeight.Bold, c.accent), modifier = Modifier.padding(top = 5.dp))
-                Text("累计 ${formatChineseDuration(history.totalDurationMs)}", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 5.dp))
+            Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(60.dp).background(c.n400.copy(alpha = .5f)))
+            Column(Modifier.weight(1f).height(78.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("累计播放", style = body(11f, FontWeight.Normal, c.n600))
+                    Text("${history.playCount}次", style = body(20f, FontWeight.Bold, c.accent), modifier = Modifier.padding(top = 5.dp))
+                }
+                Text("累计 ${formatChineseDuration(history.totalDurationMs)}", style = body(11f, FontWeight.Normal, c.n600))
             }
         }
 
@@ -96,7 +101,7 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track) {
             InfoRow("艺人", track.artist)
             InfoRow("专辑", track.album)
             InfoRow("发行", vm.albumDateOf(track.albumId).takeIf { it.isNotBlank() }?.substringBefore('T') ?: "-")
-            InfoRow("BPM", technical.bpm?.toString() ?: "-")
+            technical.bpm?.let { InfoRow("BPM", it.toString()) }
             InfoRow("时长", com.shiyin.music.data.formatDuration(track.durationMs / 1000L))
             Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
                 Text("音质：", style = body(13f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 4.dp).padding(end = 14.dp))
@@ -130,7 +135,7 @@ private fun TrackArtistCard(vm: MainViewModel, track: Track) {
     val artist = track.artist
     LaunchedEffect(artist) { vm.fetchArtistAvatarPerson(artist) }
     val bmp = rememberCandidateArt(vm.artistImage(artist).ifBlank { null }, 300.dp)
-    Box(Modifier.fillMaxWidth().height(152.dp).clip(RoundedCornerShape(20.dp)).background(c.a900)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(1.22f).clip(RoundedCornerShape(20.dp)).background(c.a900)) {
         if (bmp != null) AvatarCropImage(bmp)
         else Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) { OIcon(Lucide.User, 68.dp, c.n400) }
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .65f)))))

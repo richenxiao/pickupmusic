@@ -2149,6 +2149,10 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     vm.pMenuView = null
                     vm.saveSheetFor = track.id
                 }
+                SheetActionRow(Lucide.CircleInfo, "歌曲信息") {
+                    vm.pMenuView = null
+                    vm.trackInfoOpen = true
+                }
                 if (track.album != com.shiyin.music.data.NO_ALBUM) {
                     SheetActionRow(Lucide.Disc, "查看专辑") { vm.goAlbumOf(track.id, highlight = false) }
                 }
