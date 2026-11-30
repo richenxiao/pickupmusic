@@ -59,6 +59,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
@@ -2305,9 +2307,10 @@ private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<Strin
             }
             CardEntryRow(
                 Lucide.LayoutGrid, c.n700, "播放页底部快捷按钮", null,
-                divider = true,
+                divider = false,
             ) { shortcutConfigOpen = true }
             PlayerShortcutPreview(vm)
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.n400.copy(alpha = .18f)))
             CardEntryRow(
                 Lucide.SlidersVertical, c.n700, "均衡器", null,
                 divider = true,
@@ -2327,17 +2330,21 @@ private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<Strin
     if (shortcutConfigOpen) PlayerShortcutConfigDialog(vm) { shortcutConfigOpen = false }
 }
 
-/** 设置页实时预览：暖色面板里嵌一条迷你播放页底栏。 */
+/** 设置页实时预览：暖色面板里嵌一条迷你播放页底栏，中间项用 Reorderable 长按排序。 */
 @Composable
 private fun PlayerShortcutPreview(vm: MainViewModel) {
     val c = LocalOrganic.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val itemPx = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
-    var rowWidth by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var dragId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    var dragOffset by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val slotStep = { count: Int -> if (count <= 1) 0f else (rowWidth - itemPx) / (count - 1) }
+    var order by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(vm.playerShortcuts) }
+    var draggingId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(vm.playerShortcuts) {
+        if (draggingId == null) order = vm.playerShortcuts
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        order = order.toMutableList().also { list -> list.add(to.index, list.removeAt(from.index)) }
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
 
     @Composable
     fun fixedIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -2346,97 +2353,52 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
         }
     }
 
-    androidx.compose.foundation.lazy.LazyRow(
+    Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(androidx.compose.ui.graphics.Color(0xFFF7EFE0))
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .onSizeChanged { rowWidth = it.width },
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        userScrollEnabled = false,
     ) {
-        item(key = "fixed-left") { fixedIcon(Lucide.Speaker) }
-        items(vm.playerShortcuts, key = { it.id }) { action ->
-            val isDragging = action.id == dragId
-            Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                    .then(if (isDragging) Modifier else Modifier.animateItem(
-                        placementSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-                        ),
-                    ))
-                    .pointerInput(vm.playerShortcuts) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                dragId = action.id
-                                dragOffset = 0f
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            },
-                            onDrag = { change, amount ->
-                                change.consume()
-                                dragOffset += amount.x
-                                val list = vm.playerShortcuts
-                                val idx = list.indexOf(action)
-                                if (idx < 0) return@detectDragGesturesAfterLongPress
-                                val step = slotStep(list.size)
-                                if (step <= 0f) return@detectDragGesturesAfterLongPress
-                                if (dragOffset > step * .55f && idx < list.lastIndex) {
-                                    val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
-                                    vm.updatePlayerShortcuts(next)
-                                    dragOffset -= step
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                } else if (dragOffset < -step * .55f && idx > 0) {
-                                    val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
-                                    vm.updatePlayerShortcuts(next)
-                                    dragOffset += step
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                }
-                            },
-                            onDragEnd = {
-                                val residual = dragOffset
-                                scope.launch {
-                                    androidx.compose.animation.core.Animatable(residual).animateTo(
-                                        0f,
-                                        androidx.compose.animation.core.spring(
-                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-                                        ),
-                                    ) { dragOffset = value }
-                                    dragOffset = 0f
-                                    dragId = null
-                                }
-                            },
-                            onDragCancel = {
-                                val residual = dragOffset
-                                scope.launch {
-                                    androidx.compose.animation.core.Animatable(residual).animateTo(
-                                        0f,
-                                        androidx.compose.animation.core.spring(
-                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-                                        ),
-                                    ) { dragOffset = value }
-                                    dragOffset = 0f
-                                    dragId = null
-                                }
-                            },
-                        )
-                    }
-                    .graphicsLayer {
-                        val dragging = action.id == dragId
-                        scaleX = if (dragging) 1.15f else if (dragId != null) .94f else 1f
-                        scaleY = scaleX
-                        translationX = if (dragging) dragOffset else 0f
-                        alpha = if (dragId != null && !dragging) .65f else 1f
-                        shadowElevation = if (dragging) 6.dp.toPx() else 0f
-                    }
-                    .zIndex(if (isDragging) 2f else 0f),
-                contentAlignment = Alignment.Center,
-            ) { OIcon(action.icon, 19.dp, c.n600) }
+        fixedIcon(Lucide.Speaker)
+        androidx.compose.foundation.lazy.LazyRow(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+            userScrollEnabled = false,
+        ) {
+            items(order, key = { it.id }) { action ->
+                ReorderableItem(reorderState, key = action.id) { isDragging ->
+                    Box(
+                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                            .then(if (isDragging) Modifier else Modifier.animateItem(
+                                placementSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                ),
+                            ))
+                            .longPressDraggableHandle(                                onDragStarted = {
+                                    draggingId = action.id
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                },
+                                onDragStopped = {
+                                    draggingId = null
+                                    vm.updatePlayerShortcuts(order)
+                                },
+                            )
+                            .graphicsLayer {
+                                scaleX = if (isDragging) 1.12f else 1f
+                                scaleY = scaleX
+                                shadowElevation = if (isDragging) 6.dp.toPx() else 0f
+                            }
+                            .zIndex(if (isDragging) 2f else 0f),
+                        contentAlignment = Alignment.Center,
+                    ) { OIcon(action.icon, 19.dp, c.n600) }
+                }
+            }
         }
-        item(key = "fixed-right") { fixedIcon(Lucide.ListQueue) }
+        fixedIcon(Lucide.ListQueue)
     }
 }
 

@@ -3194,7 +3194,17 @@ internal fun ArtistDetail(
                     // 列表行缝里透出来，看着像两层堆在一起）。淡出后由顶栏底色接管。
                     Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = (1f - collapseProgress).coerceIn(0f, 1f) }, contentScale = ContentScale.Crop)
                 } else {
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.6f))))) {}
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.75f))),
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            name.firstOrNull()?.toString() ?: "♪",
+                            style = body(96f, FontWeight.Normal, c.text.copy(alpha = .16f)),
+                        )
+                    }
                 }
                 Box(Modifier.fillMaxSize().drawBehind {
                     val sa = overlay.scrimAlphaDraw()
@@ -3481,14 +3491,14 @@ internal fun ArtistDetail(
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.30f))
                 ) {}
-                OIcon(Lucide.ChevronLeft, 24.dp, c.text,
-                    modifier = Modifier.drawWithContent {
-                        drawContent()
-                        drawRect(
-                            androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress),
-                            blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn,
-                        )
-                    })
+                OIcon(
+                    Lucide.ChevronLeft, 24.dp,
+                    androidx.compose.ui.graphics.lerp(
+                        if (avatarBmp != null) Color.White else c.text,
+                        c.text,
+                        collapseProgress,
+                    ),
+                )
             }
             }
         }
@@ -3537,7 +3547,11 @@ internal fun ArtistDetail(
             val artistTitlePrefixLen = artistTitleFly?.prefixLen?.coerceIn(0, name.length) ?: 0
             val artistTitleBaseColor = androidx.compose.runtime.remember {
                 androidx.compose.runtime.derivedStateOf {
-                    androidx.compose.ui.graphics.lerp(Color.White, c.text, collapseProgress)
+                    androidx.compose.ui.graphics.lerp(
+                        if (avatarBmp != null) Color.White else c.text,
+                        c.text,
+                        collapseProgress,
+                    )
                 }
             }
             // 歌手页离开组合 ⇒ 注销 hero 锚点（返回飞行只认当前可见页面上的锚点）。
