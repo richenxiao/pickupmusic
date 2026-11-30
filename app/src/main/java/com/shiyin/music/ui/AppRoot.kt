@@ -829,7 +829,7 @@ fun AppRoot(vm: MainViewModel) {
                         }
                     }
                 ) {
-                    if (!playerChromeHidden) BottomNav(vm, animateSelection = false)
+                    if (!playerChromeHidden) BottomNav(vm)
                 }
             }
         }
@@ -1807,10 +1807,9 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
 }
 
 @Composable
-private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
+private fun BottomNav(vm: MainViewModel) {
     val c = LocalOrganic.current
-    // 2026-10-30 定稿：去掉"矩阵滑块"胶囊；选中态改为图标放大回弹 + 颜色过渡
-    // （原型 #bar u：scale 1.28 / 350ms / cubic-bezier(.34,1.56,.64,1)；color 250ms）。
+    // 恢复 V1.5.0 手感：260ms 滑动胶囊 + 220ms 整项轻放大，不再用 1.28 回弹。
     val items = listOf(
         Triple(Tab.Home, Lucide.Home, "首页"),
         Triple(Tab.Search, Lucide.Search, "搜索"),
@@ -1824,6 +1823,31 @@ private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
             .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
     ) {
         val gap = 2.dp
+        val gapPx = with(LocalDensity.current) { gap.toPx() }
+        val itemW = (maxWidth - gap * (items.size - 1)) / items.size
+        val itemWpx = with(LocalDensity.current) { itemW.toPx() } + gapPx
+        val slide = remember { androidx.compose.animation.core.Animatable(0f) }
+        androidx.compose.runtime.LaunchedEffect(activeIndex, itemWpx) {
+            if (activeIndex >= 0) {
+                slide.animateTo(
+                    activeIndex * itemWpx,
+                    androidx.compose.animation.core.tween(
+                        260,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                    ),
+                )
+            }
+        }
+        if (activeIndex >= 0) {
+            Box(
+                Modifier
+                    .graphicsLayer { translationX = slide.value }
+                    .width(itemW)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.a700.copy(alpha = 0.13f)),
+            )
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             for ((i, item) in items.withIndex()) {
                 val (tab, icon, label) = item
@@ -1835,11 +1859,8 @@ private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
                     label = "navTint",
                 )
                 val iconScale by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (active) Motion.NavScale else 1f,
-                    animationSpec = if (animateSelection) tween(
-                        Motion.NavScaleMs,
-                        easing = Motion.NavBounce,
-                    ) else snap(),
+                    targetValue = if (active) 1.08f else 1f,
+                    animationSpec = androidx.compose.animation.core.tween(220),
                     label = "navScale",
                 )
                 Column(
