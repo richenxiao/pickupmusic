@@ -966,6 +966,26 @@ fun AppRoot(vm: MainViewModel) {
             }
         }
 
+        if (vm.trackInfoOpen && vm.playerOpen) {
+            val infoSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val infoTrack = vm.trackById(vm.player.currentId)
+            if (infoTrack != null) {
+                androidx.compose.material3.ModalBottomSheet(
+                    onDismissRequest = { vm.trackInfoOpen = false },
+                    sheetState = infoSheetState,
+                    dragHandle = null,
+                    scrimColor = Color.Black.copy(alpha = 0.35f),
+                    containerColor = c.bg,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+                ) {
+                    com.shiyin.music.ui.screens.TrackInfoSheet(vm, infoTrack)
+                }
+            } else {
+                vm.trackInfoOpen = false
+            }
+        }
+
         // v1.3.x morph P1(设计文档 §3.1 删除清单):歌词本旧全屏 Dialog 整块删除
         // ——由同窗口 LyricsMorphOverlay 取代(挂播放 sheet 内容 Box,见上方)。
         // 随之失效:winRef/setDimAmount(ModalBottomSheet scrim 本就透明)、

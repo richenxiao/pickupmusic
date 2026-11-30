@@ -744,6 +744,13 @@ fun PlayerScreen(vm: MainViewModel) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
+                        .clickable { vm.trackInfoOpen = true }
+                        .padding(8.dp),
+                    contentAlignment = Alignment.Center,
+                ) { OIcon(Lucide.CircleInfo, 19.dp, c.n600) }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
                         .padding(8.dp),
                     contentAlignment = Alignment.Center,

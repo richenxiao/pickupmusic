@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,13 +55,18 @@ fun ListeningStatsScreen(vm: MainViewModel) {
     // v1.3.8: 计算口径已抽到 data/stats/ListeningStats.kt,与 Agent 的 listening_stats
     // 技能**共用同一实现**——保证用户在统计页与 Agent 两个入口看到的数字是同一件事
     // (口径统一保护的不只是算法一致,还有"两个入口的答案必须是同一件事")。
-    var stats by remember { mutableStateOf<com.shiyin.music.data.stats.WeeklyStats?>(null) }
-
-    LaunchedEffect(Unit) {
-        stats = vm.weeklyListeningStats()
+    var stats by remember { mutableStateOf<com.shiyin.music.data.stats.ListeningOverview?>(null) }
+    var statsRevision by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val statsDao = com.shiyin.music.data.db.AppDatabase.get(androidx.compose.ui.platform.LocalContext.current).dao()
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        statsDao.playCountFlow().collect { statsRevision++ }
     }
 
-    Column(Modifier.fillMaxSize().background(c.bg)) {
+    LaunchedEffect(statsRevision) {
+        stats = vm.listeningOverview()
+    }
+
+    Column(Modifier.fillMaxSize().background(StatsColors.bg)) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -70,36 +76,19 @@ fun ListeningStatsScreen(vm: MainViewModel) {
             Text("收听统计", style = heading(22), modifier = Modifier.weight(1f))
         }
 
-        val s = stats
-        if (s == null) return@Column
+        val overview = stats ?: return@Column
+        val s = overview.weekly
 
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 156.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            if (s.totalSeconds == 0L) {
-                Text("本周暂无播放记录", style = body(14f, FontWeight.Normal, c.n400), modifier = Modifier.padding(top = 40.dp))
-                return@Column
-            }
-
-            // Total listening time
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surface).padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("本周总听歌时长", style = body(12f, FontWeight.Bold, c.n600).copy(letterSpacing = 1.sp))
-                Spacer(Modifier.height(8.dp))
-                val hours = s.totalSeconds / 3600
-                val mins = (s.totalSeconds % 3600) / 60
-                Text(
-                    if (hours > 0) "${hours} 小时 ${mins} 分钟" else "${mins} 分钟",
-                    style = heading(32).copy(color = c.accent),
-                )
-            }
+            ListeningHeatmap(overview)
+            ListeningDurationCard(overview)
 
             // Top tracks (歌曲最先)
             StatSection("本周最常听的歌曲", s.topTracks) { (mediaId, plays) ->
-                val t = vm.lib().firstOrNull { it.id == mediaId }
+                val t = vm.trackById(mediaId)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (t != null) {
                         com.shiyin.music.ui.components.CoverArt(t, 44.dp)
@@ -152,15 +141,119 @@ fun ListeningStatsScreen(vm: MainViewModel) {
     }
 }
 
+private object StatsColors {
+    val bg = androidx.compose.ui.graphics.Color(0xFFF5E9D3)
+    val card = androidx.compose.ui.graphics.Color(0xFFEADBC0)
+    val text = androidx.compose.ui.graphics.Color(0xFF24201C)
+    val muted = androidx.compose.ui.graphics.Color(0xFF7A6F63)
+    val accent = androidx.compose.ui.graphics.Color(0xFFB86832)
+    val heat = listOf(0xFFE1D2B7, 0xFFFDE3BA, 0xFFFBC77E, 0xFFFAA543, 0xFFF58216).map { androidx.compose.ui.graphics.Color(it) }
+}
+
+fun formatChineseDuration(ms: Long): String {
+    val minutes = ms / 60_000L
+    val hours = minutes / 60L
+    return if (hours > 0) "$hours 小时 ${minutes % 60} 分钟" else "$minutes 分钟"
+}
+
+@Composable
+private fun ListeningHeatmap(overview: com.shiyin.music.data.stats.ListeningOverview) {
+    val year = java.time.LocalDate.now().year
+    val grid = remember(year) { com.shiyin.music.data.stats.yearGrid(year) }
+    val today = remember { java.time.LocalDate.now() }
+    var selected by remember { mutableStateOf(today) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(scroll.maxValue) { if (scroll.maxValue > 0) scroll.scrollTo(scroll.maxValue) }
+    val selectedMs = overview.dailyMs[selected] ?: 0L
+    Column(Modifier.fillMaxWidth()) {
+        Text("$year 年度收听热力图", style = body(14f, FontWeight.Bold, StatsColors.text))
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth()) {
+            // 月份行 21dp + 7 行各 18dp 格 + 4dp 间距，与右侧逐行严格同中线。
+            Column(Modifier.padding(top = 21.dp)) {
+                repeat(7) { row ->
+                    Box(Modifier.height(18.dp).padding(bottom = 0.dp), contentAlignment = Alignment.CenterStart) {
+                        if (row == 0 || row == 2 || row == 4 || row == 6) {
+                            Text(listOf("一", "三", "五", "日")[row / 2], style = body(10f, FontWeight.Medium, StatsColors.muted), modifier = Modifier.width(16.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+            Column(Modifier.horizontalScroll(scroll).weight(1f)) {
+                Box(Modifier.height(21.dp)) {
+                    Row {
+                        var lastMonth = 0
+                        grid.forEach { week ->
+                            val month = week.firstNotNullOfOrNull { date -> date }?.monthValue ?: lastMonth
+                            Box(Modifier.width(22.dp), contentAlignment = Alignment.BottomStart) {
+                                if (month != lastMonth) Text("${month}月", style = body(9f, FontWeight.Normal, StatsColors.muted), maxLines = 1)
+                            }
+                            lastMonth = month
+                        }
+                    }
+                }
+                Row {
+                    grid.forEach { week ->
+                        Column {
+                            week.forEach { date ->
+                                val ms = date?.let { overview.dailyMs[it] } ?: 0L
+                                Box(
+                                    Modifier.padding(bottom = 4.dp, end = 4.dp)
+                                        .size(18.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (date == null) androidx.compose.ui.graphics.Color.Transparent else StatsColors.heat[com.shiyin.music.data.stats.heatLevel(ms)])
+                                        .then(if (date == null) Modifier else Modifier.clickable { selected = date }),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${selected.monthValue}月${selected.dayOfMonth}日 · " + if (selectedMs > 0L) "${selectedMs / 60_000L} 分钟" else "当日未收听",
+                style = body(11f, FontWeight.Medium, StatsColors.muted),
+                modifier = Modifier.weight(1f),
+            )
+            Text("少", style = body(9f, FontWeight.Normal, StatsColors.muted))
+            StatsColors.heat.forEach { color ->
+                Box(Modifier.padding(start = 3.dp).size(9.dp).clip(RoundedCornerShape(2.dp)).background(color))
+            }
+            Text(" 多", style = body(9f, FontWeight.Normal, StatsColors.muted))
+        }
+    }
+}
+
+@Composable
+private fun ListeningDurationCard(overview: com.shiyin.music.data.stats.ListeningOverview) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(StatsColors.card).padding(18.dp)) {
+        Text("收听时长", style = body(13f, FontWeight.Bold, StatsColors.text))
+        Spacer(Modifier.height(18.dp))
+        Text("本周", style = body(11f, FontWeight.Medium, StatsColors.muted), modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text(formatChineseDuration(overview.weekMs), style = heading(28).copy(color = StatsColors.accent), modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp, bottom = 18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("今天" to overview.todayMs, "本月" to overview.monthMs).forEach { (label, ms) ->
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(androidx.compose.ui.graphics.Color(0xFFE1D1B4)).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label, style = body(11f, FontWeight.Medium, StatsColors.muted))
+                    Text(formatChineseDuration(ms), style = body(14f, FontWeight.Bold, StatsColors.text), modifier = Modifier.padding(top = 5.dp), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun <T> StatSection(title: String, items: List<Pair<T, Int>>, row: @Composable (Pair<T, Int>) -> Unit) {
     val c = LocalOrganic.current
     if (items.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
-        Text(title, style = body(13f, FontWeight.ExtraBold, c.text).copy(letterSpacing = 0.5.sp),
+        Text(title, style = body(13f, FontWeight.ExtraBold, StatsColors.text).copy(letterSpacing = 0.5.sp),
             modifier = Modifier.padding(bottom = 8.dp))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface).padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(StatsColors.card).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items.forEach { row(it) }
