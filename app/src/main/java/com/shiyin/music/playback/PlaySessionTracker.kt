@@ -75,16 +75,20 @@ internal class PlaySessionTracker {
         var rowId: Long = 0L, // v1.2.1: 对应 play_event 行的主键 id,由 onTrackStarted 插入后回填。按行 id 定位 markCounted/finalize,避免"按 mediaId 最新行"子查询写错行。
         /** v22: 本 Session 的计数阈值（短曲兜底后可能小于 30s）。 */
         val thresholdMs: Long = COUNT_THRESHOLD_MS,
+        var lastSavedMs: Long = 0L,
     )
 
     /** 当前活跃 Session,null 表示尚未 start(未在播放任何曲目)。 */
     private var current: Session? = null
 
-    /** 累计有效播放跨过 30s 阈值时回调一次(同 Session 只触发一次),参数=(rowId, mediaId)。 */
+    /** 累计有效播放跨过阈值时回调一次；保留给计数语义测试与诊断。 */
     var onCounted: ((Long, Long) -> Unit)? = null
 
-    /** Session 结束时回调,参数=(rowId, mediaId, 累计有效秒数)。 */
+    /** Session 结束时回调；生产历史由 onProgress 持久化，此处保留既有语义。 */
     var onFinalize: ((Long, Long, Int) -> Unit)? = null
+
+    /** 有效 session 的持久化进度。只有达到既有门槛才回调，未达门槛的尝试不产生历史行。 */
+    var onProgress: ((sessionId: Long, mediaId: Long, playedDurationMs: Long, force: Boolean, wallClockMs: Long) -> Unit)? = null
 
     /** v1.2.1: onTrackStarted 插入 play_event 后,把返回的行 id 回填到该 session,
      *  使后续 onCounted/onFinalize 携带正确的行 id 供 DAO 精确定位。 */
@@ -132,6 +136,11 @@ internal class PlaySessionTracker {
                     s.counted = true
                     justCounted = true
                     onCounted?.invoke(s.rowId, s.mediaId)
+                    onProgress?.invoke(s.id, s.mediaId, s.accumMs, true, System.currentTimeMillis())
+                    s.lastSavedMs = s.accumMs
+                } else if (s.counted && s.accumMs - s.lastSavedMs >= 10_000L) {
+                    onProgress?.invoke(s.id, s.mediaId, s.accumMs, false, System.currentTimeMillis())
+                    s.lastSavedMs = s.accumMs
                 }
             }
             // delta 超出 [1, MAX] (seek 大跳/倒退/原位):不累加,仅同步基线
@@ -160,6 +169,7 @@ internal class PlaySessionTracker {
         val s = current ?: return null
         current = null
         val playedSec = (s.accumMs / 1000L).toInt()
+        if (s.counted) onProgress?.invoke(s.id, s.mediaId, s.accumMs, true, System.currentTimeMillis())
         onFinalize?.invoke(s.rowId, s.mediaId, playedSec)
         return s.mediaId to playedSec
     }

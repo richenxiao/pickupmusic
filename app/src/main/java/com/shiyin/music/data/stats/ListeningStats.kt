@@ -2,8 +2,12 @@ package com.shiyin.music.data.stats
 
 import com.shiyin.music.data.Track
 import com.shiyin.music.data.albumKeyOf
+import com.shiyin.music.data.db.ListeningDaySliceEntity
 import com.shiyin.music.data.db.PlayEventEntity
 import com.shiyin.music.data.split.PlayKind
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * v1.3.8: 收听统计的**计算口径**从 ListeningStatsScreen 的 Composable 里抽出来,
@@ -27,6 +31,102 @@ data class WeeklyStats(
     /** mediaId -> 次数 */
     val topTracks: List<Pair<Long, Int>> = emptyList(),
 )
+
+/** 一次 session 的有效自然播放区间，wall clock 仅用于归档，不参与时长计算。 */
+data class ListeningInterval(val startMs: Long, val durationMs: Long)
+
+fun intervalDaySlices(
+    interval: ListeningInterval,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Map<LocalDate, Long> {
+    if (interval.durationMs <= 0L) return emptyMap()
+    val out = LinkedHashMap<LocalDate, Long>()
+    var remaining = interval.durationMs
+    var cursor = interval.startMs
+    while (remaining > 0L) {
+        val date = java.time.Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate()
+        val nextDay = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val amount = minOf(remaining, nextDay - cursor)
+        out[date] = (out[date] ?: 0L) + amount
+        cursor = nextDay
+        remaining -= amount
+    }
+    return out
+}
+
+fun playedMillis(event: PlayEventEntity): Long =
+    if (event.playedDurationMs >= 0L) event.playedDurationMs else event.playedSec.toLong() * 1000L
+
+fun daySlicesForEvent(
+    event: PlayEventEntity,
+    endedAt: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): List<ListeningDaySliceEntity> {
+    val duration = playedMillis(event)
+    return intervalDaySlices(ListeningInterval(endedAt - duration, duration), zone).map { (date, ms) ->
+        ListeningDaySliceEntity(
+            eventId = event.id,
+            dayKey = date.year * 10_000 + date.monthValue * 100 + date.dayOfMonth,
+            playedDurationMs = ms,
+            endedAt = endedAt,
+        )
+    }
+}
+
+data class ListeningOverview(
+    val todayMs: Long = 0L,
+    val weekMs: Long = 0L,
+    val monthMs: Long = 0L,
+    val dailyMs: Map<LocalDate, Long> = emptyMap(),
+    val weekly: WeeklyStats = WeeklyStats(),
+)
+
+data class TrackListeningHistory(
+    val firstListenedAt: Long? = null,
+    val playCount: Int = 0,
+    val totalDurationMs: Long = 0L,
+    val dailyMs: Map<Int, Long> = emptyMap(),
+)
+
+fun heatLevel(durationMs: Long): Int = when {
+    durationMs <= 0L -> 0
+    durationMs < 30L * 60_000L -> 1
+    durationMs < 60L * 60_000L -> 2
+    durationMs < 120L * 60_000L -> 3
+    else -> 4
+}
+
+fun yearGrid(year: Int): List<List<LocalDate?>> {
+    val first = LocalDate.of(year, 1, 1)
+    val start = first.minusDays(((first.dayOfWeek.value + 6) % 7).toLong())
+    val end = LocalDate.of(year + 1, 1, 1)
+    val weeks = ((java.time.Duration.between(start.atStartOfDay(), end.atStartOfDay()).toDays() + 6) / 7).toInt()
+    return List(weeks) { week -> List(7) { day -> start.plusDays((week * 7 + day).toLong()).takeIf { it.year == year } } }
+}
+
+fun buildListeningOverview(
+    slices: List<ListeningDaySliceEntity>,
+    weekEvents: List<PlayEventEntity>,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    lib: List<Track>,
+    trackById: (Long) -> Track?,
+    isInterlude: (Track) -> Boolean,
+    albumTypeFor: (Long) -> String?,
+): ListeningOverview {
+    val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val weekStart = today.minusDays(((today.dayOfWeek.value + 6) % 7).toLong())
+    val monthStart = today.withDayOfMonth(1)
+    val daily = slices.groupBy { LocalDate.of(it.dayKey / 10_000, it.dayKey / 100 % 100, it.dayKey % 100) }
+        .mapValues { it.value.sumOf(ListeningDaySliceEntity::playedDurationMs) }
+    return ListeningOverview(
+        todayMs = daily[today] ?: 0L,
+        weekMs = daily.filterKeys { !it.isBefore(weekStart) && !it.isAfter(today) }.values.sum(),
+        monthMs = daily.filterKeys { !it.isBefore(monthStart) && !it.isAfter(today) }.values.sum(),
+        dailyMs = daily,
+        weekly = computeWeeklyStats(weekEvents, lib, trackById, isInterlude, albumTypeFor),
+    )
+}
 
 /**
  * 本周起点(周一 00:00)。
@@ -72,7 +172,7 @@ fun computeWeeklyStats(
 ): WeeklyStats {
     if (events.isEmpty()) return WeeklyStats()
 
-    val totalSec = events.sumOf { it.playedSec.toLong() }
+    val totalSec = events.sumOf { if (it.playedDurationMs >= 0L) it.playedDurationMs / 1000L else it.playedSec.toLong() }
     // v5.2 #52: 专辑按"循环次数"计——累计原始完成播放数,最后 ÷ 该专辑曲目数(整除
     // 向下取整)。听完一整张 10 曲专辑 = 10 次播放 ÷ 10 = 1 次(而非 10 次)。
     // v5.2 #64: 排除单曲(Single)——只有1首且标注单曲的合集不算专辑。

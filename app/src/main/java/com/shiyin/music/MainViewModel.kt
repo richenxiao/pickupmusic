@@ -1093,8 +1093,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settingsOpen = true
     }
     // v4: standalone sidebar pages
+    private val listeningHistoryStore by lazy {
+        com.shiyin.music.data.stats.ListeningHistoryStore(com.shiyin.music.data.db.AppDatabase.get(getApplication()))
+    }
     var recentOpen by mutableStateOf(false)
     var statsOpen by mutableStateOf(false)
+    var trackInfoOpen by mutableStateOf(false)
     var updatesOpen by mutableStateOf(false)
     var libChip by mutableStateOf<String?>(null)
     var libViewGrid by mutableStateOf(false)
@@ -2792,6 +2796,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dao.albumInfoOverrideFlow().collect { l -> albumInfoOverrides = l.associateBy { it.albumId } } }
         viewModelScope.launch { dao.trackInfoOverrideFlow().collect { l -> trackInfoOverrides = l.associateBy { it.mediaId } } }
         viewModelScope.launch { dao.trackAlbumMoveFlow().collect { l -> trackAlbumMoves = l.associate { it.mediaId to it.albumId } } }
+        appScope.launch(Dispatchers.IO) {
+            listeningHistoryStore.rebuildMissingDaySlices()
+            dao.clearPlaySessionRefs()
+        }
         // v22: 专辑整轨拆分为单曲 —— 方案 + 拆分曲目。lib() 的输入表里记的是这两份
         // 集合的对象引用（见 libInputsChanged 上方说明），拆分内容一变缓存立即失效。
         viewModelScope.launch {
@@ -2855,7 +2863,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // v22: 拆分单曲的播放引擎桥 —— 队列构造时把方案写进 MediaItem.extras，
         // 边界切歌与通知栏切歌都靠它（播放服务进程也能独立读，无需回调 VM）。
         player.planProvider = { t -> splitCarryFor(t) }
-        player.connect(app, { id, sid -> onTrackStarted(id, sid) }, { rowId, id -> onPlayCounted(rowId, id) }, { rowId, id, sec -> onPlayFinalized(rowId, id, sec) })
+        player.connect(
+            app,
+            { id, sid -> onTrackStarted(id, sid) },
+            onPlayProgress = { sid, id, ms, _, now -> onPlayProgress(sid, id, ms, now) },
+        )
     }
 
     private var permGranted = false
@@ -3708,6 +3720,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 trackById = { trackById(it) },
                 isInterlude = { isInterlude(it) },
                 albumTypeFor = { albumTypeFor(it) },
+            )
+        }
+
+    suspend fun listeningOverview(
+        year: Int = java.time.LocalDate.now().year,
+        now: Long = System.currentTimeMillis(),
+    ): com.shiyin.music.data.stats.ListeningOverview = withContext(Dispatchers.IO) {
+        lib()
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val weekStart = today.minusDays(((today.dayOfWeek.value + 6) % 7).toLong())
+        val from = weekStart.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+        com.shiyin.music.data.stats.buildListeningOverview(
+            slices = dao.listeningDaySlices(year * 10_000 + 101, (year + 1) * 10_000 + 101),
+            weekEvents = dao.completedPlayEventsBetween(from, to),
+            now = now,
+            zone = zone,
+            lib = lib(),
+            trackById = { trackById(it) },
+            isInterlude = { isInterlude(it) },
+            albumTypeFor = { albumTypeFor(it) },
+        )
+    }
+
+    suspend fun trackListeningHistory(trackId: Long): com.shiyin.music.data.stats.TrackListeningHistory =
+        withContext(Dispatchers.IO) {
+            val events = dao.completedTrackEvents().filter { it.mediaId == trackId }
+            com.shiyin.music.data.stats.TrackListeningHistory(
+                firstListenedAt = events.minOfOrNull { it.playedAt },
+                playCount = events.size,
+                totalDurationMs = events.sumOf { com.shiyin.music.data.stats.playedMillis(it) },
+                dailyMs = dao.trackListeningDaySlices(trackId).groupBy { it.dayKey }
+                    .mapValues { it.value.sumOf { slice -> slice.playedDurationMs } },
             )
         }
 
@@ -6142,6 +6188,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── playback actions ───────────────────────────────────────────────────
     private fun onTrackStarted(id: Long, sessionId: Long) {
+        // 只登记尝试，不写数据库；达 PlaySessionTracker 有效门槛才创建永久记录。
+        listeningHistoryStore.start(sessionId, id)
         lyState = LyState.Idle
         // v1.5.0 伴唱 §8：切歌复位到原调。按 track id 判定「真的换曲了」，
         // 单曲循环重播同一首不会把用户刚调好的 Key 清掉。
@@ -6185,31 +6233,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.setPlaybackSpeed(playbackSpeed, retroSpeedMode)
         player.setKeyShift(keyShift)
         appScope.launch { settingsStore.pushRecent(id) }
-        // v1.2.1: 计数口径"累计满 30s"。插一条 completed=0 的 play_event,拿回行 id 回填到
-        // session,使后续 markCounted/finalize 按主键 id 精确定位(不靠"mediaId 最新行"子查询,
-        // 避免同 mediaId 切歌/单曲循环并发 insertPlayEvent 时写错行)。用 appScope:Activity 销毁后
-        // player 仍在后台播,DB 写不能随 viewModelScope 死。
-        appScope.launch(Dispatchers.IO) {
-            try {
-                val t = trackById(id) ?: return@launch
-                // v22: 两套统计口径的隔离位。「完整专辑」容器 → kind='album'
-                // （只计入专辑播放次数）；拆分单曲与普通歌曲 → kind='track'。
-                // 两条口径的 mediaId 值域也不相交，双重保证不混淆、不重复计数。
-                val kind = if (isAlbumContainer(id))
-                    com.shiyin.music.data.split.PlayKind.ALBUM
-                else com.shiyin.music.data.split.PlayKind.TRACK
-                val rowId = dao.insertPlayEvent(
-                    com.shiyin.music.data.db.PlayEventEntity(
-                        mediaId = id,
-                        playedAt = System.currentTimeMillis(),
-                        durationSec = (t.durationMs / 1000).toInt(),
-                        completed = false,
-                        kind = kind,
-                    )
-                )
-                player.setSessionRowId(sessionId, rowId)
-            } catch (_: Exception) { }
-        }
+        // 有效历史由 PlaySessionTracker.onProgress 在达门槛后写入；未满门槛的尝试不持久化。
         // v2.0: push album art to the system MediaSession (notification pill,
         // lock screen, quick-settings media control). Uses setArtworkData
         // (bitmap bytes) because the system MediaController can't read
@@ -6257,26 +6281,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** v1.2.1: 累计有效播放满 30 秒时由 PlayerController 触发——把该次 play_event
-     *  计为一次有效播放(completed=1)。这是热度排序/收听统计的唯一计数口径,
-     *  误触/跳过(<30s)永远到不了这里,不会污染数据。 */
-    private fun onPlayCounted(rowId: Long, id: Long) {
-        appScope.launch(Dispatchers.IO) {
-            try { dao.markPlayCounted(rowId) } catch (_: Exception) { }
-        }
-    }
-
-    /** v1.2.1: 切歌/播完时由 PlayerController 触发,回传该次播放的累计有效秒数——
-     *  写入 play_event.playedSec(按主键 [rowId] 定位),供 收听统计 总时长准确求和。
-     *  用 appScope:onCleared 时 viewModelScope 已 cancel,改 appScope 才能让退出 flush 真正落库。
-     *  顺带 trim 掉 90 天前的事件(最近播放只看近 3 个月)。 */
-    private fun onPlayFinalized(rowId: Long, id: Long, playedSec: Int) {
+    /** 有效 session 的增量保存：次数一条，时长可持续更新，跨天只拆日片段。 */
+    private fun onPlayProgress(sessionId: Long, id: Long, playedDurationMs: Long, wallClockMs: Long) {
         appScope.launch(Dispatchers.IO) {
             try {
-                dao.finalizePlayEvent(rowId, playedSec)
-                val cutoff = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
-                dao.trimPlayEventsBefore(cutoff)
-            } catch (_: Exception) { }
+                lib()
+                val t = trackById(id) ?: return@launch
+                val kind = if (isAlbumContainer(id))
+                    com.shiyin.music.data.split.PlayKind.ALBUM
+                else com.shiyin.music.data.split.PlayKind.TRACK
+                listeningHistoryStore.saveProgress(
+                    sessionId = sessionId,
+                    trackId = id,
+                    playedDurationMs = playedDurationMs,
+                    durationSec = (t.durationMs / 1000).toInt(),
+                    albumId = t.albumId,
+                    kind = kind,
+                    now = wallClockMs,
+                )
+            } catch (e: Exception) {
+                android.util.Log.w("ListeningHistory", "保存有效收听失败", e)
+            }
         }
     }
 
@@ -8351,6 +8376,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun importBackup(json: String): String = withContext(Dispatchers.IO) {
         val (pathToId, nameToAlbum) = reverseLookupMaps()
         val stats = backupManager.importWithRemap(json, pathToId, nameToAlbum)
+        listeningHistoryStore.rebuildMissingDaySlices()
         // 导入后刷新内存态，让 UI 立即反映新数据
         if (!firstScanDone) { /* 未扫完不重载 */ }
         else { rescanSilently() }

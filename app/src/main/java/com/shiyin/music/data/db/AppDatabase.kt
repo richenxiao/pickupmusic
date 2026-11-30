@@ -302,7 +302,10 @@ data class PlayEventEntity(
     val mediaId: Long,
     val playedAt: Long,    // epoch millis (System.currentTimeMillis)
     val durationSec: Int,  // track total duration at play time (kept for 最近播放 时长显示)
-    val playedSec: Int = 0, // v1.2.1: actual accumulated effective play time (pause/resume sums, seeks excluded); feeds 收听统计 总时长
+    val playedSec: Int = 0, // legacy seconds; new writes use playedDurationMs.
+    @ColumnInfo(defaultValue = "-1") val playedDurationMs: Long = -1L,
+    @ColumnInfo(defaultValue = "0") val startedAt: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val albumId: Long = 0L,
     val completed: Boolean = false,  // v1.2.1: true when accumulated play time reached 30s (a counted play)
     // ── v22: 两套统计口径的数据层隔离位（专辑整轨拆分为单曲）─────────────
     // "track" = 单曲播放会话（含拆分单曲，mediaId 是真实 id 或合成 id）
@@ -311,6 +314,26 @@ data class PlayEventEntity(
     // 完整专辑播放只计入专辑播放次数，绝不产生任何单曲事件 —— 由 kind + 不相交的
     // id 值域双重保证（见 SplitIds）。
     val kind: String = PlayKind.TRACK,
+)
+
+/** 有效播放落在某个本地自然日的时长片段。不是播放次数，不能与 play_event 相加。 */
+@Entity(
+    tableName = "listening_day_slice",
+    primaryKeys = ["eventId", "dayKey"],
+    indices = [Index(value = ["dayKey"])],
+)
+data class ListeningDaySliceEntity(
+    val eventId: Long,
+    val dayKey: Int, // yyyyMMdd, computed with the device's local time zone
+    @ColumnInfo(defaultValue = "0") val playedDurationMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val endedAt: Long = 0L,
+)
+
+/** 应用内 session id → 已落库事件；进程内异步写不依赖"最新一行"猜测。 */
+@Entity(tableName = "play_session_ref")
+data class PlaySessionRefEntity(
+    @PrimaryKey val sessionKey: String,
+    val eventId: Long,
 )
 
 // ── v22: 专辑整轨拆分为单曲 ─────────────────────────────────────────────────
@@ -820,8 +843,8 @@ interface ShiyinDao {
 
     /** Recent play events, newest first, capped so the 最近播放 feed never
      *  grows unbounded — the UI only shows the last 3 months anyway. */
-    @Query("SELECT * FROM play_event ORDER BY playedAt DESC LIMIT :limit")
-    suspend fun recentPlayEvents(limit: Int): List<PlayEventEntity>
+    @Query("SELECT * FROM play_event WHERE completed = 1 AND playedAt >= :cutoff ORDER BY playedAt DESC LIMIT :limit")
+    suspend fun recentPlayEvents(limit: Int, cutoff: Long = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000): List<PlayEventEntity>
 
     /** All play events within [from..to] (epoch millis, inclusive) for weekly aggregation. */
     @Query("SELECT * FROM play_event WHERE playedAt >= :from AND playedAt <= :to ORDER BY playedAt ASC")
@@ -839,14 +862,45 @@ interface ShiyinDao {
     suspend fun markPlayCounted(rowId: Long)
 
     /** v1.2.1: 切歌/播完时回填该次 play_event(按主键 [rowId])的 playedSec。按行 id 定位,无竞态写错行。 */
-    @Query("UPDATE play_event SET playedSec = :playedSec WHERE id = :rowId")
-    suspend fun finalizePlayEvent(rowId: Long, playedSec: Int)
+    @Query("UPDATE play_event SET playedSec = :playedSec, playedDurationMs = :playedDurationMs WHERE id = :rowId")
+    suspend fun finalizePlayEvent(rowId: Long, playedSec: Int, playedDurationMs: Long = playedSec.toLong() * 1000L)
 
-    /** Trim play events older than [cutoff] — the 最近播放 page only shows
-     *  the last 3 months, so anything older is dead data and is physically
-     *  deleted here (see requirement: cleanup is acceptable, no archive needed). */
-    @Query("DELETE FROM play_event WHERE playedAt < :cutoff")
-    suspend fun trimPlayEventsBefore(cutoff: Long)
+    @Query("SELECT * FROM play_event WHERE completed = 1 AND kind = 'track'")
+    suspend fun completedTrackEvents(): List<PlayEventEntity>
+
+    @Query("SELECT * FROM play_event WHERE id = :rowId")
+    suspend fun playEvent(rowId: Long): PlayEventEntity?
+
+    @Query("SELECT * FROM listening_day_slice WHERE dayKey >= :fromKey AND dayKey < :toKey")
+    suspend fun listeningDaySlices(fromKey: Int, toKey: Int): List<ListeningDaySliceEntity>
+
+    @Query("SELECT * FROM listening_day_slice WHERE eventId = :eventId")
+    suspend fun listeningDaySlicesForEvent(eventId: Long): List<ListeningDaySliceEntity>
+
+    @Query("SELECT s.* FROM listening_day_slice s INNER JOIN play_event e ON e.id=s.eventId WHERE e.mediaId=:trackId AND e.kind='track'")
+    suspend fun trackListeningDaySlices(trackId: Long): List<ListeningDaySliceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveListeningDaySlices(list: List<ListeningDaySliceEntity>)
+
+    @Query("""INSERT INTO listening_day_slice(eventId,dayKey,playedDurationMs,endedAt)
+        VALUES(:eventId,:dayKey,:playedDurationMs,:endedAt)
+        ON CONFLICT(eventId,dayKey) DO UPDATE SET
+        playedDurationMs=playedDurationMs+:playedDurationMs, endedAt=:endedAt""")
+    suspend fun addListeningDaySlice(eventId: Long, dayKey: Int, playedDurationMs: Long, endedAt: Long)
+
+    suspend fun addListeningDaySlices(list: List<ListeningDaySliceEntity>) {
+        list.forEach { addListeningDaySlice(it.eventId, it.dayKey, it.playedDurationMs, it.endedAt) }
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun bindPlaySession(ref: PlaySessionRefEntity): Long
+
+    @Query("SELECT * FROM play_session_ref WHERE sessionKey = :sessionKey")
+    suspend fun playSessionRef(sessionKey: String): PlaySessionRefEntity?
+
+    @Query("DELETE FROM play_session_ref")
+    suspend fun clearPlaySessionRefs()
 
     // ── v4: 你的更新 (new_album unread reminders) ──────────────────────────
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -1194,8 +1248,10 @@ data class PlayEventKey(val mediaId: Long, val playedAt: Long)
         AgentConversationEntity::class,
         // v1.3.10: Agent 长期记忆（数据层 + FTS4 检索表）
         AgentMemoryEntity::class, AgentMemoryFtsEntity::class,
+        // 有效历史：永久保留 + 跨自然日切片，播放次数仍只由 play_event 计数。
+        ListeningDaySliceEntity::class, PlaySessionRefEntity::class,
     ],
-    version = 26,
+    version = 27,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -1664,9 +1720,51 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 有效历史长期保留：真实毫秒 + 跨日切片。缺秒数的旧记录不补造时长。 */
+        private val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE play_event ADD COLUMN playedDurationMs INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE play_event ADD COLUMN startedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE play_event ADD COLUMN albumId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE play_event SET playedDurationMs=playedSec*1000 WHERE playedSec>0")
+                db.execSQL("UPDATE play_event SET startedAt=playedAt")
+                // 保留旧尝试用于兼容备份；新统计与回看只读 completed=1。
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS listening_day_slice (
+                        eventId INTEGER NOT NULL,
+                        dayKey INTEGER NOT NULL,
+                        playedDurationMs INTEGER NOT NULL DEFAULT 0,
+                        endedAt INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(eventId, dayKey)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_listening_day_slice_dayKey ON listening_day_slice(dayKey)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS play_session_ref (sessionKey TEXT NOT NULL PRIMARY KEY, eventId INTEGER NOT NULL)")
+                val zone = java.util.TimeZone.getDefault()
+                db.query("SELECT id,playedAt,playedDurationMs FROM play_event WHERE completed=1 AND playedDurationMs>0").use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val endedAt = c.getLong(1)
+                        val duration = c.getLong(2)
+                        val intervals = com.shiyin.music.data.stats.intervalDaySlices(
+                            com.shiyin.music.data.stats.ListeningInterval(endedAt - duration, duration),
+                            zone.toZoneId(),
+                        )
+                        for ((date, ms) in intervals) {
+                            val key = date.year * 10_000 + date.monthValue * 100 + date.dayOfMonth
+                            db.execSQL(
+                                "INSERT OR REPLACE INTO listening_day_slice(eventId,dayKey,playedDurationMs,endedAt) VALUES(?,?,?,?)",
+                                arrayOf(id, key, ms, endedAt),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "shiyin.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27)
                 // 不使用 fallbackToDestructiveMigration：迁移失败时宁可崩溃也不要删全库。
                 // 之前该选项导致迁移异常时删除所有用户数据（排序、专辑名、播放历史等）。
                 .addCallback(object : Callback() {

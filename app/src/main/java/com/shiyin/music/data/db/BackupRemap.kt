@@ -107,13 +107,23 @@ object BackupRemap {
                 // ── mediaId 字段 ──
                 val mediaEl = obj.get("mediaId")?.takeIf { !it.isJsonNull }
                 if (mediaEl != null) {
-                    val nw = mediaMap[mediaEl.asLong]
-                    if (nw == null) {
-                        drop = true
-                        tracksDropped++
-                    } else {
-                        obj.addProperty("mediaId", nw)
+                    val oldId = mediaEl.asLong
+                    // 拆分曲目的合成 id 不是 MediaStore id，不能按物理路径错改。
+                    if (com.shiyin.music.data.split.SplitIds.isSplitTrackId(oldId)) {
                         tracksRemapped++
+                    } else {
+                        val physicalId = if (com.shiyin.music.data.split.SplitIds.isContainerId(oldId))
+                            com.shiyin.music.data.split.SplitIds.sourceMediaIdOf(oldId) else oldId
+                        val mapped = mediaMap[physicalId]
+                        val nw = if (com.shiyin.music.data.split.SplitIds.isContainerId(oldId))
+                            mapped?.let(com.shiyin.music.data.split.SplitIds::containerId) else mapped
+                        if (nw == null) {
+                            drop = true
+                            tracksDropped++
+                        } else {
+                            obj.addProperty("mediaId", nw)
+                            tracksRemapped++
+                        }
                     }
                 }
 

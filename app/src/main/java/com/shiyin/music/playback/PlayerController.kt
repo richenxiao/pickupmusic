@@ -90,6 +90,7 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     private val playTracker = PlaySessionTracker().apply {
         onCounted = { rowId, id -> onPlayCounted?.invoke(rowId, id) }
         onFinalize = { rowId, id, sec -> onPlayFinalized?.invoke(rowId, id, sec) }
+        onProgress = { sid, id, ms, force, now -> onPlayProgress?.invoke(sid, id, ms, force, now) }
     }
     /** v1.2.1: syncFromPlayer 重连恢复分支只在冷启动首次跑一次,防 STATE_ENDED 后误开幽灵 session。 */
     private var trackerInitialized = false
@@ -97,16 +98,20 @@ class PlayerController(context: Context, private val scope: CoroutineScope) {
     private var onPlayCounted: ((Long, Long) -> Unit)? = null
     /** v1.2.1: 切歌/播完时触发,参数=(行 id, mediaId, 累计有效秒数)。 */
     private var onPlayFinalized: ((Long, Long, Int) -> Unit)? = null
+    /** 仅达有效门槛后的进度；sessionId 在 VM 中映射成 UUID。 */
+    private var onPlayProgress: ((Long, Long, Long, Boolean, Long) -> Unit)? = null
 
     fun connect(
         context: Context,
         onStarted: (Long, Long) -> Unit,
         onPlayCounted: ((Long, Long) -> Unit)? = null,
         onPlayFinalized: ((Long, Long, Int) -> Unit)? = null,
+        onPlayProgress: ((Long, Long, Long, Boolean, Long) -> Unit)? = null,
     ) {
         onTrackStarted = onStarted
         this.onPlayCounted = onPlayCounted
         this.onPlayFinalized = onPlayFinalized
+        this.onPlayProgress = onPlayProgress
         if (controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
