@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -2258,6 +2260,7 @@ private fun FuriganaManageScreen(vm: MainViewModel, scrollStates: MutableMap<Str
 // ── v1.3.x 播放设置子页(分组定稿)────────────────────────────
 // 六项:无缝播放(从设置主页搬来)/音量均衡/单声道音频/允许与其他应用同时播放/均衡器。
 // 均衡器是 5 段 EQ 开关;具体曲线走系统 Equalizer(需要播放器持有 audioSessionId)。
+@kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<String, ScrollState>) {
     val c = LocalOrganic.current
@@ -2301,7 +2304,7 @@ private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<Strin
                 OrganicSwitch(vm.allowConcurrentPlayback) { vm.setAllowConcurrentPlayback(!vm.allowConcurrentPlayback) }
             }
             CardEntryRow(
-                Lucide.Sliders, c.n700, "播放页底部快捷按钮", null,
+                Lucide.LayoutGrid, c.n700, "播放页底部快捷按钮", null,
                 divider = true,
             ) { shortcutConfigOpen = true }
             PlayerShortcutPreview(vm)
@@ -2324,14 +2327,17 @@ private fun PlaySettingsScreen(vm: MainViewModel, scrollStates: MutableMap<Strin
     if (shortcutConfigOpen) PlayerShortcutConfigDialog(vm) { shortcutConfigOpen = false }
 }
 
-/** 设置页实时预览：固定左右按钮 + 有序自选按钮，同一行且图标样式完全一致。 */
+/** 设置页实时预览：暖色面板里嵌一条迷你播放页底栏。 */
 @Composable
 private fun PlayerShortcutPreview(vm: MainViewModel) {
     val c = LocalOrganic.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val stepPx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val itemPx = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+    var rowWidth by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var dragId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var dragOffset by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val slotStep = { count: Int -> if (count <= 1) 0f else (rowWidth - itemPx) / (count - 1) }
 
     @Composable
     fun fixedIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -2340,105 +2346,150 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
         }
     }
 
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+    androidx.compose.foundation.lazy.LazyRow(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(androidx.compose.ui.graphics.Color(0xFFF7EFE0))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .onSizeChanged { rowWidth = it.width },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
+        userScrollEnabled = false,
     ) {
-        fixedIcon(Lucide.Speaker)
-        vm.playerShortcuts.forEach { action ->
-            androidx.compose.runtime.key(action.id) {
-                Box(
-                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                        .pointerInput(vm.playerShortcuts) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    dragId = action.id
+        item(key = "fixed-left") { fixedIcon(Lucide.Speaker) }
+        items(vm.playerShortcuts, key = { it.id }) { action ->
+            val isDragging = action.id == dragId
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .then(if (isDragging) Modifier else Modifier.animateItem(
+                        placementSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                        ),
+                    ))
+                    .pointerInput(vm.playerShortcuts) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                dragId = action.id
+                                dragOffset = 0f
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragOffset += amount.x
+                                val list = vm.playerShortcuts
+                                val idx = list.indexOf(action)
+                                if (idx < 0) return@detectDragGesturesAfterLongPress
+                                val step = slotStep(list.size)
+                                if (step <= 0f) return@detectDragGesturesAfterLongPress
+                                if (dragOffset > step * .55f && idx < list.lastIndex) {
+                                    val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
+                                    vm.updatePlayerShortcuts(next)
+                                    dragOffset -= step
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                } else if (dragOffset < -step * .55f && idx > 0) {
+                                    val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
+                                    vm.updatePlayerShortcuts(next)
+                                    dragOffset += step
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onDragEnd = {
+                                val residual = dragOffset
+                                scope.launch {
+                                    androidx.compose.animation.core.Animatable(residual).animateTo(
+                                        0f,
+                                        androidx.compose.animation.core.spring(
+                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                        ),
+                                    ) { dragOffset = value }
                                     dragOffset = 0f
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragOffset += amount.x
-                                    val list = vm.playerShortcuts
-                                    val idx = list.indexOf(action)
-                                    if (idx < 0) return@detectDragGesturesAfterLongPress
-                                    if (dragOffset > stepPx * .5f && idx < list.lastIndex) {
-                                        val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
-                                        vm.updatePlayerShortcuts(next)
-                                        dragOffset -= stepPx
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    } else if (dragOffset < -stepPx * .5f && idx > 0) {
-                                        val next = list.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
-                                        vm.updatePlayerShortcuts(next)
-                                        dragOffset += stepPx
-                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    }
-                                },
-                                onDragEnd = { dragId = null; dragOffset = 0f },
-                                onDragCancel = { dragId = null; dragOffset = 0f },
-                            )
-                        }
-                        .graphicsLayer {
-                            val dragging = action.id == dragId
-                            scaleX = if (dragging) 1.15f else if (dragId != null) .94f else 1f
-                            scaleY = scaleX
-                            translationX = if (dragging) dragOffset else 0f
-                            alpha = if (dragId != null && !dragging) .65f else 1f
-                        }
-                        .zIndex(if (action.id == dragId) 2f else 0f),
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(action.icon, 19.dp, c.n600) }
-            }
+                                    dragId = null
+                                }
+                            },
+                            onDragCancel = {
+                                val residual = dragOffset
+                                scope.launch {
+                                    androidx.compose.animation.core.Animatable(residual).animateTo(
+                                        0f,
+                                        androidx.compose.animation.core.spring(
+                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                        ),
+                                    ) { dragOffset = value }
+                                    dragOffset = 0f
+                                    dragId = null
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer {
+                        val dragging = action.id == dragId
+                        scaleX = if (dragging) 1.15f else if (dragId != null) .94f else 1f
+                        scaleY = scaleX
+                        translationX = if (dragging) dragOffset else 0f
+                        alpha = if (dragId != null && !dragging) .65f else 1f
+                        shadowElevation = if (dragging) 6.dp.toPx() else 0f
+                    }
+                    .zIndex(if (isDragging) 2f else 0f),
+                contentAlignment = Alignment.Center,
+            ) { OIcon(action.icon, 19.dp, c.n600) }
         }
-        fixedIcon(Lucide.ListQueue)
+        item(key = "fixed-right") { fixedIcon(Lucide.ListQueue) }
     }
 }
 
+@androidx.compose.material3.ExperimentalMaterial3Api
+@kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerShortcutConfigDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     val c = LocalOrganic.current
     val selected = vm.playerShortcuts
-    androidx.compose.material3.AlertDialog(
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("播放页底部快捷按钮", style = body(17f, FontWeight.ExtraBold, c.text)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                com.shiyin.music.ui.PlayerShortcutAction.entries.forEach { action ->
-                    if (action == com.shiyin.music.ui.PlayerShortcutAction.KARAOKE && !vm.karaokeEnabled) return@forEach
-                    val on = action in selected
-                    val canToggle = on || selected.size < 4
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = canToggle) {
-                                val next = if (on) selected - action else selected + action
-                                vm.updatePlayerShortcuts(next)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OIcon(action.icon, 19.dp, if (canToggle) c.n700 else c.n400)
-                        Text(
-                            action.label,
-                            style = body(14f, FontWeight.Medium, if (canToggle) c.text else c.n400),
-                            modifier = Modifier.weight(1f).padding(start = 12.dp),
-                        )
-                        androidx.compose.material3.Checkbox(
-                            checked = on,
-                            enabled = canToggle && !(on && selected.size == 1),
-                            onCheckedChange = null,
-                        )
-                    }
+        sheetState = sheetState,
+        dragHandle = null,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) },
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(c.n400))
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("播放页底部快捷按钮", style = body(17f, FontWeight.ExtraBold, c.text), modifier = Modifier.weight(1f))
+                Text("完成", style = body(14f, FontWeight.SemiBold, c.a700), modifier = Modifier.clickable { onDismiss() }.padding(6.dp))
+            }
+            com.shiyin.music.ui.PlayerShortcutAction.entries.forEach { action ->
+                if (action == com.shiyin.music.ui.PlayerShortcutAction.KARAOKE && !vm.karaokeEnabled) return@forEach
+                val on = action in selected
+                val canToggle = on || selected.size < 4
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = canToggle) {
+                            val next = if (on) selected - action else selected + action
+                            vm.updatePlayerShortcuts(next)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OIcon(action.icon, 19.dp, if (canToggle) c.n700 else c.n400)
+                    Text(
+                        action.label,
+                        style = body(14f, FontWeight.Medium, if (canToggle) c.text else c.n400),
+                        modifier = Modifier.weight(1f).padding(start = 12.dp),
+                    )
+                    Box(
+                        Modifier.size(22.dp).clip(RoundedCornerShape(7.dp))
+                            .border(1.5.dp, if (on) c.a700 else c.n400.copy(alpha = .55f), RoundedCornerShape(7.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) { if (on) OIcon(Lucide.CheckSmall, 15.dp, c.a700) }
                 }
             }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) {
-                Text("完成", style = body(14f, FontWeight.SemiBold, c.a700))
-            }
-        },
-        containerColor = c.surface,
-    )
+            Box(Modifier.height(6.dp))
+        }
+    }
 }
 
 // ── v1.5.0 设置 · 播放 · 伴唱（2026-10-17 需求要求出"正式版"）─────────────────

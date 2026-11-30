@@ -3035,7 +3035,7 @@ internal fun ArtistDetail(
             val first = info.visibleItemsInfo.firstOrNull()
             when {
                 first != null && first.index == 0 ->
-                    artistScrolledPx(first.offset, info.beforeContentPadding)
+                    (-first.offset.toFloat()).coerceAtLeast(0f)
                 listState.firstVisibleItemIndex > 0 -> heroMaxPx
                 else -> 0f
             }

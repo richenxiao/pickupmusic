@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -53,12 +54,26 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var history by remember(track.id) { mutableStateOf(TrackListeningHistory()) }
     var technical by remember(track.id) { mutableStateOf(AudioTechnicalInfo()) }
+    var bpm by remember(track.id) { mutableStateOf<Int?>(null) }
+    var bpmLoading by remember(track.id) { mutableStateOf(false) }
     LaunchedEffect(track.id) {
         history = vm.trackListeningHistory(track.id)
         technical = AudioTechnicalInfoReader.read(context, track)
+        val tagged = technical.bpm
+        if (tagged != null) {
+            bpm = tagged
+        } else {
+            bpm = com.shiyin.music.data.audio.BpmEstimator.cached(context, com.shiyin.music.data.audio.BpmEstimator.cacheKey(track))
+            if (bpm == null) {
+                bpmLoading = true
+                bpm = com.shiyin.music.data.audio.BpmEstimator.estimate(context, track)
+                bpmLoading = false
+            }
+        }
     }
     Column(
         Modifier.fillMaxWidth()
+            .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp),
@@ -101,7 +116,11 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track) {
             InfoRow("艺人", track.artist)
             InfoRow("专辑", track.album)
             InfoRow("发行", vm.albumDateOf(track.albumId).takeIf { it.isNotBlank() }?.substringBefore('T') ?: "-")
-            technical.bpm?.let { InfoRow("BPM", it.toString()) }
+            InfoRow("BPM", when {
+                bpm != null -> "$bpm BPM"
+                bpmLoading -> "测算中..."
+                else -> "—"
+            })
             InfoRow("时长", com.shiyin.music.data.formatDuration(track.durationMs / 1000L))
             Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
                 Text("音质：", style = body(13f, FontWeight.Normal, c.n600), modifier = Modifier.padding(top = 4.dp).padding(end = 14.dp))
