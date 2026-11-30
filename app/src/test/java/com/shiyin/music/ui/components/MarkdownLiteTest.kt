@@ -42,9 +42,45 @@ class MarkdownLiteTest {
     }
 
     @Test
-    fun `代码围栏里的内容不参与块级解析`() {
-        val blocks = MarkdownLite.parse("```\n## 这不是标题\n```")
-        assertTrue(blocks.isEmpty())
+    fun `代码围栏里的内容必须作为代码块保留`() {
+        val blocks = MarkdownLite.parse("歌词正文如下：\n```\n[00:01.00]第一句\n[00:02.00]第二句\n```\n说明")
+        assertEquals(3, blocks.size)
+        assertTrue(blocks[1] is MarkdownLite.Block.Code)
+        assertEquals(
+            "[00:01.00]第一句\n[00:02.00]第二句",
+            (blocks[1] as MarkdownLite.Block.Code).text,
+        )
+    }
+
+    @Test
+    fun `流式吐字时未闭合代码围栏也不吞掉已有内容`() {
+        val blocks = MarkdownLite.parse("```\n[00:01.00]第一句")
+        assertEquals(listOf(MarkdownLite.Block.Code("[00:01.00]第一句")), blocks)
+    }
+
+    @Test
+    fun `流式歌词显示已到行数而不是半个 LRC 时间戳来回闪变`() {
+        val partial = MarkdownLite.parse("歌词如下\n```lrc\n[00:01")
+        assertTrue(partial.none { it is MarkdownLite.Block.Code })
+        val lineComplete = MarkdownLite.parse("歌词如下\n```lrc\n[00:01.00]第一句\n[00:02")
+        assertEquals(listOf("歌词如下"), partial.mapNotNull { (it as? MarkdownLite.Block.Paragraph)?.text })
+        assertEquals(1, lineComplete.count { it is MarkdownLite.Block.Code })
+    }
+
+    @Test
+    fun `长歌词围栏是否默认折叠有确定阈值`() {
+        assertTrue(MarkdownLite.shouldCollapseLongCode((1..20).joinToString("\n") { "[00:01.00]第一句" }))
+        assertTrue(!MarkdownLite.shouldCollapseLongCode("普通代码"))
+    }
+
+    @Test
+    fun `折叠态默认露出前 4 行原文而不是整块隐藏`() {
+        val lrc = (1..10).joinToString("\n") { "[00:0$it.00] 第${it}句" }
+        val preview = MarkdownLite.collapsedCodePreview(lrc)
+        assertEquals(4, preview.lines().size)
+        assertTrue(preview.contains("[00:01.00] 第1句"))
+        assertTrue(preview.contains("[00:04.00] 第4句"))
+        assertTrue(!preview.contains("第5句"))
     }
 
     @Test

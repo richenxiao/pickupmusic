@@ -1,5 +1,7 @@
 package com.shiyin.music.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,10 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -49,6 +58,8 @@ object MarkdownLite {
         data class Group(val title: String) : Block
         /** `- 条目`。 */
         data class Bullet(val text: String) : Block
+        /** ``` 围栏正文；歌词、JSON 等特殊内容不能被块级解析吞掉。 */
+        data class Code(val text: String) : Block
         /** 普通段落。 */
         data class Paragraph(val text: String) : Block
     }
@@ -59,11 +70,29 @@ object MarkdownLite {
     fun parse(markdown: String): List<Block> {
         val out = mutableListOf<Block>()
         var inCodeFence = false
-        for (raw in markdown.lines()) {
+        val codeLines = mutableListOf<String>()
+        fun flushCode() {
+            if (codeLines.isNotEmpty()) out += Block.Code(codeLines.joinToString("\n"))
+            codeLines.clear()
+        }
+        for ((index, raw) in markdown.lines().withIndex()) {
             val line = raw.trim()
-            // 代码围栏整体忽略（Release 正文里没有，但模型输出可能带）
-            if (line.startsWith("```")) { inCodeFence = !inCodeFence; continue }
-            if (inCodeFence) continue
+            // 代码围栏只控制块级语义；围栏内正文是用户要看的内容，必须保留。
+            if (line.startsWith("```")) {
+                if (inCodeFence) {
+                    // 收到未闭合 LRC 时按完整行展示，不让半个时间戳反复改变块类型。
+                    if (codeLines.isEmpty() && markdown.lines().last() == raw) codeLines += raw
+                    flushCode()
+                }
+                inCodeFence = !inCodeFence
+                continue
+            }
+            if (inCodeFence) {
+                if (index < markdown.lines().lastIndex || markdown.endsWith("\n") ||
+                    Regex("""^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?]""").containsMatchIn(raw)
+                ) codeLines += raw
+                continue
+            }
             when {
                 line.isEmpty() || line == "---" || line == "***" -> Unit // 空行/分隔线不产生块
                 line.startsWith("## ") -> out += Block.Section(line.removePrefix("## ").trim())
@@ -81,6 +110,7 @@ object MarkdownLite {
                 else -> out += Block.Paragraph(line)
             }
         }
+        if (inCodeFence) flushCode()
         return out
     }
 
@@ -129,6 +159,12 @@ object MarkdownLite {
         flush()
         return out
     }
+
+    fun shouldCollapseLongCode(text: String): Boolean =
+        text.lineSequence().count { Regex("""^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?]""").containsMatchIn(it) } >= 5
+
+    /** 折叠态的可见预览：前 4 行原文，其余由箭头展开。 */
+    fun collapsedCodePreview(text: String): String = text.lines().take(4).joinToString("\n")
 
     /** 段落行里若只有行内记号（没有块级语义），去掉 `**` 以免在正文里露出来。 */
     private fun stripInlineOnly(line: String): String =
@@ -180,9 +216,66 @@ fun MarkdownLiteText(
                     Text("·", style = body(baseSize, FontWeight.Bold, c.n600))
                     MarkdownInline(b.text, textColor, Modifier.weight(1f), baseSize, baseLineHeight, monoBackground)
                 }
+                is MarkdownLite.Block.Code -> MarkdownCodeBlock(
+                    b.text, textColor, baseSize, baseLineHeight, c.isDark,
+                )
                 is MarkdownLite.Block.Paragraph ->
                     MarkdownInline(b.text, textColor, Modifier.fillMaxWidth(), baseSize, baseLineHeight, monoBackground)
             }
+        }
+    }
+}
+
+/**
+ * 长歌词默认显示前 4 行，右下角单箭头展开/收起；没有文字标签。
+ * 流式期间保持同一个块，不逐行参与排版追赶。
+ */
+@Composable
+private fun MarkdownCodeBlock(
+    text: String,
+    textColor: Color,
+    baseSize: Float,
+    baseLineHeight: Float,
+    isDark: Boolean,
+) {
+    val collapsible = MarkdownLite.shouldCollapseLongCode(text)
+    var expanded by rememberSaveable(collapsible) { mutableStateOf(false) }
+    val lines = text.lines()
+    val visible = if (collapsible && !expanded) MarkdownLite.collapsedCodePreview(text) else text
+    val arrowRotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "lyricsExpandArrow",
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isDark) LocalOrganic.current.bg else Color(0xFFF2EAD8))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            visible,
+            style = body(baseSize, FontWeight.Normal, textColor).copy(
+                fontFamily = FontFamily.Monospace,
+                lineHeight = baseLineHeight.sp,
+            ),
+        )
+        if (collapsible) Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            androidx.compose.material3.Icon(
+                imageVector = com.shiyin.music.ui.icons.Lucide.ChevronDown,
+                contentDescription = if (expanded) "收起歌词" else "展开剩余 ${lines.size - 4} 行",
+                tint = textColor,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable { expanded = !expanded }
+                    .padding(6.dp)
+                    .graphicsLayer { rotationZ = arrowRotation },
+            )
         }
     }
 }

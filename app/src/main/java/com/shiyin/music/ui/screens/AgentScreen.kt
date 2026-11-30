@@ -89,6 +89,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -247,7 +248,7 @@ private fun AgentClarifyCard(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(c.n100)
+                .background(if (c.isDark) c.n100 else Color(0xFFE7DEC8))
                 .clickableNoRipple { onOther() }
                 .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -262,7 +263,7 @@ private fun AgentClarifyCard(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(c.n200)
+                    .background(if (c.isDark) c.n200 else Color(0xFFE0D2BA))
                     .clickableNoRipple { onDismiss() }
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             ) { Text("跳过", style = body(12f, FontWeight.Bold, c.n700)) }
@@ -303,6 +304,7 @@ fun AgentScreen(vm: MainViewModel) {
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
     var openDropdown by remember { mutableStateOf<AgentDropdown?>(null) }
+    val clarifyFocus = remember { FocusRequester() }
     val greetingAlpha by animateFloatAsState(
         targetValue = if (openDropdown == AgentDropdown.Models) 0.25f else 1f,
         animationSpec = tween(200, easing = Motion.Standard),
@@ -312,22 +314,35 @@ fun AgentScreen(vm: MainViewModel) {
 
     // 打开页时刷新累计 tokens
     LaunchedEffect(Unit) { vm.refreshAgentTokens() }
-    // 消息数变了 → 滚到底部
-    LaunchedEffect(vm.agentMessages.size, vm.agentRunning) {
-        if (vm.agentMessages.isNotEmpty()) listState.animateScrollToItem(vm.agentMessages.size - 1)
-    }
-    // v1.3.4: 流式期间持续贴底——思考链/打字机都是 replaceAt 更新(size 不变),上面那条
-    // LaunchedEffect(size) 不会触发,长思考链把呼吸胶囊顶出可视区、用户看到页面一动不动
-    // "卡住",回答出来才跳一下(实测反馈的"思考一分钟只闪一两秒"正是这个)。
-    // 已经滚离底部(往上翻历史)时不强拽——查看历史优先于自动跟滚。
-    val lastMsg = vm.agentMessages.lastOrNull()
-    LaunchedEffect(lastMsg?.text, lastMsg?.thinking, vm.agentRunning) {
-        if (!vm.agentRunning || lastMsg == null || lastMsg.role != "agent") return@LaunchedEffect
+    // 只要用户没有主动翻历史，最新输出就持续贴底；用户上滑后绝不强拽。
+    var followOutput by remember { mutableStateOf(true) }
+    val outputItemCount = vm.agentMessages.size + if (vm.agentClarify != null) 1 else 0
+    fun nearOutputBottom(): Boolean {
         val info = listState.layoutInfo
-        val lastItem = info.visibleItemsInfo.lastOrNull()
-        val atBottom = lastItem == null || lastItem.index >= vm.agentMessages.size - 2 ||
-            (lastItem.offset + lastItem.size) >= info.viewportEndOffset - 200
-        if (atBottom) listState.scrollToItem(vm.agentMessages.size - 1)
+        val last = info.visibleItemsInfo.lastOrNull() ?: return true
+        return last.index >= outputItemCount - 2 &&
+            last.offset + last.size <= info.viewportEndOffset + 160
+    }
+    suspend fun scrollToOutputBottom() {
+        if (outputItemCount == 0) return
+        listState.scrollToItem(outputItemCount - 1, scrollOffset = Int.MAX_VALUE)
+    }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            followOutput = if (scrolling) nearOutputBottom() else followOutput || nearOutputBottom()
+        }
+    }
+    LaunchedEffect(outputItemCount) {
+        followOutput = true
+        scrollToOutputBottom()
+    }
+    // 思考链/正文是 replaceAt 更新（消息数不变）。内容变高后也必须滚动到本条消息底部，
+    // 只 scrollToItem(index) 会把超长消息的顶部钉住，最新文字仍在屏幕外。
+    // 不以 agentRunning 为门槛：最终回复常常在 running 刚置 false 后才落进来，
+    // 那一帧被门槛挡掉就是"焦点停在旧内容、最新输出被裁在屏幕外"的来源。
+    val lastMsg = vm.agentMessages.lastOrNull()
+    LaunchedEffect(lastMsg?.text, lastMsg?.thinking, lastMsg?.processHistory?.size, vm.agentRunning) {
+        if (followOutput && lastMsg?.role == "agent") scrollToOutputBottom()
     }
     // v1.3.3: 键盘弹出时对话内容也要"顶上去"——列表高度被 imePadding 压缩后,
     // 最新消息会落在可视区外被键盘遮住;监听 IME inset 变化自动滚到底,内容保持可见。
@@ -336,7 +351,7 @@ fun AgentScreen(vm: MainViewModel) {
     val imeBottom = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
     LaunchedEffect(imeBottom, vm.agentMessages.size) {
         if (imeBottom > 0 && vm.agentMessages.isNotEmpty()) {
-            listState.scrollToItem(vm.agentMessages.size - 1)
+            scrollToOutputBottom()
         }
     }
 
@@ -388,6 +403,18 @@ fun AgentScreen(vm: MainViewModel) {
         ) {
             itemsIndexed(vm.agentMessages) { idx, msg ->
                 AgentBubble(msg, vm, isLast = idx == vm.agentMessages.lastIndex, index = idx)
+            }
+            vm.agentClarify?.let { cq ->
+                item(key = "agent-clarify") {
+                    AgentClarifyCard(
+                        question = cq.question,
+                        options = cq.options,
+                        notes = cq.optionNotes,
+                        onPick = { vm.chooseAgentClarify(it) },
+                        onDismiss = { vm.dismissAgentClarify() },
+                        onOther = { clarifyFocus.requestFocus(); keyboard?.show() },
+                    )
+                }
             }
             if (vm.agentMessages.isEmpty()) {
                 item {
@@ -447,34 +474,7 @@ fun AgentScreen(vm: MainViewModel) {
             }
         }
 
-        // v1.3.10: 选择题卡片「其他」出口要能把焦点交回真正的输入框
-        val clarifyFocus = remember { FocusRequester() }
-        // v1.3.10: 模型发起的「选择题」卡片——悬浮在输入框正上方、紧贴输入框,不占对话气泡区。
-        //
-        // 为什么需要 [lastClarify] 缓存:选项点选/跳过会把 vm.agentClarify 立刻置空,
-        // 若直接渲染 state,退出动画期间内容已没了 → 卡片"瞬间消失"而不是滑出。
-        var lastClarify by remember {
-            mutableStateOf<com.shiyin.music.data.ai.AgentTools.ClarifyRequest?>(null)
-        }
-        LaunchedEffect(vm.agentClarify) { if (vm.agentClarify != null) lastClarify = vm.agentClarify }
-        AnimatedVisibility(
-            visible = vm.agentClarify != null,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-        ) {
-            lastClarify?.let { cq ->
-                AgentClarifyCard(
-                    question = cq.question,
-                    options = cq.options,
-                    notes = cq.optionNotes,
-                    onPick = { vm.chooseAgentClarify(it) },
-                    onDismiss = { vm.dismissAgentClarify() },
-                    // 「其他」= 去真正的输入框打自己的答案:卡片留着(问题还看得见),
-                    // 发送时 sendAgentMessage 会把它收起(= 选了「其他」,与卡片上的说明一致)。
-                    onOther = { clarifyFocus.requestFocus(); keyboard?.show() },
-                )
-            }
-        }
+        // 选择卡是对话流里的真实输出项，不能悬浮在列表外却让用户以为没有响应。
 
         // v1.3.5: 底部任务清单组件已撤(用户澄清:状态面板跟着对话消息走,不做固定
         // 清单)。输入区(v1.3.3: imePadding 已提到主 Column,这里不再重复)
@@ -1290,6 +1290,9 @@ private fun AgentMoreMenu(
                     MoreMenuRow(Lucide.History, "历史记录") {
                         onOpenChange(false); vm.agentHistoryOpen = true
                     }
+                    MoreMenuRow(Lucide.Download, "导出调试记录", enabled = !vm.agentRunning && vm.agentMessages.isNotEmpty()) {
+                        onOpenChange(false); vm.exportAgentDebugChat()
+                    }
                     Box(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                             .height(1.dp).background(if (c.isDark) c.divider else Color(0xFFD2C2A6)),
@@ -1500,6 +1503,9 @@ private fun AgentBubble(
 ) {
     val c = LocalOrganic.current
     val isUser = msg.role == "user"
+    // 一次性入场标记:播过就置位——LazyColumn 回收重组后不再重播,历史消息保持静止。
+    var entrancePlayed by rememberSaveable { mutableStateOf(false) }
+    val playEntrance = msg.animateEntrance && !entrancePlayed
     // v1.3.5: 点击用户消息 → 装回输入框改写重发(历史保留,不删对话——旧版 rewind
     // 删对话,用户点一下气泡"整段消失")。
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1518,18 +1524,20 @@ private fun AgentBubble(
         // v1.3.11:记忆运行状态只挂在最新一条 Agent 消息下(与落款 Logo 同一约定:发下一条就换地方)。
         // **一轮最多一行**:相位在同一条上更新(MemoryTraceFlow.uiRows 保证),不并列显示历史状态。
         val memTrace = if (!isUser && isLast) vm.agentMemoryTrace else null
-        if (memTrace != null) {
-            Column(Modifier.padding(bottom = 6.dp).widthIn(max = 320.dp)) {
+        // 有过程流时,记忆状态并入流程的第一步(同一左基线、同一折叠);
+        // 没有过程流(纯对话轮)才独立成行。
+        if (memTrace != null && msg.processHistory.isEmpty()) {
+            Column(Modifier.padding(bottom = 2.dp).widthIn(max = 320.dp)) {
                 MemoryTraceRow(memTrace, c)
             }
         }
-        if (!isUser && msg.steps?.isNotEmpty() == true) {
+        if (!isUser && msg.steps?.isNotEmpty() == true && msg.processHistory.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (stepsLive) {
                     AgentLogoThinking(size = 54.dp, speedMultiplier = 2f)
                     Spacer(Modifier.width(8.dp))
                 }
-                Column(Modifier.padding(bottom = 6.dp).widthIn(max = 320.dp)) {
+                Column(Modifier.padding(bottom = 2.dp).widthIn(max = 320.dp)) {
                     // v1.4.0: 按语义排序后再渲染——「思考」在上、「联网搜索」在下。
                     // 底层 steps 是**按加入顺序**追加的，搜索往往先于思考被 upsert，
                     // 不排序就会出现"搜索在上、思考在下"（真机实测反馈）。
@@ -1537,7 +1545,27 @@ private fun AgentBubble(
                 }
             }
         }
-        if (!isUser && !msg.thinking.isNullOrBlank()) {
+        if (!isUser && msg.processHistory.isNotEmpty() && (msg.text.isBlank() || playEntrance)) {
+            val last = msg.processHistory.lastOrNull()
+            val title = when {
+                msg.lyrics != null -> "查找并写入《${msg.lyrics.title}》歌词"
+                last?.label?.isNotBlank() == true -> last.label
+                else -> "理解你的需求"
+            }
+            AgentProcessFlow(
+                history = msg.processHistory,
+                live = vm.agentRunning && isLast,
+                liveThinking = msg.thinking,
+                liveThinkingMs = msg.thinkingMs,
+                defaultCollapsed = vm.agentThinkingCollapsed,
+                showDetails = msg.text.isBlank(),
+                animateEntrance = playEntrance,
+                title = title,
+                memoryTrace = memTrace,
+                onOpenUrl = vm::openExternalUrl,
+            )
+        }
+        if (!isUser && !msg.thinking.isNullOrBlank() && msg.text.isBlank() && msg.processHistory.isEmpty()) {
             ThinkingBlock(
                 msg.thinking,
                 // live = 这一轮**真的还在跑**。只看 text.isBlank 会把"轮次已结束但正文
@@ -1573,75 +1601,26 @@ private fun AgentBubble(
                 // v1.3.9: 顺序修正(定调)——**思考链在上、最终输出在下**。
                 // 之前是 [已思考] → [正文] → [查看执行过程],正文被夹在中间;
                 // 现在:先思考块(已思考 / 查看执行过程 + 展开记录),再正文。
-                val showProcessHistory = msg.processHistory.size >= 2 ||
-                    msg.processHistory.any { it.summary?.isNotBlank() == true }
+                val showProcessHistory = msg.processHistory.isNotEmpty() && !playEntrance
                 if (showProcessHistory) {
-                    val expanded = remember { mutableStateOf(false) }
-                    Column(Modifier.padding(bottom = 6.dp).widthIn(max = 320.dp)) {
-                        // 折叠/展开按钮
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { expanded.value = !expanded.value }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                if (expanded.value) "▲" else "▼",
-                                style = body(11f, FontWeight.Normal, c.n500),
-                            )
-                            Text(
-                                // 与 ThinkingBlock 的「已思考 X 秒」区分开:这里展开的是
-                                // 执行记录(搜索/工具/思考的时间顺序),不是模型的推理文本。
-                                "查看执行过程",
-                                style = body(11.5f, FontWeight.Medium, c.n600),
-                            )
-                        }
-
-                        // 折叠区域内容
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = expanded.value,
-                            enter = androidx.compose.animation.expandVertically(
-                                animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                            ),
-                            exit = androidx.compose.animation.shrinkVertically(
-                                animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                            ),
-                        ) {
-                            // K-B（2026-10-27，依据 docs/FlClash一镜到底实现分析.md §10.1）：
-                            // **错峰展开** —— 不是所有条目同时出现，而是"**离中央最近的最先**"淡入。
-                            // 依据：用户视觉焦点在屏幕中央；按 index 从上到下依次出现会让视线跟着
-                            // 跑，从中央向外扩散才符合"内容从焦点展开"的直觉。
-                            // 做法照 §10.1：**单控制器 + 每项自算 Interval**（不用 N 个 Animatable），
-                            // ⚠️ progress 只在 graphicsLayer 的 lambda 里读 ⇒ 绘制期读取、不重组。
-                            // key 用 Unit（**不**用 steps.size）：否则思考链边流边加条目时会反复
-                            // 重播整段展开动画；静止在 p=1 后新到的条目 alpha 天然为 1，正常显示。
-                            val steps = msg.processHistory
-                            val unfold = remember { androidx.compose.animation.core.Animatable(0f) }
-                            LaunchedEffect(Unit) {
-                                unfold.snapTo(0f)
-                                unfold.animateTo(
-                                    1f,
-                                    tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                )
-                            }
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp, start = 8.dp, end = 8.dp, bottom = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                // v1.3.9(P6): 每条记录 = 类型图标 + 单行极简状态文字(+可选缩进展开)。
-                                // 图标随动作类型切换(思考=方盒/搜索=放大镜/浏览=文档)——"换了图标"
-                                // 本身就是"这是一条新记录"的信号。所有记录共用同一左基线,不加深缩进。
-                                for ((stepIndex, step) in steps.withIndex()) {
-                                    UnfoldEntry(unfold, stepIndex, steps.size) { ProcessRecordRow(step, c) }
-                                }
-                            }
-                        }
+                    val last = msg.processHistory.lastOrNull()
+                    val title = when {
+                        msg.lyrics != null -> "查找并写入《${msg.lyrics.title}》歌词"
+                        last?.label?.isNotBlank() == true -> last.label
+                        else -> "理解你的需求"
                     }
+                    AgentProcessFlow(
+                        history = msg.processHistory,
+                        live = false,
+                        liveThinking = msg.thinking,
+                        liveThinkingMs = msg.thinkingMs,
+                        defaultCollapsed = vm.agentThinkingCollapsed,
+                        showDetails = false,
+                        animateEntrance = false,
+                        title = title,
+                        memoryTrace = memTrace,
+                        onOpenUrl = vm::openExternalUrl,
+                    )
                 }
 
                 // v1.3.8: Agent 回复内容(最终输出——在思考链之下)
@@ -1649,36 +1628,47 @@ private fun AgentBubble(
                 // 会在正文还没吐完时就冒出来(真机实测)。打字机与 agentRunning 是解耦的
                 // (见 AgentReplyText 的 v1.3.9 注释),所以这里必须单独听它是否还在打字。
                 var typingNow by remember { mutableStateOf(false) }
-                AgentReplyText(
-                    msg.text,
-                    streaming = vm.agentRunning && isLast && !isUser,
-                    isLast = isLast,
-                    onTypingChanged = { typingNow = it },
-                )
+                val replyState = remember { MutableTransitionState(!playEntrance) }
+                LaunchedEffect(playEntrance) {
+                    if (playEntrance) {
+                        delay(550)
+                        replyState.targetState = true
+                        // 等过程区收起动画(550ms 停顿 + 420ms 收起)走完再标记播完——
+                        // 提前标记会把进行中的过程流换成静态实例,收起动画被切断。
+                        delay(470)
+                        entrancePlayed = true
+                    }
+                }
+                AnimatedVisibility(
+                    visibleState = replyState,
+                    enter = fadeIn(tween(450)) + androidx.compose.animation.slideInVertically(
+                        animationSpec = tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                        initialOffsetY = { 30 },
+                    ),
+                ) {
+                    AgentReplyText(
+                        msg.text,
+                        streaming = vm.agentRunning && isLast && !isUser && !playEntrance,
+                        isLast = isLast,
+                        onTypingChanged = { typingNow = it },
+                        lyrics = msg.lyrics?.takeIf { it.success && it.savedText.isNotBlank() },
+                    )
+                }
 
-                // v1.3.8: 状态机 Logo——根据消息状态动态显示
-                // 动画标(思考中/执行中):均 60dp、2x 速度(全局统一,前期与中期不再有节奏差)
-                // 静止标(生成中/已完成署名):均 66dp
-                // v1.3.13:打字中(typingNow)也算"还在执行" —— 操作栏与署名只在**真正完成**
-                // (模型答完 **且** 打字机追平)之后出现。
+                // 最终答案仍在输出：动态 LOGO 位于正文下方，随文字增长自然下移。
+                // 模型结束且逐字输出追平后，才切换成静态署名；思考阶段绝不提前署名。
                 val isExecuting = (vm.agentRunning && isLast) || (isLast && typingNow)
                 val hasContent = msg.text.isNotBlank()
 
                 when {
-                    // GENERATING 状态：有内容且仍在运行 → Logo **静止**（规格：生成开始
-                    // 立即完全停止，静止本身就是"轮到文字说话"的语义）。操作栏完成后出现。
                     isExecuting && hasContent -> {
-                        androidx.compose.foundation.Image(
-                            painter = androidx.compose.ui.res.painterResource(agentBrandRes(c.isDark)),
-                            contentDescription = null,
-                            modifier = Modifier.padding(top = 6.dp).size(60.dp),
+                        AgentLogoThinking(
+                            size = 60.dp,
+                            speedMultiplier = 2f,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    // COMPLETED 状态：有内容且已完成
-                    // 布局严格照 Claude 真机截图：正文 → 操作栏(复制/重试) → **Logo 另起
-                    // 一行在下方**（不与操作栏同行，也不在其上方）。
-                    // v1.3.9: 落款 Logo **只属最新一条回复**（定调:署名唯一;发了新
-                    // 消息,旧回复的落款随之消失）;操作栏每条都保留。
+                    // 每条回复都保留相同的操作行；两个图标使用同尺寸触控框与视觉边界。
                     hasContent -> {
                         Column {
                             Row(
@@ -1695,14 +1685,15 @@ private fun AgentBubble(
                                             vm.showToast("已复制", null)
                                         },
                                     contentAlignment = Alignment.Center,
-                                ) { OIcon(Lucide.Copy, 16.dp, c.n500) }
-                                if (isLast && !vm.agentRunning) {
-                                    Box(
-                                        Modifier.size(36.dp).clip(CircleShape)
-                                            .clickable { vm.retryAgentMessage(index) },
-                                        contentAlignment = Alignment.Center,
-                                    ) { OIcon(Lucide.RefreshCw, 16.dp, c.n500) }
+                                ) {
+                                    // Copy 图形的有效笔画中心略靠上；下移 1dp 与 RefreshCw 对齐。
+                                    OIcon(Lucide.Copy, 18.dp, c.n500, Modifier.offset(y = 1.dp))
                                 }
+                                Box(
+                                    Modifier.size(36.dp).clip(CircleShape)
+                                        .clickable(enabled = !vm.agentRunning) { vm.retryAgentMessage(index) },
+                                    contentAlignment = Alignment.Center,
+                                ) { OIcon(Lucide.RefreshCw, 18.dp, c.n500) }
                             }
                             if (isLast) {
                                 androidx.compose.foundation.Image(
@@ -1725,7 +1716,11 @@ private fun AgentBubble(
             // v1.3.11:记忆状态**进行中**时不再叠通用占位气泡——光流那行本身就是加载指示,
             // 两个动画同时出现会互相打架(与"同一时刻只一处动态 Logo"同一条规矩)。
             // 终态(已保存/未找到)则允许与"思考中"并存:一个说记忆的结局,一个说还在生成。
-            vm.agentMemoryTrace?.running != true
+            vm.agentMemoryTrace?.running != true &&
+            // 有过程流时呼吸圆点就是加载指示,不再叠"思考中"气泡;轮次结束后
+            // 空正文的残留消息也不许永远显示"思考中 · Ns"(真机实测秒表自增不停)。
+            msg.processHistory.isEmpty() &&
+            vm.agentRunning && isLast
         ) {
             // v1.3.9: 占位气泡（THINKING 进入态：思考链尚未流回之前）
             // 动态 Logo 40dp + "思考中 · Xs"(随实际耗时增长的计时器，规格要求)。
@@ -1806,6 +1801,8 @@ private fun ThinkingBlock(
     showLogo: Boolean = true,
     /** v1.3.12:设置「思考过程默认收起」——开了就不再自动摊开(仍可手点展开)。 */
     defaultCollapsed: Boolean = false,
+    /** 新过程流内不带底色框；旧的独立思考块保留原样式。 */
+    frameless: Boolean = false,
 ) {
     val c = LocalOrganic.current
     // v1.3.5: live 态默认展开(定调:思考中就摊开看,像 ChatGPT 的 reasoning
@@ -1830,7 +1827,7 @@ private fun ThinkingBlock(
         Row(
             Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(c.bg)
+                .then(if (frameless) Modifier else Modifier.background(c.bg))
                 .clickable {
                     manualToggle = true
                     expanded = !expanded
@@ -1894,6 +1891,195 @@ private fun ThinkingBlock(
     }
 }
 
+/** 真实过程流：顶部状态点与所有动作图标共享同一左基线，不套外框。 */
+@Composable
+private fun AgentProcessFlow(
+    history: List<MainViewModel.ProcessStep>,
+    live: Boolean,
+    liveThinking: String?,
+    liveThinkingMs: Long,
+    defaultCollapsed: Boolean,
+    showDetails: Boolean = true,
+    animateEntrance: Boolean = false,
+    title: String = "理解你的需求",
+    /** 记忆状态并入流程的第一步(同一左基线/同一结构),不再单独散在流程上方。 */
+    memoryTrace: com.shiyin.music.data.memory.MemoryTrace? = null,
+    onOpenUrl: (String) -> Unit = {},
+) {
+    val c = LocalOrganic.current
+    // 摘要标题 = 当前任务 + 思考耗时(「写入歌词 · 已思考 2.4 秒」风格);
+    // 进行中不追加(呼吸圆点已表达"在跑","已思考"是完成态措辞)。
+    // 整轮耗时为空时退用过程记录里思考步骤的实际耗时;两者都没有就不显示(不编造)。
+    val thinkMs = liveThinkingMs.takeIf { it > 0 }
+        ?: history.filter { it.type == "thinking" }.sumOf { it.durationMs }
+    val shownTitle = if (!live && thinkMs > 0) {
+        val seconds = "%.1f".format(thinkMs / 1000f)
+        if (title == "已思考" || title == "思考过程") "执行过程"
+        else "$title · 已思考 $seconds 秒"
+    } else {
+        title
+    }
+    // 手动展开/收起优先:null=跟随自动(进行中展开、完成停顿后收起);一旦用户点过,
+    // 以用户选择为准,立即响应——不能再走 550ms 的自动延迟。
+    var manualOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val detailsVisible = manualOverride ?: showDetails
+    Column(Modifier.padding(bottom = 2.dp).widthIn(max = 320.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { manualOverride = !(manualOverride ?: showDetails) },
+        ) {
+            ProcessFlowDot(live)
+            Text(
+                shownTitle,
+                style = body(12f, FontWeight.Medium, c.n600),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+        val detailsState = remember {
+            MutableTransitionState(!animateEntrance || showDetails)
+        }
+        // 自动收起只发生一次:完成入场(animateEntrance)且正文落钉后,停顿 550ms 再收。
+        LaunchedEffect(animateEntrance) {
+            if (animateEntrance && !showDetails) {
+                delay(550)
+                if (manualOverride == null) detailsState.targetState = false
+            }
+        }
+        LaunchedEffect(detailsVisible) {
+            if (!animateEntrance || manualOverride != null) {
+                detailsState.targetState = detailsVisible
+            }
+        }
+        AnimatedVisibility(
+            visibleState = detailsState,
+            enter = expandVertically(tween(420)) + fadeIn(tween(300)),
+            exit = shrinkVertically(tween(420)) + fadeOut(tween(280)),
+        ) {
+            Column {
+                if (memoryTrace != null) MemoryTraceRow(memoryTrace, c)
+                if (live && !liveThinking.isNullOrBlank()) {
+                    ProcessRecordRow(
+                        MainViewModel.ProcessStep(
+                            type = "thinking", label = "思考过程", durationMs = liveThinkingMs,
+                            status = "RUNNING", detail = liveThinking,
+                        ),
+                        c, onOpenUrl,
+                    )
+                }
+                history.forEach { step -> ProcessRecordRow(step, c, onOpenUrl) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProcessFlowDot(live: Boolean) {
+    val c = LocalOrganic.current
+    val sage = if (c.isDark) Color(0xFF9CAD94) else Color(0xFF6B8269)
+    if (!live) {
+        Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(sage))
+        }
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "processPulse")
+    val alpha by transition.animateFloat(
+        0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "processPulseAlpha",
+    )
+    val scale by transition.animateFloat(
+        0.8f, 1.15f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "processPulseScale",
+    )
+    Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(7.dp).graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale }
+            .clip(CircleShape).background(c.accent))
+    }
+}
+
+@Composable
+private fun SavedLyricsPreview(lyrics: AgentEngine.LyricsImportOutcome) {
+    val c = LocalOrganic.current
+    var expanded by rememberSaveable(lyrics.mediaId, lyrics.savedText) { mutableStateOf(false) }
+    val arrow by animateFloatAsState(if (expanded) 180f else 0f, tween(300), label = "lyricsArrow")
+    val lines = remember(lyrics.savedText) {
+        runCatching { com.shiyin.music.data.lyrics.LrcParser.parse(lyrics.savedText).lines.map { it.text } }
+            .getOrElse { lyrics.savedText.lines() }
+    }
+    val collapsedCount = 5
+    val lineStyle = body(12.5f, FontWeight.Normal, c.text).copy(lineHeight = 17.sp)
+    // 箭头叠在容器右下角(不占整行高度,省出的纵向空间多显示一行歌词);
+    // 最底行文字右侧让出 40dp,不与箭头重叠。前 5 行两种状态都常驻,展开只追加
+    // 其余行——高度动画全程无内容跳变。
+    Box(
+        Modifier
+            .padding(top = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (c.isDark) c.bg else Color(0xFFF2EAD8)),
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
+            Text(
+                lyrics.title,
+                style = body(12.5f, FontWeight.Bold, c.text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            lines.take(collapsedCount).forEachIndexed { i, line ->
+                Text(
+                    line,
+                    style = lineStyle,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (i == lines.take(collapsedCount).lastIndex &&
+                        (!expanded || lines.size <= collapsedCount)
+                    ) {
+                        Modifier.padding(end = 40.dp)
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(360)) + fadeIn(tween(300)),
+                exit = shrinkVertically(tween(360)) + fadeOut(tween(240)),
+            ) {
+                Column {
+                    lines.drop(collapsedCount).forEachIndexed { i, line ->
+                        Text(
+                            line,
+                            style = lineStyle,
+                            modifier = if (i == lines.drop(collapsedCount).lastIndex) {
+                                Modifier.padding(end = 40.dp)
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable { expanded = !expanded }
+                .semantics { contentDescription = if (expanded) "收起歌词" else "展开歌词" },
+            contentAlignment = Alignment.Center,
+        ) {
+            OIcon(
+                Lucide.ChevronDown, 18.dp, c.n600,
+                modifier = Modifier.graphicsLayer { rotationZ = arrow },
+            )
+        }
+    }
+}
+
 /** v1.3.3: Agent 回复文本——流式已由 VM 逐段写入 msg.text,这里不再本地模拟打字机;
  *  尾部光标(▍)随文本存在,流完自然消失。
  * v1.3.5: 真逐字打字机——VM 侧 onContent 是全量串,一整段一整段跳(实测反馈"像
@@ -1908,6 +2094,7 @@ private fun AgentReplyText(
     isLast: Boolean,
     /** v1.3.13:打字机是否还在吐字 —— 气泡据此把"操作栏 / 署名 Logo"推迟到真正完成。 */
     onTypingChanged: (Boolean) -> Unit = {},
+    lyrics: AgentEngine.LyricsImportOutcome? = null,
 ) {
     val c = LocalOrganic.current
     // v1.3.9 打字机修复(真机实测"最终回答瞬间输出"):技能类回复的正文是**一次性**
@@ -1949,17 +2136,21 @@ private fun AgentReplyText(
         Modifier
             .widthIn(max = 320.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(c.surface)
+            .background(if (c.isDark) c.surface else Color(0xFFE7DEC8))
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
-        com.shiyin.music.ui.components.MarkdownLiteText(
-            shown,
-            textColor = c.text,
-            baseSize = 13.5f,
-            baseLineHeight = 20f,
-            // 等宽片段的底色给 null：气泡本身就是 surface，再填一层没差别还发灰
-            monoBackground = null,
-        )
+        Column {
+            com.shiyin.music.ui.components.MarkdownLiteText(
+                shown,
+                textColor = c.text,
+                baseSize = 13.5f,
+                baseLineHeight = 20f,
+                monoBackground = null,
+            )
+            if (lyrics != null && shownCount >= text.length) {
+                SavedLyricsPreview(lyrics)
+            }
+        }
     }
 }
 
@@ -2101,8 +2292,11 @@ private fun TypewriterGreeting(
 
 /** v1.3.9(P6): 动作类型 → 图标。换图标就是"这是一条新类型的记录"的信号。 */
 private fun processTypeIcon(type: String) = when {
-    type.contains("search") || type.contains("web") || type.contains("fetch") -> Lucide.Search
-    type.contains("browse") || type.contains("page") || type.contains("doc") -> Lucide.FileText
+    type == "thinking" || type == "intent" -> Lucide.Brain
+    type == "web" || type.contains("fetch") || type.contains("lyrics") -> Lucide.Globe
+    type.contains("library") -> Lucide.Search
+    type.contains("save") || type.contains("write") -> Lucide.FileText
+    type.contains("skill") -> Lucide.Sparkles
     else -> Lucide.Box
 }
 
@@ -2146,34 +2340,66 @@ private fun UnfoldEntry(
  * 所有记录共用同一左基线，条数增加不加深层级。
  */
 @Composable
-private fun ProcessRecordRow(step: MainViewModel.ProcessStep, c: com.shiyin.music.ui.theme.OrganicColors) {
-    val detail = step.summary
-    val hasDetail = !detail.isNullOrBlank()
-    var expanded by remember(step) { mutableStateOf(false) }
+private fun ProcessRecordRow(
+    step: MainViewModel.ProcessStep,
+    c: com.shiyin.music.ui.theme.OrganicColors,
+    onOpenUrl: (String) -> Unit = {},
+) {
+    val tint = when {
+        step.type == "thinking" -> c.accent
+        step.status == "RUNNING" -> c.accent
+        step.status == "FAILED" -> c.n400
+        else -> c.n600
+    }
+    val detail = step.detail ?: step.summary
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(enabled = hasDetail) { expanded = !expanded }
-                .padding(vertical = 3.dp),
+            Modifier.fillMaxWidth().padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OIcon(processTypeIcon(step.type), 13.dp, c.n600)
+            OIcon(processTypeIcon(step.type), 13.dp, tint)
             Text(
-                step.label,
-                style = body(12f, FontWeight.Bold, c.n700),
+                step.label + if (step.durationMs >= 1000) " · ${step.durationMs / 1000}s" else "",
+                style = body(12f, FontWeight.Normal, if (step.status == "RUNNING") c.text else c.n700),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (hasDetail) OIcon(if (expanded) Lucide.ChevronUp else Lucide.ChevronDown, 12.dp, c.n500)
         }
-        if (expanded && detail != null) {
+        // 说明/调用细节直接跟在步骤标题下方(紧凑多行),不再藏进逐行点击展开;
+        // 超长内容(如完整思考链)限高自滚,进行中时钉在底部让新内容始终露出。
+        if (!detail.isNullOrBlank()) {
+            val detailScroll = rememberScrollState()
+            if (step.status == "RUNNING") {
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    androidx.compose.runtime.snapshotFlow { detailScroll.maxValue }
+                        .collect { max -> if (max > 0) detailScroll.scrollTo(max) }
+                }
+            }
+            Box(
+                Modifier
+                    .padding(start = 19.dp, end = 4.dp, top = 1.dp, bottom = 4.dp)
+                    .heightIn(max = 160.dp)
+                    .verticalScroll(detailScroll),
+            ) {
+                Text(
+                    detail,
+                    style = body(11.5f, FontWeight.Normal, c.n600).copy(lineHeight = 17.sp),
+                )
+            }
+        }
+        step.sources.forEach { source ->
             Text(
-                detail,
+                source.title.ifBlank { source.url.substringAfter("://").substringBefore('/') },
                 style = body(11.5f, FontWeight.Normal, c.n600).copy(lineHeight = 17.sp),
-                modifier = Modifier.padding(start = 19.dp, end = 4.dp, top = 1.dp, bottom = 4.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(start = 19.dp, top = 1.dp, bottom = 3.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { onOpenUrl(source.url) }
+                    .semantics { contentDescription = "打开来源网页：${source.title}" },
             )
         }
     }
@@ -2266,7 +2492,7 @@ private fun MemoryTraceRow(
     }
     val animatedTint by animateColorAsState(tint, animationSpec = tween(250), label = "memTint")
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
