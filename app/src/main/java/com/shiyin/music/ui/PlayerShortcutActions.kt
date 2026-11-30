@@ -8,7 +8,7 @@ import com.shiyin.music.ui.icons.Lucide
 
 /** 播放页底栏中间可配置的快捷动作。图标与「歌曲更多菜单」逐项一致。 */
 enum class PlayerShortcutAction(val id: String, val label: String, val icon: ImageVector) {
-    INFO("info", "歌曲信息", Lucide.CircleInfo),
+    INFO("info", "歌曲信息", Lucide.InfoSquare),
     SAVE_TO_PLAYLIST("save_playlist", "保存到歌单", Lucide.ListPlus),
     ALBUM("album", "查看专辑", Lucide.Disc),
     ARTIST("artist", "查看歌手", Lucide.User),

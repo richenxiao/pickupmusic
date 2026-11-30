@@ -68,6 +68,15 @@ object Lucide {
     val Info by lazy {
         stroke("info", "M12 12m-10 0a10 10 0 1 0 20 0a10 10 0 1 0 -20 0", "M12 8v4", "M12 16h.01")
     }
+    /** 圆角方形信息图标（i），用于「歌曲信息」入口。 */
+    val InfoSquare by lazy {
+        stroke(
+            "infoSquare",
+            "M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z",
+            "M12 11v5",
+            "M12 8h.01",
+        )
+    }
     val Settings by lazy {
         stroke(
             "settings",

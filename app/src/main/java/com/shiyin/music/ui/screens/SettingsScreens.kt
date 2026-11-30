@@ -2349,7 +2349,7 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
     @Composable
     fun fixedIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            OIcon(icon, 19.dp, c.n600)
+            OIcon(icon, 21.dp, c.n600)
         }
     }
 
@@ -2357,7 +2357,7 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(androidx.compose.ui.graphics.Color(0xFFF7EFE0))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         fixedIcon(Lucide.Speaker)
@@ -2393,7 +2393,7 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
                             }
                             .zIndex(if (isDragging) 2f else 0f),
                         contentAlignment = Alignment.Center,
-                    ) { OIcon(action.icon, 19.dp, c.n600) }
+                    ) { OIcon(action.icon, 20.dp, c.n600) }
                 }
             }
         }
@@ -2406,7 +2406,14 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
 @Composable
 private fun PlayerShortcutConfigDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     val c = LocalOrganic.current
-    val selected = vm.playerShortcuts
+    var draft by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(vm.playerShortcuts)
+    }
+    val selected = draft
+    fun confirm() {
+        vm.updatePlayerShortcuts(draft)
+        onDismiss()
+    }
     val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2420,7 +2427,7 @@ private fun PlayerShortcutConfigDialog(vm: MainViewModel, onDismiss: () -> Unit)
             Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(c.n400))
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("播放页底部快捷按钮", style = body(17f, FontWeight.ExtraBold, c.text), modifier = Modifier.weight(1f))
-                Text("完成", style = body(14f, FontWeight.SemiBold, c.a700), modifier = Modifier.clickable { onDismiss() }.padding(6.dp))
+                Text("完成", style = body(14f, FontWeight.SemiBold, c.a700), modifier = Modifier.clickable { confirm() }.padding(6.dp))
             }
             com.shiyin.music.ui.PlayerShortcutAction.entries.forEach { action ->
                 if (action == com.shiyin.music.ui.PlayerShortcutAction.KARAOKE && !vm.karaokeEnabled) return@forEach
@@ -2430,7 +2437,7 @@ private fun PlayerShortcutConfigDialog(vm: MainViewModel, onDismiss: () -> Unit)
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .clickable(enabled = canToggle) {
                             val next = if (on) selected - action else selected + action
-                            vm.updatePlayerShortcuts(next)
+                            draft = next
                         }
                         .padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,

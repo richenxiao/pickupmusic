@@ -2149,7 +2149,7 @@ private fun PlayerMenuSheetContent(vm: MainViewModel) {
                     vm.pMenuView = null
                     vm.saveSheetFor = track.id
                 }
-                SheetActionRow(Lucide.CircleInfo, "歌曲信息") {
+                SheetActionRow(Lucide.InfoSquare, "歌曲信息") {
                     vm.pMenuView = null
                     vm.trackInfoOpen = true
                 }

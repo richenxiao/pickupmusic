@@ -722,15 +722,15 @@ fun PlayerScreen(vm: MainViewModel) {
 
             // 固定两端 + 中间自选（1..4）同一行，40dp 方形热区，纯线性图标、无底色。
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlayerBarIcon(Lucide.Speaker) {
+                PlayerBarIcon(Lucide.Speaker, 21.dp) {
                     SystemOutputSwitcherDialogController.showDialog(ctx)
                 }
                 vm.playerShortcuts.forEach { action ->
-                    PlayerBarIcon(action.icon) {
+                    PlayerBarIcon(action.icon, 20.dp) {
                         when (action) {
                             com.shiyin.music.ui.PlayerShortcutAction.INFO -> vm.trackInfoOpen = true
                             com.shiyin.music.ui.PlayerShortcutAction.SAVE_TO_PLAYLIST -> vm.saveSheetFor = track.id
@@ -747,7 +747,7 @@ fun PlayerScreen(vm: MainViewModel) {
                         }
                     }
                 }
-                PlayerBarIcon(Lucide.ListQueue) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
+                PlayerBarIcon(Lucide.ListQueue, 21.dp) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
             }
 
             LyricsPeekCard(vm, artBg, artFg, dimC, btnBg)
@@ -793,7 +793,7 @@ fun PlayerScreen(vm: MainViewModel) {
 
 /** 底栏统一按钮：40dp 方形热区、圆角方形水波纹、纯线性图标，无背景光圈。 */
 @androidx.compose.runtime.Composable
-private fun PlayerBarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun PlayerBarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, iconSize: androidx.compose.ui.unit.Dp = 20.dp, onClick: () -> Unit) {
     val c = LocalOrganic.current
     Box(
         Modifier
@@ -801,7 +801,7 @@ private fun PlayerBarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector,
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { OIcon(icon, 19.dp, c.n600) }
+    ) { OIcon(icon, iconSize, c.n600) }
 }
 
 @Composable
