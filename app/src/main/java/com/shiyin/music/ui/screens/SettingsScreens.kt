@@ -2390,7 +2390,6 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
                             .graphicsLayer {
                                 scaleX = if (isDragging) 1.12f else 1f
                                 scaleY = scaleX
-                                shadowElevation = if (isDragging) 6.dp.toPx() else 0f
                             }
                             .zIndex(if (isDragging) 2f else 0f),
                         contentAlignment = Alignment.Center,

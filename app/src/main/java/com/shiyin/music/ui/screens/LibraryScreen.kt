@@ -3189,22 +3189,22 @@ internal fun ArtistDetail(
             // 退出时写真内容跟着整页 alpha 淡出：源列表头像（无写真时是首字母圆）
             // 与详情写真不是同一张图，硬交接会在落点闪一下；淡出变成交叉过渡。
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay.contentAlphaDraw() }) {
+                // 首字/渐变始终垫底：写真源返回透明或坏图时也不会出现整块空白。
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.75f))),
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        name.firstOrNull()?.toString() ?: "♪",
+                        style = body(96f, FontWeight.Normal, c.text.copy(alpha = .16f)),
+                    )
+                }
                 if (avatarBmp != null) {
                     // 折叠时写真随内容上推**完整淡出**（原来只降到 0.7，滚动中写真会从
                     // 列表行缝里透出来，看着像两层堆在一起）。淡出后由顶栏底色接管。
                     Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = (1f - collapseProgress).coerceIn(0f, 1f) }, contentScale = ContentScale.Crop)
-                } else {
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.75f))),
-                        ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            name.firstOrNull()?.toString() ?: "♪",
-                            style = body(96f, FontWeight.Normal, c.text.copy(alpha = .16f)),
-                        )
-                    }
                 }
                 Box(Modifier.fillMaxSize().drawBehind {
                     val sa = overlay.scrimAlphaDraw()
