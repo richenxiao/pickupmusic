@@ -131,6 +131,9 @@ object AgentEngine {
         // ── v1.3.8: 收听统计(只读) ──────────────────────────────────────
         /** 本周收听统计。**口径与统计页共用同一实现**(data/stats/ListeningStats.kt),
          *  保证两个入口给出的数字是同一件事。 */
+        /** 本轮 web_search 得到的真实来源；歌词写库前用它做证据核验。 */
+        fun webEvidenceSources(): List<com.shiyin.music.data.ai.TavilyService.SearchSource> = emptyList()
+
         /**
          * v1.3.10 需求 A27:把歌词文本落到**当前曲目**(模型联网搜到歌词后用这个保存)。
          *
@@ -140,7 +143,7 @@ object AgentEngine {
          *
          * @param name 来源标签(会显示在歌词卡片的"来源 · X"),如 "联网"
          */
-        fun importLyricsForCurrentTrack(name: String, text: String)
+        suspend fun importLyricsForCurrentTrack(name: String, text: String, targetId: Long): LyricsImportOutcome
 
         suspend fun weeklyListeningStats(): com.shiyin.music.data.stats.WeeklyStats
         /** 按 mediaId 取曲目(含「完整专辑」容器曲目,它们不在 lib() 里)。 */
@@ -212,6 +215,18 @@ object AgentEngine {
         fun recordRecIntent(scene: String?, artist: String?, album: String?) = Unit
     }
 
+    /** 歌词落库并读回一致后的结果。只有 success=true 才允许 UI 展示歌词附件。 */
+    data class LyricsImportOutcome(
+        val mediaId: Long,
+        val title: String = "",
+        val artist: String = "",
+        val source: String = "",
+        val savedText: String = "",
+        val lineCount: Int = 0,
+        val success: Boolean = true,
+        val error: String? = null,
+    )
+
     /** 技能执行结果。summary 给对话面板展示;needsConfirm→UI 提示用户走 pending 确认。 */
     data class SkillResult(
         val summary: String,
@@ -239,6 +254,8 @@ object AgentEngine {
          * 个数不足时缺的位置不显示副文案(不补齐、不报错)。
          */
         val optionNotes: List<String> = emptyList(),
+        /** 已核验写入的歌词；不能由模型正文或工具参数伪造。 */
+        val lyrics: LyricsImportOutcome? = null,
     )
 
     /** 意图理解返回的计划(skillKey + 步骤标签 + 给技能的参数)。 */

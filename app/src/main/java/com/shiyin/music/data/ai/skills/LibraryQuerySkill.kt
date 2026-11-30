@@ -59,7 +59,6 @@ object LibraryQuerySkill : AgentEngine.AgentSkill {
         // 只回人话:可被直接念给用户,不含 id / 工具名 / 内部指示。
         AgentEngine.SkillResult(buildString {
             if (tracks.isNotEmpty()) {
-                appendLine("库里找到这些(按最常听排序):")
                 tracks.forEach { appendLine("《${it.title}》 — ${it.artist} · 专辑《${it.album}》") }
             } else {
                 appendLine("没有同名的曲目。")

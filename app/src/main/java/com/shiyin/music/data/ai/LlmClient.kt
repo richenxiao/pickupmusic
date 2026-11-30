@@ -664,6 +664,7 @@ object LlmClient {
             val resp = call.execute()
             if (!resp.isSuccessful) {
                 val respBody = resp.body?.string()
+                android.util.Log.w(TAG, "callWithToolsStream http=${resp.code} body=${respBody?.take(500)}")
                 val msg = errorMessage(respBody ?: "")
                 val m = "HTTP ${resp.code}" + if (msg.isNullOrBlank()) "" else ": ${msg.take(140)}"
                 lastError = m
@@ -811,6 +812,7 @@ object LlmClient {
                 return LlmToolResult.Err(resp.code, m)
             }
             if (!resp.isSuccessful) {
+                android.util.Log.w(TAG, "callWithTools http=${resp.code} body=${respBody.take(500)}")
                 val msg = errorMessage(respBody)
                 val m = "HTTP ${resp.code}" + if (msg.isNullOrBlank()) "" else ": ${msg.take(140)}"
                 lastError = m

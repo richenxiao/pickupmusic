@@ -93,6 +93,8 @@
 -keep class com.shiyin.music.MainViewModel$AgentMessage { *; }
 -keep class com.shiyin.music.MainViewModel$ProcessStep { *; }
 -keep class com.shiyin.music.data.ai.AgentEngine$Step { *; }
+-keep class com.shiyin.music.data.ai.AgentEngine$LyricsImportOutcome { *; }
+-keep class com.shiyin.music.data.ai.TavilyService$SearchSource { *; }
 
 # ── v1.4.0: 自定义写真源（Gson 写 / 字面键名读，与上面同一种不对称）──
 # CustomImageSourceCodec.encode 走 `Gson().toJson(list)`（键名 = 字段名），

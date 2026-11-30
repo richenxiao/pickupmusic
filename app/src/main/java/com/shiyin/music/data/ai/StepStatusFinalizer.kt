@@ -23,7 +23,21 @@ internal fun finalizeStepStatuses(
     if (steps.isEmpty()) return steps
     val runningFinal = if (success) AgentEngine.StepStatus.DONE else AgentEngine.StepStatus.FAILED
     val mapped = steps
-        .map { if (it.status == AgentEngine.StepStatus.RUNNING) it.copy(status = runningFinal) else it }
+        .map {
+            val thoughtLabel = when (it.label) {
+                "正在思考", "思考中", "思考中…" -> true
+                else -> false
+            }
+            val label = when {
+                thoughtLabel && it.status == AgentEngine.StepStatus.RUNNING ->
+                    if (success) "已思考" else "已停止思考"
+                thoughtLabel && it.status == AgentEngine.StepStatus.FAILED -> "已停止思考"
+                thoughtLabel && it.status == AgentEngine.StepStatus.DONE -> "已思考"
+                else -> it.label
+            }
+            val status = if (it.status == AgentEngine.StepStatus.RUNNING) runningFinal else it.status
+            it.copy(status = status, label = label)
+        }
         .filter { it.status != AgentEngine.StepStatus.PENDING }
     if (!success && mapped.none { it.status == AgentEngine.StepStatus.FAILED } && mapped.isNotEmpty()) {
         return mapped.dropLast(1) + mapped.last().copy(status = AgentEngine.StepStatus.FAILED)

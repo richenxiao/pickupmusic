@@ -25,6 +25,7 @@ internal object AgentChatDump {
         val thinking: String?,
         val steps: List<String>,
         val tokens: Pair<Int, Int>?,
+        val thinkingMs: Long = 0L,
     )
 
     /** 环境信息(便于判断"是不是这个模型/这个版本的问题")。 */
@@ -69,6 +70,7 @@ internal object AgentChatDump {
             sb.append("      \"role\": ").append(str(m.role)).append(",\n")
             sb.append("      \"text\": ").append(str(m.text)).append(",\n")
             sb.append("      \"thinking\": ").append(str(m.thinking ?: "")).append(",\n")
+            sb.append("      \"thinkingMs\": ").append(m.thinkingMs).append(",\n")
             sb.append("      \"steps\": [").append(m.steps.joinToString(", ") { str(it) }).append("]")
             m.tokens?.let { (p, c) ->
                 sb.append(",\n      \"tokens\": {\"prompt\": ").append(p).append(", \"completion\": ").append(c).append("}")
