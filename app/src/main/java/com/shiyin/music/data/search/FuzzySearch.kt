@@ -284,6 +284,9 @@ object FuzzySearch {
             // v1.2.0 #8: 标题里被烤进歌手名的（文件名 artist-song 当了 title）只匹配 -
             // 右边的歌名部分，见 titleNormForSearch。
             val nfTitle = titleNormForSearch(t.title, nfArtist.text)
+            val titleSuffix = Regex("""\s*(?:\(|（)\s*(?:feat\.?|featuring|ft\.?)""", RegexOption.IGNORE_CASE)
+            val nfTitleCore = titleSuffix.find(t.title)?.let { norm(t.title.substring(0, it.range.first)) }
+            val nfTitleAlias = Regex("""(?i)\balias\.\s*([^\s(（]+)""").find(t.title)?.groupValues?.get(1)?.let(::norm)
             val nfAlbum = norm(t.album)
             val nfFolder = norm(t.folder)
             var score = 0
@@ -300,10 +303,12 @@ object FuzzySearch {
             var romajiFields: List<String>? = null
             for (token in tokens) {
                 val mt = matchTokenInField(token, nfTitle)
+                val mtCore = if (mt == null) nfTitleCore?.let { matchTokenInField(token, it) } else null
+                val mtAlias = if (mt == null && mtCore == null) nfTitleAlias?.let { matchTokenInField(token, it) } else null
                 val ma = matchTokenInField(token, nfArtist)
                 val mal = matchTokenInField(token, nfAlbum)
                 val mf = matchTokenInField(token, nfFolder)
-                if (mt == null && ma == null && mal == null && mf == null) {
+                if (mt == null && mtCore == null && mtAlias == null && ma == null && mal == null && mf == null) {
                     // v1.3.10 假名↔罗马字兜底:「カブトムシ」↔「kabutomushi」(库里是假名、
                     // 用户按罗马字找,纯字符串归一永远对不上)。命中只计分、**不给高亮区间**
                     // ——罗马字串的坐标映射不回原字段,硬给会让高亮错位。
@@ -317,11 +322,12 @@ object FuzzySearch {
                     score += ROMAJI_TOKEN_SCORE
                     continue
                 }
-                val tokenBest = maxOf(mt?.score ?: 0, ma?.score ?: 0, mal?.score ?: 0, mf?.score ?: 0)
+                val titleMatchScore = maxOf(mt?.score ?: 0, mtCore?.score ?: 0, mtAlias?.score ?: 0)
+                val tokenBest = maxOf(titleMatchScore, ma?.score ?: 0, mal?.score ?: 0, mf?.score ?: 0)
                 if (tokenBest > bestFieldScore) bestFieldScore = tokenBest
                 if ((mal?.score ?: 0) > albumBestScore) albumBestScore = mal?.score ?: 0
-                score += (mt?.score ?: 0) * 4 + (ma?.score ?: 0) * 3 + (mal?.score ?: 0) * 5 + (mf?.score ?: 0)
-                mt?.let { titleRanges += it.ranges }
+                score += titleMatchScore * 4 + (ma?.score ?: 0) * 3 + (mal?.score ?: 0) * 5 + (mf?.score ?: 0)
+                (mt ?: mtCore ?: mtAlias)?.let { titleRanges += it.ranges }
                 ma?.let { artistRanges += it.ranges }
                 mal?.let { albumRanges += it.ranges }
                 mf?.let { folderRanges += it.ranges }
