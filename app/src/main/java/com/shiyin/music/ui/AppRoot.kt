@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
@@ -60,10 +61,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -95,6 +98,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +107,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -291,17 +296,15 @@ fun AppRoot(vm: MainViewModel) {
         // main content
         // v1.2.0 #6: 各页面按页加 statusBarsPadding(首页/搜索/音乐库/设置等),歌手页(ArtistDetail)不加→
         // 写真铺到 y=0。Column 不加 top padding,彻底解耦:歌手页不受其他页高度影响(原条件 if 不重组)。
-        // 播放页覆盖层占屏期间：内容区让出系统导航栏留白、底栏不占位。
-        // 覆盖层与 tab 舞台同在 Column 里（飞行层要画在它之上），所以这两处必须
-        // 一起让位——否则歌词本的深色底会停在底栏那 64dp 之上（实测：底部一条
-        // 米色空带），且不可见的底栏仍会吃掉点击（在播放页上点到切 tab）。
-        // 判据与底栏淡入用同一个 playerChromeHidden：退出飞行落定前不让位回去，
-        // 避免飞行途中重排。
-        val playerChromeHidden = vm.playerOpen || vm.playerCoverHidden || vm.playerFlightFading
-        Column(
-            Modifier
-                .fillMaxSize()
-                .then(if (playerChromeHidden) Modifier else Modifier.navigationBarsPadding())
+        // 底层主内容保留固定高度避让；播放页与共享元素覆盖层始终占满同一窗口。
+        val playerMiniTransition = remember {
+            PlayerMiniTransition(androidx.compose.animation.core.Animatable(1f))
+        }
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
                 // 不加 imePadding——它会随键盘把整个 Column(含 MiniPlayer/BottomNav)顶起,
                 // "搜索页弹键盘顶飞底部导航栏"的根源。键盘盖住底部导航即可;要避让键盘的
                 // 界面各自处理:AgentScreen 根 Column 自带 imePadding,播放 sheet 内容在
@@ -313,7 +316,7 @@ fun AppRoot(vm: MainViewModel) {
                     scaleY = 1f - 0.06f * p
                     transformOrigin = TransformOrigin(0f, 0.5f) // pivot left, so scale+translate leaves no gap
                 },
-        ) {
+            ) {
             // v1.3.5: 手势挂在内容 Box 自身(不再叠 overlay——旧 overlay 叠最上层把
             // down 事件命中拦截,下方卡片全部点不了)。本手势用 **Final pass**:
             // 子节点(横滚卡片行/竖滚列表/clickable)在 Main pass 先处理,处理完轮到
@@ -326,8 +329,10 @@ fun AppRoot(vm: MainViewModel) {
                 !vm.settingsOpen && !vm.recentOpen && !vm.statsOpen && !vm.updatesOpen && !vm.agentOpen &&
                 // 播放页覆盖层就在本手势 Box 里；不排除它的话，在播放页上右滑会拉开侧栏。
                 !vm.playerOpen
+            var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
             val gestureBox = Modifier
-                .weight(1f)
+                .fillMaxSize()
+                .padding(bottom = with(LocalDensity.current) { bottomChromeHeightPx.toDp() })
                 .then(
                     if (onHomePage && sidebarProgress.value < 0.001f) Modifier
                         .pointerInput(openThresholdPx) {
@@ -353,11 +358,19 @@ fun AppRoot(vm: MainViewModel) {
                     else Modifier
                 )
             Box(gestureBox) {
-                // 阶段 2 性能闸门（2026-10-30）：只加外层 SharedTransitionLayout，不加功能。
-                // 三页舞台仍常驻；本步只测 lookahead/overlay 的开销。
                 androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
                     val sharedScope = this
                     Box(Modifier.fillMaxSize()) {
+                    // MiniPlayer 与全屏页进入/下拉共用此进度；底层内容不做任何缩放。
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = playerMiniTransition.progress * 0.12f
+                            }
+                            .background(Color.Black)
+                            .zIndex(0.5f),
+                    )
                     // v1.3.x:恢复原版交叉淡化转场(fadeIn+fadeOut)——slide 转场被
                     // 用户否决("切换途中错误渲染前一页元素"),换回淡入淡出。窗口底色
                     // 已由 values-night/themes.xml 覆盖深色、AppRoot 根 Box 铺 c.bg,
@@ -513,324 +526,68 @@ fun AppRoot(vm: MainViewModel) {
                             DetailOverlayHost(vm, sharedScope, detailTab)
                         }
                     }
-                    // ── 播放页：主窗口内的覆盖层（2026-11-15，第一批第 3 项）──────────
-                    // 不再用 Dialog/ModalBottomSheet。关键收益：播放页、详情层、飞行层同处
-                    // 一棵组合树 ⇒ 封面飞行层（renderInSharedTransitionScopeOverlay 落在
-                    // SharedTransitionLayout 的 overlay 里）天然画在播放页**之上**，
-                    // "同帧隐藏封面 + 起飞"才可能成立。旧实现里飞行层在主窗口、播放页在
-                    // 独立窗口，飞行体被 sheet 盖住，只能等 sheet 淡出才看得见（用户报的
-                    // 闪白/延迟）。层级（本 Box 内自下而上）：tab 舞台 → 详情层 →
-                    // 播放页(zIndex=1) → layout overlay（封面/文字飞行层）。
-                    // 播放页盖住底下仍开着的专辑页（从专辑页展开播放页的常见路径）。
-                    if (vm.playerOpen) {
-                        val scope2 = androidx.compose.runtime.rememberCoroutineScope()
-                        // 收起进度：**唯一**一个写入者。0 = 完全展开，1 = 整页滑出屏幕下沿。
-                        // 展开、返回键/左上角收否、下拉跟手与回弹都只写这一个值；
-                        // 封面飞行入口**不写它**（只淡出、矩形不动，见下）。
-                        val slide = androidx.compose.runtime.remember {
-                            androidx.compose.animation.core.Animatable(1f)
-                        }
-                        val slideMutator = androidx.compose.runtime.remember {
-                            androidx.compose.foundation.MutatorMutex()
-                        }
-                        val slideScrollState = androidx.compose.runtime.remember {
-                            object : androidx.compose.foundation.gestures.ScrollScope {
-                                var pixels = 0f
-                                override fun scrollBy(pixels: Float): Float {
-                                    this.pixels += pixels
-                                    return pixels
-                                }
-                            }
-                        }
-                        fun closePlayerNow() {
-                            vm.playerOpen = false
-                            vm.sleepMenu = false
-                            vm.playerFlightFading = false
-                            vm.playerCoverHidden = false
-                        }
-                        val slideEvents = androidx.compose.runtime.remember {
-                            kotlinx.coroutines.channels.Channel<PlayerSlideEvent>(
-                                kotlinx.coroutines.channels.Channel.CONFLATED,
-                            )
-                        }
-                        // 单消费者处理拖动与松手。CONFLATED 合并 MOVE，不创建逐事件协程；
-                        // 松手事件也先消费尚未应用的位移，再决定回弹还是关闭。
-                        androidx.compose.runtime.LaunchedEffect(Unit) {
-                            for (event in slideEvents) {
-                                slideMutator.mutateWith(
-                                    slideScrollState,
-                                    priority = androidx.compose.foundation.MutatePriority.UserInput,
-                                ) {
-                                    val delta = slideScrollState.pixels
-                                    slideScrollState.pixels = 0f
-                                    if (delta != 0f) {
-                                        slide.snapTo((slide.value + delta).coerceIn(0f, 1f))
-                                    }
-                                    val velocityY = event.endVelocityY ?: return@mutateWith
-                                    if (slide.value > 0.28f || velocityY > 1500f) {
-                                        slide.animateTo(1f, tween(180, easing = Motion.Standard))
-                                        closePlayerNow()
-                                    } else {
-                                        slide.animateTo(0f, tween(220, easing = Motion.Standard))
-                                    }
-                                }
-                            }
-                        }
-                        // 展开：从下沿滑入。
-                        androidx.compose.runtime.LaunchedEffect(Unit) {
-                            slideMutator.mutateWith(slideScrollState) {
-                                slide.animateTo(0f, tween(280, easing = Motion.Standard))
-                            }
-                        }
-                        // C：封面飞行一启动（playerCoverHidden）就淡出非封面内容；飞行层
-                        // 在播放页之上，封面本身同帧由飞行层接管。
-                        // 播放页→专辑：淡出接到统一时钟（与奶油底同一条曲线），覆盖层保留到
-                        // 封面飞行落定（Flight.t >= 1）才移出组合；其它关闭入口仍走 70ms 淡出。
-                        val sheetOnFlightClock = vm.playerCoverHidden &&
-                            !vm.playerReturnToExistingDetail && !vm.artistReturnFlight &&
-                            com.shiyin.music.ui.Flight.key != null
-                        val sheetFadeAnim by androidx.compose.animation.core.animateFloatAsState(
-                            targetValue = if (vm.playerCoverHidden && !sheetOnFlightClock) 0f else 1f,
-                            animationSpec = tween(
-                                (Motion.FlightMs * Motion.PlayerSheetContentFadeF).toInt(),
-                                easing = Motion.Standard,
-                            ),
-                            label = "playerOverlayFade",
-                        )
-                        val sheetFade: Float = if (sheetOnFlightClock) {
-                            (1f - com.shiyin.music.ui.Flight.sub(0f, Motion.EnterBgDurF)).coerceIn(0f, 1f)
-                        } else {
-                            sheetFadeAnim
-                        }
-                        androidx.compose.runtime.LaunchedEffect(sheetFade, sheetOnFlightClock) {
-                            com.shiyin.music.ui.Diag.d(
-                                "FlyDebug",
-                                "playerOverlay fade=$sheetFade coverHidden=${vm.playerCoverHidden} flightClock=$sheetOnFlightClock",
-                            )
-                            if (vm.playerCoverHidden && sheetFade <= 0.001f && !sheetOnFlightClock) {
-                                com.shiyin.music.ui.Diag.d("FlyDebug", "playerOverlay CLOSE")
-                                closePlayerNow()
-                            }
-                        }
-                        androidx.compose.runtime.LaunchedEffect(sheetOnFlightClock) {
-                            if (!sheetOnFlightClock) return@LaunchedEffect
-                            androidx.compose.runtime.snapshotFlow {
-                                com.shiyin.music.ui.Flight.t
-                            }.first { it >= 1f }
-                            if (vm.playerCoverHidden) {
-                                com.shiyin.music.ui.Diag.d("FlyDebug", "playerOverlay CLOSE landed")
-                                closePlayerNow()
-                            }
-                        }
-                        // 返回键/关闭入口统一走这里：先播关闭动画，落定才置 false。
-                        // （RootBackHandler 调 vm.requestPlayerExit() 也落到这里。）
-                        androidx.compose.runtime.SideEffect {
-                            vm.playerExitRequest = {
-                                scope2.launch {
-                                    slideMutator.mutateWith(slideScrollState) {
-                                        slide.animateTo(1f, tween(220, easing = Motion.Standard))
-                                        closePlayerNow()
-                                    }
-                                }
-                            }
-                        }
-                        androidx.compose.runtime.DisposableEffect(Unit) {
-                            onDispose {
-                                if (vm.playerExitRequest != null) vm.playerExitRequest = null
-                                vm.playerOverlayTranslateY = 0f
-                            }
-                        }
-                        // 返回键：播放页在主窗口组合，手势返回由这里逐级分派
-                        //（歌词本 → 二级面板 → 关闭播放页）。队列 sheet 是独立窗口、自带返回。
-                        BackHandler {
-                            when {
-                                vm.lyricsOn -> vm.requestLyricsExit()
-                                vm.pMenuView != null -> vm.pMenuView =
-                                    if (vm.pMenuView == "timer-custom") "timer"
-                                    else if (vm.pMenuView == "timer" || vm.pMenuView == "speed" ||
-                                        vm.pMenuView == "key" || vm.pMenuView == "karaoke") "root"
-                                    else null
-                                vm.sleepMenu -> vm.sleepMenu = false
-                                else -> vm.requestPlayerExit()
-                            }
-                        }
-                        fun animatePlayerSlide(
-                            target: Float,
-                            durationMs: Int,
-                            closeAfter: Boolean = false,
-                        ): Job = scope2.launch {
-                            slideMutator.mutateWith(slideScrollState) {
-                                slide.animateTo(target, tween(durationMs, easing = Motion.Standard))
-                                if (closeAfter) closePlayerNow()
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                // 抬到详情层之上；飞行层在 layout overlay，仍更高。
-                                .zIndex(1f)
-                                .testTag("player.overlay")
-                                // 下拉收起（2026-11-16 补回）：只在顶部抓取区起手，
-                                // 只吃纵向拖动、子元素已消费就不抢（滚动列表/歌词本不误触）。
-                                // 跟手/回弹/收起全部写同一个 slide —— 不做第二个进度源。
-                                .pointerInput(vm.lyricsOn, vm.pMenuView, vm.sleepMenu) {
-                                    if (vm.lyricsOn || vm.pMenuView != null || vm.sleepMenu) {
-                                        return@pointerInput
-                                    }
-                                    // 2026-11-19：起手区从"顶部 150dp"放开到全屏 —— 用户实机上
-                                    // 的自然起手点常在封面中部/传输键一带，落在抓取区外就完全
-                                    // 没反应（"播放页无法下拉"）。改为闸门 = 内容滚在顶部：
-                                    // 只有顶部时向下拖才接管（滚下来之后向下拖是往回滚）。
-                                    awaitEachGesture {
-                                        // 2026-11-18（用户：播放页下拉退出做不了了）：
-                                        // **必须走 Initial 段**。Main 段是子先父后，播放页内容
-                                        // 根节点是 verticalScroll —— 它把纵向拖动全消费掉，
-                                        // 这里等拿到时 ch.isConsumed 已经是 true，手势直接退出。
-                                        // Initial 段父先子后，抓取区内先手接管，滚动容器再也收不到。
-                                        // 单击（未过 slop）不消费，顶栏两颗按钮照常可点。
-                                        val down = awaitFirstDown(
-                                            requireUnconsumed = false,
-                                            pass = PointerEventPass.Initial,
-                                        )
-                                        if (!vm.playerScrollAtTop) return@awaitEachGesture
-                                        val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                                        vt.addPosition(down.uptimeMillis, down.position)
-                                        var y = down.position.y
-                                        var acc = 0f
-                                        var started = false
-                                        while (true) {
-                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                            vt.addPosition(ch.uptimeMillis, ch.position)
-                                            val d = ch.position.y - y
-                                            y = ch.position.y
-                                            if (!ch.pressed) break
-                                            if (!started) {
-                                                acc += d
-                                                if (kotlin.math.abs(acc) > viewConfiguration.touchSlop) {
-                                                    if (acc < 0f) break // 上滑不收起
-                                                    started = true
-                                                    ch.consume()
-                                                }
-                                                continue
-                                            }
-                                            ch.consume()
-                                            val h = size.height.coerceAtLeast(1)
-                                            slideScrollState.scrollBy(d / h)
-                                            slideEvents.trySend(PlayerSlideEvent())
-                                        }
-                                        if (!started) return@awaitEachGesture
-                                        val vy = vt.calculateVelocity().y
-                                        slideEvents.trySend(PlayerSlideEvent(endVelocityY = vy))
-                                    }
-                                }
-                                .graphicsLayer {
-                                    val s = slide.value
-                                    // 手动收起只做位移；封面飞行入口 slide 恒 0（只淡出），
-                                    // 播放页封面矩形因此在整段飞行里不动。
-                                    alpha = sheetFade
-                                    translationY = s * size.height
-                                    // 供 PlayerScreen 上报"展开态"封面矩形（不是 State，零重组）。
-                                    vm.playerOverlayTranslateY = translationY
-                                    if (com.shiyin.music.ui.AnimProbe.enabled) {
-                                        com.shiyin.music.ui.AnimProbe.record(
-                                            "player:overlay",
-                                            mapOf(
-                                                "alpha" to alpha,
-                                                "slide" to s,
-                                                "fade" to sheetFade,
-                                                "ty" to translationY,
-                                            ),
-                                        )
-                                    }
-                                }
-                                // 播放页自带不透明底；这层兜住 track 为空时的空白。
-                                .background(c.bg)
-                        ) {
-                            PlayerScreen(vm)
-                            // 歌词本：同窗口 overlay，后组合者居上盖住 PlayerScreen。
-                            if (vm.lyricsOn) {
-                                com.shiyin.music.ui.screens.LyricsMorphOverlay(
-                                    vm, vm.morph, interactive = true,
-                                )
-                            }
-                            // 播放页/歌词本上也要看得见提示（ToastHost 原挂在主窗口）。
-                            ToastHost(vm)
-                        }
-                    }
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
                 }       // ← SharedTransitionLayout
+                // 第 4 层已移到根级 Box（见主内容块之后），与播放页共享同一窗口坐标系。
             }
             val cur = vm.trackById(vm.player.currentId)
             // v1.3.0: Agent 页是独立对话界面,不显示底部导航栏和 MiniPlayer。
-            // v1.3.6: MiniPlayer 进出加动画——播放页展开时向下滑出、收起时滑回,
-            // 用与播放 sheet 相同的 DecelerateEasing 曲线族,与下拉动作呼应(此前
-            // 瞬间消失/弹回,按帧生硬——实测反馈的正是这)。AnimatedVisibility 让
-            // 布局高度同步动画(收起滑回时 BottomNav 自然下移接住,不再跳)。
             if (!vm.agentOpen) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = cur != null && !vm.playerOpen,
-                    enter = androidx.compose.animation.slideInVertically(
-                        animationSpec = tween(250, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
-                    ) { it } + androidx.compose.animation.fadeIn(tween(200)),
-                    exit = if (vm.playerOpen) {
-                        // 播放页现在是主窗口内的覆盖层：MiniPlayer 是 Column 的后继兄弟，
-                        // z 序在覆盖层**之上**，退场动画那 200ms 会直接压在播放页的
-                        // 传输键上（实测帧：播放页刚打开、mini 卡片盖住播放键）。
-                        // 播放页打开时瞬时撤掉；其它隐藏原因仍走下移动画。
-                        androidx.compose.animation.ExitTransition.None
-                    } else {
-                        androidx.compose.animation.slideOutVertically(
-                            animationSpec = tween(200, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
-                        ) { it } + androidx.compose.animation.fadeOut(tween(150))
-                    },
-                ) {
-                    if (cur != null) MiniPlayer(vm, cur)
-                }
-                // ── 阶段 A：BottomNav 生命周期 ────────────────────────────────
-                // 底栏和 MiniPlayer 同在内容 Box **之后**，也就是画在详情层/sheet 之上。
-                // 它原先是无条件组合的：sheet 在时靠 sheet 的不透明容器盖住，一旦 sheet
-                // 开始让位（收起的容器淡出、或从 Window 里撤出而退出动画还没跑完），
-                // 底栏就提前露出来。这里把"播放页打开 → 使用 → 退出（含退出的封面飞行
-                // 落定）"整段显式门控掉，不再依赖"sheet 恰好盖住它"。
-                //
-                // 不能只看 !vm.playerOpen：sheet 撤出组合的那一刻退出动画往往还没收尾
-                // （Path A：封面还在飞）。所以再把两条仍在跑的信号并进来。
-                //
-                // 只用 alpha 门控恢复（180ms 淡入）；隐藏期整块不组合——覆盖层已占满整窗，
-                // 透明但仍可点的底栏会吃掉播放页底部的点击。
-                val navChromeAlpha by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (playerChromeHidden) 0f else 1f,
-                    animationSpec = androidx.compose.animation.core.tween(
-                        durationMillis = if (playerChromeHidden) 0 else 180,
-                    ),
-                    label = "bottomNavChrome",
-                )
-                Box(Modifier
-                    .graphicsLayer { alpha = navChromeAlpha }
-                    .testTag("nav.chrome")
-                    // 2026-11-19 P2 取证：底栏在窗口里的真实位置 + 所有可能影响它的开关。
-                    // 用户 2026-11-18："专辑页→点歌手名→返回后底栏与迷你条整体下移，
-                    // 手指上拉又能拉回来"——先逐帧记录，不猜。
-                    .onGloballyPositioned { coords ->
-                        if (com.shiyin.music.ui.AnimProbe.enabled) {
-                            com.shiyin.music.ui.AnimProbe.record(
-                                "nav:pos",
-                                mapOf(
-                                    "y" to coords.positionInWindow().y,
-                                    "h" to coords.size.height.toFloat(),
-                                    "chrome" to (if (playerChromeHidden) 1f else 0f),
-                                    "open" to (if (vm.playerOpen) 1f else 0f),
-                                    "coverHidden" to (if (vm.playerCoverHidden) 1f else 0f),
-                                    "fading" to (if (vm.playerFlightFading) 1f else 0f),
-                                    "promote" to (if (vm.detailPromoteBehind) 1f else 0f),
-                                ),
-                            )
+                // 底栏与迷你栏只负责底部叠放；它们始终占位，不再参与父级高度计算。
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { bottomChromeHeightPx = it.height }
+                        .graphicsLayer {
+                            val navT = if (vm.playerOpen) {
+                                (playerMiniTransition.progress / 0.38f).coerceIn(0f, 1f)
+                            } else 0f
+                            alpha = when {
+                                vm.playerCoverHidden || vm.playerFlightFading -> 0f
+                                vm.playerOpen -> 1f - navT
+                                else -> 1f
+                            }
+                            translationY = size.height * navT
                         }
-                    }
+                        .testTag("nav.chrome")
+                        .onGloballyPositioned { coords ->
+                            val np = coords.positionInWindow()
+                            playerMiniTransition.nav = androidx.compose.ui.geometry.Rect(
+                                np.x, np.y,
+                                np.x + coords.size.width, np.y + coords.size.height,
+                            )
+                            if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                com.shiyin.music.ui.AnimProbe.record(
+                                    "nav:pos",
+                                    mapOf(
+                                        "y" to coords.positionInWindow().y,
+                                        "h" to coords.size.height.toFloat(),
+                                        "chrome" to 0f,
+                                        "open" to (if (vm.playerOpen) 1f else 0f),
+                                        "coverHidden" to (if (vm.playerCoverHidden) 1f else 0f),
+                                        "fading" to (if (vm.playerFlightFading) 1f else 0f),
+                                        "promote" to (if (vm.detailPromoteBehind) 1f else 0f),
+                                    ),
+                                )
+                            }
+                        },
                 ) {
-                    if (!playerChromeHidden) BottomNav(vm, animateSelection = false)
+                    if (cur != null) {
+                        MiniPlayer(vm, cur, playerMiniTransition)
+                    }
+                    BottomNav(vm, animateSelection = false)
                 }
+            }
+            }
+
+            // 播放页与共享元素直接挂在根级 Box：完整窗口约束，始终压过底栏兄弟层。
+            if (vm.playerOpen) {
+                PlayerMiniOverlay(vm, playerMiniTransition)
+                ToastHost(vm)
+            }
+            if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
+                PlayerMiniTransitionOverlay(vm, playerMiniTransition)
             }
         }
 
@@ -1510,11 +1267,26 @@ private val MiniCoverSize = 40.dp
  *  歌名↔歌手彼此仍保持原有紧凑行距(未动 Column 内两行)。 */
 private val MiniCoverTextGap = 20.dp
 
+/** 迷你↔全屏时序集中在 PlayerMiniTransition.kt（与 HTML 预览同一份规格）。 */
+
+/** 转场中保留原位迷你栏供测量；打开即隐藏，直到展开态把绘制权还给播放页。 */
+private fun Modifier.miniTransitionSlot(
+    vm: MainViewModel,
+    transition: PlayerMiniTransition,
+    target: () -> androidx.compose.ui.geometry.Rect?,
+): Modifier = graphicsLayer {
+    if (vm.playerOpen && transition.progress < 0.999f) alpha = 0f
+}
+
 /** v1.3.x 需求4:松手切歌的位移阈值 = 信息区宽的 31%(约三分之一页,符合翻页直觉)。 */
 private const val SETTLE_FRACTION = 0.31f
 
 @Composable
-private fun MiniPlayer(vm: MainViewModel, track: Track) {
+private fun MiniPlayer(
+    vm: MainViewModel,
+    track: Track,
+    transition: PlayerMiniTransition,
+) {
     val c = LocalOrganic.current
     // v5.2 Bug1: Activity context for SystemOutputSwitcherDialogController.showDialog
     val ctx = LocalContext.current
@@ -1524,6 +1296,7 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
     Box(
         Modifier
             .testTag("mini.player")
+            .miniTransitionSlot(vm, transition) { transition.miniCard }
             // 上滑展开播放页（2026-11-16 补回）：与点按同一个入口，展开动画由覆盖层
             // 自己播（从屏幕下沿滑入）。只吃纵向拖动，横向翻页不受影响。
             .pointerInput(Unit) {
@@ -1542,7 +1315,8 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
             .fillMaxWidth()
             .shadowMd(RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
-            .background(c.surface),
+            .background(c.surface)
+            .playerMiniAnchor(transition) { transition.miniCard = it },
     ) {
         // v1.3.x 需求4(横向分页重做 2026-09-15):切歌区域 = "左上一首·中当前·右下一首"
         // 三页常驻的横向分页。跟手 offsetX 是纯 graphicsLayer X 位移(逐帧 O(1)、零重组、
@@ -1709,11 +1483,29 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
                                         indication = null,
                                     ) { vm.playerOpen = true },
                             ) {
-                                Text(pageTrack.title, style = body(13.5f, FontWeight.Bold, c.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    pageTrack.title,
+                                    style = body(13.5f, FontWeight.Bold, c.text),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (slotIndex == 1) {
+                                        Modifier.miniTransitionSlot(vm, transition) { transition.miniTitle }
+                                            .playerMiniAnchor(transition) { transition.miniTitle = it }
+                                    } else Modifier,
+                                )
                                 // v1.3.10: 补 overflow——原实现只有 maxLines,Compose 默认 Clip,
                                 // "揽佬SKAI ISYOURGOD" 这类长名被硬裁成"揽佬SKAI"且无省略号,
                                 // 看起来像名字只剩一半(实测反馈"歌手名显示不全")。与上一行同款省略号。
-                                Text(pageTrack.artist, style = body(11.5f, FontWeight.Normal, c.n600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    pageTrack.artist,
+                                    style = body(11.5f, FontWeight.Normal, c.n600),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (slotIndex == 1) {
+                                        Modifier.miniTransitionSlot(vm, transition) { transition.miniArtist }
+                                            .playerMiniAnchor(transition) { transition.miniArtist = it }
+                                    } else Modifier,
+                                )
                             }
                         }
                     }
@@ -1740,6 +1532,10 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
                             Modifier
                                 .align(Alignment.CenterStart)
                                 .graphicsLayer { translationX = pageBaseX }
+                                .miniTransitionSlot(vm, transition) { transition.miniCover }
+                                .playerMiniAnchor(transition) {
+                                    if (slotIndex == 1) transition.miniCover = it
+                                }
                                 .clickable { vm.playerOpen = true },
                         ) {
                             // v1.3.10 需求 A17:封面**固定不动**(见上方注释),跨专辑换封面
@@ -1762,7 +1558,11 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
             ) {
                 // v5.2: mini 设备按钮保持默认图标（实测反馈：随设备变图标反而违和、
                 // 切蓝牙不变色。回退到恒显 Speaker，点击仍调系统 Output Switcher）。
-                OIcon(Lucide.Speaker, 17.dp, c.n600)
+                OIcon(
+                    Lucide.Speaker, 17.dp, c.n600,
+                    modifier = Modifier.miniTransitionSlot(vm, transition) { transition.miniSpeaker }
+                        .playerMiniAnchor(transition) { transition.miniSpeaker = it },
+                )
             }
             Box(
                 Modifier
@@ -1773,10 +1573,18 @@ private fun MiniPlayer(vm: MainViewModel, track: Track) {
                         onLongClick = { vm.saveSheetFor = track.id },
                     ),
                 contentAlignment = Alignment.Center,
-            ) { FavIcon(vm.isFav(track.id), 18.dp, c.n600) }
+            ) {
+                FavIcon(
+                    vm.isFav(track.id), 18.dp, c.n600,
+                    modifier = Modifier.miniTransitionSlot(vm, transition) { transition.miniFav }
+                        .playerMiniAnchor(transition) { transition.miniFav = it },
+                )
+            }
             Box(
                 Modifier
                     .size(40.dp)
+                    .miniTransitionSlot(vm, transition) { transition.miniPlay }
+                    .playerMiniAnchor(transition) { transition.miniPlay = it }
                     .clip(CircleShape)
                     .background(c.accent)
                     .clickable { vm.player.toggle() },
@@ -1820,8 +1628,11 @@ private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .background(c.surface)
-            .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+            // 宽条比例不变：水平 6dp 外边距、底部安全区由父级 navigationBarsPadding 负责；
+            // 通栏直角改成大圆角长条，暖色主题底。
+            .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.surface),
     ) {
         val gap = 2.dp
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -1847,6 +1658,8 @@ private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
                         .weight(1f)
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
+                        // 选中指示：柔和圆角矩形的浅橙底；其余结构/图标/标签/切换逻辑不变。
+                        .background(if (active) c.a200 else Color.Transparent)
                         .testTag("nav_" + tab.name.lowercase())
                         // 2026-10-23 用户：去掉触碰水波纹——浅色模式下太明显，
                         // 手指一碰就亮一片、比滑动胶囊先反应，视觉上抢戏。
