@@ -73,7 +73,9 @@ import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.Caprasimo
 import com.shiyin.music.ui.theme.LocalOrganic
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.layout.ContentScale
+import kotlin.math.roundToInt
 
 /** 迷你栏锚点：转场前记录窗口坐标；转场一旦开始（anchorsFrozen）就不再跟随底栏移动。 */
 fun Modifier.playerMiniAnchor(
@@ -83,6 +85,34 @@ fun Modifier.playerMiniAnchor(
     if (transition.anchorsFrozen) return@onGloballyPositioned
     val p = coords.positionInWindow()
     record(Rect(p.x, p.y, p.x + coords.size.width, p.y + coords.size.height))
+}
+
+/** 直接挂在 Text 上的锚点：从 onTextLayout 拿到真实 style/字号，从坐标拿矩形。
+ *  转场期间（anchorsFrozen）迷你端不再更新，与 playerMiniAnchor 同一纪律。
+ *  字号/行高读 TextUnit.value（sp 数值），不需要 density。 */
+fun Modifier.playerTextAnchor(
+    transition: PlayerMiniTransition,
+    layoutState: androidx.compose.runtime.State<androidx.compose.ui.text.TextLayoutResult?>,
+    record: (TextAnchor) -> Unit,
+): Modifier = this.onGloballyPositioned { coords ->
+    if (transition.anchorsFrozen) return@onGloballyPositioned
+    val layout = layoutState.value ?: return@onGloballyPositioned
+    val p = coords.positionInWindow()
+    val style = layout.layoutInput.style
+    record(
+        TextAnchor(
+            x = p.x,
+            y = p.y,
+            width = coords.size.width.toFloat(),
+            height = coords.size.height.toFloat(),
+            fontSizeSp = style.fontSize.value,
+            lineHeightSp = if (style.lineHeight.isSp) style.lineHeight.value else null,
+            maxLines = layout.layoutInput.maxLines,
+            availWidthPx = layout.layoutInput.constraints.maxWidth.toFloat(),
+            style = style,
+            contentWidthPx = layout.size.width.toFloat(),
+        ),
+    )
 }
 
 /** 全屏播放页的容器只裁窗口、不做缩放/平移，positionInWindow 就是静止坐标。 */
@@ -108,6 +138,11 @@ class PlayerMiniTransition(
     var playerTitle by mutableStateOf<Rect?>(null)
     var miniArtist by mutableStateOf<Rect?>(null)
     var playerArtist by mutableStateOf<Rect?>(null)
+    /** 文字飞行锚点（与首页↔专辑同一口径）：两端真实样式+可用宽度，交接帧不换字体。 */
+    var miniTitleAnchor by mutableStateOf<TextAnchor?>(null)
+    var playerTitleAnchor by mutableStateOf<TextAnchor?>(null)
+    var miniArtistAnchor by mutableStateOf<TextAnchor?>(null)
+    var playerArtistAnchor by mutableStateOf<TextAnchor?>(null)
     var miniPlay by mutableStateOf<Rect?>(null)
     var playerPlay by mutableStateOf<Rect?>(null)
     var miniSpeaker by mutableStateOf<Rect?>(null)
@@ -184,6 +219,11 @@ fun PlayerMiniTransitionOverlay(
                         translationX = card.left
                         translationY = card.top
                         alpha = 1f - subRange(p, 0.05f, 0.45f)
+                        // 真实迷你卡片带 shadowMd(6dp)（用户截图指认的底部投影）——
+                        // 替身必须带同一份阴影并随 alpha 一起淡没，否则起飞/落地时
+                        // 卡片投影凭空消失/出现。shape 必须显式给（阴影默认按矩形画）。
+                        shadowElevation = 6.dp.toPx() * (1f - subRange(p, 0.05f, 0.45f))
+                        shape = RoundedCornerShape(12.dp)
                     }
                     .background(c.surface, RoundedCornerShape(12.dp))
                     .zIndex(0.5f),
@@ -230,9 +270,15 @@ fun PlayerMiniTransitionOverlay(
                         translationX = lerp(mini.left, target.left, p)
                         translationY = lerp(mini.top, target.top, p)
                         alpha = if (p < 0.999f) 1f else 0f
+                        // 迷你栏播放键无阴影、播放页是 shadowMd(6dp)：阴影随 p 渐变，
+                        // 否则起飞瞬间"凭空出现一团阴影"（用户实测的"莫名阴影"）。
+                        // 注意 graphicsLayer 阴影在缩放前坐标系，与圆角同理要除以 s。
+                        shadowElevation = lerp(0f, 6.dp.toPx(), p) / s.coerceAtLeast(0.01f)
+                        // ⚠️ 阴影是矩形包围盒：不显式给 shape 会画出"橙色圆 + 方形灰框"
+                        // （实测 2026-12-03 f013 帧，播放键下一圈方块）。
+                        shape = CircleShape
                     }
                     .zIndex(7f)
-                    .shadowMd(CircleShape)
                     .clip(CircleShape)
                     .background(c.accent),
                 contentAlignment = Alignment.Center,
@@ -245,24 +291,22 @@ fun PlayerMiniTransitionOverlay(
                 )
             }
         }
-        SharedRect(transition, transition.miniTitle, transition.playerTitle, z = 6f, startScale = { _, _ -> 13.5f / 24f }) {
-            Text(
-                track.title,
-                style = heading(24).copy(fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                softWrap = false,
-            )
-        }
-        SharedRect(transition, transition.miniArtist, transition.playerArtist, z = 6f, startScale = { _, _ -> 11.5f / 14.5f }) {
-            Text(
-                track.artist,
-                style = body(14.5f, FontWeight.Normal, c.n600),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                softWrap = false,
-            )
-        }
+        PlayerTextFlyer(
+            transition = transition,
+            src = transition.miniTitleAnchor,
+            tgt = transition.playerTitleAnchor,
+            text = track.title,
+            weight = FontWeight.Bold,
+            z = 6f,
+        )
+        PlayerTextFlyer(
+            transition = transition,
+            src = transition.miniArtistAnchor,
+            tgt = transition.playerArtistAnchor,
+            text = track.artist,
+            weight = FontWeight.Normal,
+            z = 6f,
+        )
         SharedRect(transition, transition.miniCover, transition.playerCover, z = 8f) {
             // 与静态页保持同一份封面裁切逻辑；外层只负责统一缩放，禁止拉成非等比。
             val art = rememberAlbumArt(track, ArtCache.AlbumCoverDp)
@@ -275,9 +319,25 @@ fun PlayerMiniTransitionOverlay(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        shadowElevation = 14.dp.toPx()
+                        val p = transition.progress
+                        // 与两端静止态严格对齐：
+                        // - 迷你栏无阴影；p=0 时必须没有阴影
+                        // - 播放页静止态是 shadowLg(14dp)；p=1 时必须正好 14dp
+                        // ⚠️ graphicsLayer 的阴影与 clip shape 都在**缩放前**坐标系：
+                        // 外层 SharedRect 把目标尺寸(~320dp)整体 scale≈0.125 缩到迷你大小，
+                        // 不补偿的话 8dp 圆角在屏幕上只剩 8×0.125≈1dp（看着就是直角，
+                        // 起飞瞬间"方形→圆角"的跳变根源）；阴影同理。两者都除以当前
+                        // scale，让屏幕上的圆角恒为 8dp→16dp、阴影恒为 0→14dp 渐变。
+                        val s = run {
+                            val mini = transition.miniCover
+                            val tgt = transition.playerCover
+                            if (mini != null && tgt != null && tgt.width > 0f) {
+                                lerp(mini.width / tgt.width, 1f, p)
+                            } else 1f
+                        }
+                        shadowElevation = lerp(0f, 14.dp.toPx(), p) / s.coerceAtLeast(0.01f)
                         clip = true
-                        shape = RoundedCornerShape(lerp(8f, 16f, transition.progress).dp)
+                        shape = RoundedCornerShape((lerp(8f, 16f, p) / s.coerceAtLeast(0.01f)).dp)
                     }
                     .background(if (art == null) bg else if (showFitPad) barColor else Color.Transparent),
                 contentAlignment = Alignment.Center,
@@ -292,6 +352,94 @@ fun PlayerMiniTransitionOverlay(
                 }
             }
         }
+    }
+}
+
+/**
+ * 迷你↔全屏的文字飞行：与首页↔专辑（TextFlyer）同一套纪律——
+ *  1. 两端各按**真实字族/字号/字重**排版（锚点带完整 TextStyle），交接帧不换字体；
+ *  2. 字号按真实 sp 插值（不用 graphicsLayer 缩放），位置 = 锚点 lerp + em 偏移；
+ *  3. 终态一次测量（绝不逐帧重排），落地帧用与真实标题同字符串/同样式/同宽约束绘制；
+ *  4. 起点放不下的截断部分：省略号在头 0.35 程内淡出（退出末 0.35 程淡入）；
+ *  5. p(t) 只在本组合内读，宿主不逐帧重组。
+ */
+@Composable
+private fun BoxScope.PlayerTextFlyer(
+    transition: PlayerMiniTransition,
+    src: TextAnchor?,
+    tgt: TextAnchor?,
+    text: String,
+    weight: FontWeight,
+    z: Float,
+) {
+    if (src == null || tgt == null || text.isEmpty()) return
+    if (tgt.width <= 0f || tgt.fontSizeSp <= 0f || src.fontSizeSp <= 0f) return
+    val p = transition.progress
+    val density = LocalDensity.current
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val srcStyleBase = src.style ?: body(src.fontSizeSp, weight, Color.Unspecified)
+    val tgtStyleBase = tgt.style ?: body(tgt.fontSizeSp, weight, Color.Unspecified)
+    val srcStyle = srcStyleBase.copy(fontWeight = weight, fontSize = src.fontSizeSp.sp)
+    val tgtStyle = tgtStyleBase.copy(fontWeight = weight, fontSize = tgt.fontSizeSp.sp)
+    val termWidthPx = tgt.availWidthPx.roundToInt().coerceAtLeast(1)
+    // 终态一次测量：与真实标题同字符串/同样式/同宽约束，落地帧逐像素一致。
+    val term = remember(measurer, text, tgtStyle, termWidthPx, tgt.maxLines) {
+        measurer.measure(
+            text = androidx.compose.ui.text.AnnotatedString(text),
+            style = tgtStyle,
+            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
+            maxLines = tgt.maxLines,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = termWidthPx),
+        )
+    }
+    val truncated = term.didOverflowWidth || term.getLineEnd(0, visibleEnd = true) < text.length
+    val fontSizeNow = lerp(src.fontSizeSp, tgt.fontSizeSp, p)
+    val color = androidx.compose.ui.graphics.lerp(
+        srcStyle.color.takeIf { it.isSpecified } ?: LocalOrganic.current.text,
+        tgtStyle.color.takeIf { it.isSpecified } ?: LocalOrganic.current.text,
+        p,
+    )
+    // 省略号：进入前 0.35 程淡出；退出末 0.35 程淡入（progress 1→0）。
+    val ellipsisAlpha = if (!truncated) 0f else (1f - p / 0.35f).coerceIn(0f, 1f)
+    // 飞行体宽度按两端**内容宽度**插值：短歌名的槽位远比文字宽，用槽位会把文字中心
+    // 推离真实端点（退出落地时标题向左跳一截——实测 2026-12-03）。
+    val srcW = (if (src.contentWidthPx > 0f) src.contentWidthPx else src.width).coerceAtLeast(1f)
+    val tgtW = (if (tgt.contentWidthPx > 0f) tgt.contentWidthPx else tgt.width).coerceAtLeast(1f)
+    val widthNowDp = with(density) { lerp(srcW, tgtW, p).toDp() }
+    val nowStyle = tgtStyle.copy(fontSize = fontSizeNow.sp, color = color)
+    val ann = if (truncated && ellipsisAlpha > 0f) {
+        androidx.compose.ui.text.AnnotatedString.Builder(text + "…").apply {
+            addStyle(
+                androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = color.alpha * ellipsisAlpha)),
+                text.length,
+                text.length + 1,
+            )
+        }.toAnnotatedString()
+    } else {
+        androidx.compose.ui.text.AnnotatedString(text)
+    }
+    Box(
+        Modifier
+            .align(Alignment.TopStart)
+            .offset {
+                androidx.compose.ui.unit.IntOffset(
+                    lerp(src.x, tgt.x, p).roundToInt(),
+                    lerp(src.y, tgt.y, p).roundToInt(),
+                )
+            }
+            .requiredSize(widthNowDp, with(density) { lerp(src.height, tgt.height, p).toDp() })
+            .graphicsLayer { alpha = if (p < 0.999f) 1f else 0f }
+            .zIndex(z),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            ann,
+            style = nowStyle,
+            softWrap = false,
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+        )
     }
 }
 
@@ -417,6 +565,8 @@ fun PlayerMiniOverlay(
         }
     }
 
+    // 转场窗口裁切用的 Path：remember 到组合上，绘制期只 reset+重写坐标，不逐帧分配。
+    val morphPath = remember { Path() }
     Box(
         Modifier
             .fillMaxSize()
@@ -490,11 +640,10 @@ fun PlayerMiniOverlay(
                         val right = card.right + (size.width - card.right) * p
                         val bottom = card.bottom + (size.height - card.bottom) * p
                         val corner = 12.dp.toPx() * (1f - p)
-                        clipPath(
-                            Path().apply {
-                                addRoundRect(RoundRect(left, top, right, bottom, corner, corner))
-                            },
-                        ) {
+                        // 复用 remember 的 Path，每帧只改坐标——避免每帧分配新 Path
+                        morphPath.reset()
+                        morphPath.addRoundRect(RoundRect(left, top, right, bottom, corner, corner))
+                        clipPath(morphPath) {
                             this@drawWithContent.drawContent()
                         }
                         AnimProbe.record(

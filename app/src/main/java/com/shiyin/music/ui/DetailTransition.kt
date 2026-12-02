@@ -172,6 +172,13 @@ data class TextAnchor(
      * 各按真实字族排版，交接帧不再换字体。null = 未知，飞行体退回 `body()`。
      */
     val style: androidx.compose.ui.text.TextStyle? = null,
+    /**
+     * 这一端**实际绘制出的文字内容宽度**（px，`TextLayoutResult.size.width`）。
+     *
+     * 短歌名场景必须用它而不是布局槽位宽度做插值：槽位通常远比文字宽，用槽位宽度会让
+     * 飞行体把文字中心误推到槽位中心（与真实端点差出几十 px）。默认 = width 保持旧语义。
+     */
+    val contentWidthPx: Float = width,
 )
 
 /** 歌单详情在覆盖层模式下的参数；标题飞行 + 封面共享，其余元素错开。 */

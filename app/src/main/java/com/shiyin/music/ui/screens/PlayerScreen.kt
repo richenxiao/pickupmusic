@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -100,8 +102,12 @@ import com.shiyin.music.ui.components.rememberCoverPalette
 import com.shiyin.music.ui.components.shadowLg
 import com.shiyin.music.ui.components.shadowMd
 import com.shiyin.music.ui.icons.Lucide
+import com.shiyin.music.ui.playerRestAnchor
+import com.shiyin.music.ui.playerTextAnchor
 import com.shiyin.music.ui.theme.Caprasimo
 import com.shiyin.music.ui.theme.LocalOrganic
+import androidx.compose.ui.composed
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.media3.common.Player as XPlayer
 import kotlinx.coroutines.launch
 
@@ -115,10 +121,58 @@ private val PLAYER_TOPBAR_BLOCK = 46.dp
 /** 歌词卡片「识别中→已有歌词」的缓动(高度过渡 + 逐行上浮共用)。 */
 private val RevealEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
+/** 播放页控件：不显示圆形涟漪，按下轻微缩小，松手回到原尺寸。 */
+private fun Modifier.playerPressScale(
+    interactionSource: MutableInteractionSource,
+): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.90f else 1f, label = "playerPressScale")
+    graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/** 五组共享元素：转场中由顶层覆盖层绘制，原位副本暂时隐藏（目标测得后才隐藏）。
+ *  注意必须用 this（保住调用方已有的 size/fillMaxWidth 等尺寸链）——写成
+ *  Modifier.playerRestAnchor 会另起一条链，把 74dp 播放键塌成 28dp 图标大小。 */
+private fun Modifier.playerMiniSlot(
+    vm: MainViewModel,
+    transition: com.shiyin.music.ui.PlayerMiniTransition,
+    target: () -> androidx.compose.ui.geometry.Rect?,
+    record: (androidx.compose.ui.geometry.Rect) -> Unit,
+): Modifier = this.playerRestAnchor(transition, record).graphicsLayer {
+    if (!vm.playerCoverHidden && !vm.playerFlightFading && target() != null) {
+        val p = transition.progress
+        if (p < 0.999f) alpha = 0f
+    }
+}
+
+/** 非共享 chrome：42%–100% 上浮淡入（退出反向，与设计预览同一节奏）。 */
+private fun Modifier.playerChrome(
+    vm: MainViewModel,
+    transition: com.shiyin.music.ui.PlayerMiniTransition,
+    riseDp: Float = 16f,
+): Modifier = graphicsLayer {
+    if (!vm.playerCoverHidden && !vm.playerFlightFading) {
+        val p = transition.progress
+        val a = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
+        alpha = a
+        translationY = (1f - a) * riseDp.dp.toPx()
+    }
+}
+
 @Composable
-fun PlayerScreen(vm: MainViewModel) {
+fun PlayerScreen(
+    vm: MainViewModel,
+    transition: com.shiyin.music.ui.PlayerMiniTransition,
+) {
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
+    // 迷你↔全屏文字飞行锚点（与首页↔专辑同一口径：真实样式+可用宽度）。
+    val playerDensity = androidx.compose.ui.platform.LocalDensity.current
+    val playerTitleLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val playerArtistLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     // 每次打开播放页都复位：上一次飞行被打断时可能停在"封面已隐藏"。
     LaunchedEffect(Unit) { vm.playerCoverHidden = false }
     // v5.2 Bug1: Activity context for SystemOutputSwitcherDialogController.showDialog —
@@ -238,6 +292,7 @@ fun PlayerScreen(vm: MainViewModel) {
                             Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(slotRatio!!)
+                                .playerMiniSlot(vm, transition, { transition.playerCover }) { transition.playerCover = it }
                                 .shadowLg(RoundedCornerShape(16.dp))
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(barColor),
@@ -258,6 +313,9 @@ fun PlayerScreen(vm: MainViewModel) {
                                 // **alpha 必须在 shadowLg 外层**：阴影是独立绘制节点，
                                 // 挂在 alpha 里侧时封面藏了、阴影还留在原位，成一个空心
                                 // 圆角框（用户 2026-11-14 截图）。
+                                .playerMiniSlot(vm, transition, { transition.playerCover }) {
+                                    transition.playerCover = it
+                                }
                                 .graphicsLayer {
                                     val a = if (vm.playerCoverHidden) 0f else 1f
                                     alpha = a
@@ -317,6 +375,7 @@ fun PlayerScreen(vm: MainViewModel) {
                             .graphicsLayer { alpha = if (vm.playerCoverHidden) 0f else 1f }
                             .clip(RoundedCornerShape(16.dp))
                             .background(placeholderBg)
+                            .playerMiniSlot(vm, transition, { transition.playerCover }) { transition.playerCover = it }
                             // 无位图也有稳定封面：与真实分支同一份屏幕矩形与专辑点击入口。
                             .onGloballyPositioned { coords ->
                                 val p = coords.positionInWindow()
@@ -361,15 +420,18 @@ fun PlayerScreen(vm: MainViewModel) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         track.title,
-                        // 中文没加粗的根因：`heading()` 用的 Caprasimo **只有 Normal 一个字重、
-                        // 且不含 CJK 字形** —— 英文走 Caprasimo 的重体、中文却回退到系统**常规**体，
-                        // 于是"英文粗、中文细"（用户实测播放页歌名太细）。
-                        // 显式要求 Bold：Caprasimo 侧由 FontSynthesis 合成粗体，中文回退链也取
-                        // 系统的粗体面 —— 与底栏标签（Figtree + FontWeight.Bold）同粗细。
-                        style = heading(24).copy(fontWeight = FontWeight.Bold),
+                        // 2026-12-03 用户拍板：歌名改用 Figtree Bold（与迷你栏同一字族）。
+                        // 原 heading(24)=Caprasimo 只有英文展示字形、无 CJK——中文歌名一直
+                        // 在回退系统粗体，且迷你↔全屏飞行两端字体不同，落地帧必跳。
+                        // 字号/字重/行高保持不变，只换字族。
+                        style = body(24f, FontWeight.Bold, c.text)
+                            .copy(lineHeight = (24f * 1.12f).sp),
                         maxLines = 1,
+                        onTextLayout = { playerTitleLayout.value = it },
                         // v5.2 #66: 长歌名跑马灯——停 6s 后循环滚出未显示部分（火车过隧道）。
                         modifier = Modifier
+                            .playerMiniSlot(vm, transition, { transition.playerTitle }) { transition.playerTitle = it }
+                            .playerTextAnchor(transition, playerTitleLayout) { transition.playerTitleAnchor = it }
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
                                 // §8：点歌名与点封面同样飞进专辑，落定后再滚动到当前曲目。
@@ -452,7 +514,10 @@ fun PlayerScreen(vm: MainViewModel) {
                         track.artist,
                         style = body(14.5f, FontWeight.Normal, c.n600),
                         maxLines = 1,
+                        onTextLayout = { playerArtistLayout.value = it },
                         modifier = Modifier
+                            .playerMiniSlot(vm, transition, { transition.playerArtist }) { transition.playerArtist = it }
+                            .playerTextAnchor(transition, playerArtistLayout) { transition.playerArtistAnchor = it }
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { vm.goArtistOf(track.id, vm.playerCoverRectScreen) }
                             .then(artistSrcAnchor)
@@ -481,10 +546,15 @@ fun PlayerScreen(vm: MainViewModel) {
                             onClick = { vm.toggleFav(track.id) },
                             onLongClick = { vm.saveSheetFor = track.id },
                         ),
-                    contentAlignment = Alignment.Center,
+                    // Keyline 对齐（2026-11-30）：图标右缘贴右侧基准线——原本图标在 38dp
+                    // 热区里居中，视觉右缘比封面/进度条的内边距缩进 ~4dp。触区尺寸不变。
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
                     com.shiyin.music.ui.components.FavIcon(
                         vm.isFav(track.id), 30.dp, c.n500, interactionSource = favSrc,
+                        modifier = Modifier
+                            .offset(x = 1.25.dp)
+                            .playerMiniSlot(vm, transition, { transition.playerFav }) { transition.playerFav = it },
                     )
                 }
             }
@@ -523,6 +593,12 @@ fun PlayerScreen(vm: MainViewModel) {
             }
             val shownPct = scrubFraction ?: if (playing) smoothPct else pct
             val shownPosMs = (scrubFraction?.let { it * durMs } ?: vm.player.displayPositionMs()).toLong()
+            // 2026-12-03 实测录屏取证：转场期间（playerChrome 上浮+淡入时）thumb 圆球
+            // 不渲染、落地后才"凭空补上"（用户："落地即为结束，不能再渲染其他元素"）。
+            // 根因是 thumb 在填充轨道**之外**靠 BoxWithConstraints+offset 自定位，
+            // 转场组合/clip 窗口期间这个独立分支的定位会丢帧。
+            // 修法：把 thumb 挪进填充轨道 Box 的 EndCenter——它的位置恒等于填充右缘，
+            // 与轨道同生同灭，天然不可能"轨道在、thumb 不在"。scrub 放大/光晕逻辑不变。
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -585,33 +661,39 @@ fun PlayerScreen(vm: MainViewModel) {
                     },
                 contentAlignment = Alignment.CenterStart,
             ) {
+                // ⚠️ playerChrome 不能挂在 6dp 容器上：graphicsLayer 的 alpha</<1 会
+                // 把内容合成到**节点大小的离屏 layer**，thumb 15dp 凸出 6dp 边界的部分
+                // 全部被裁——转场期间"thumb 不渲染、落地后才蹦出来"的根因
+                // （2026-12-03 橙色连通域取证：转场帧只有 11px 高的填充条，无 30px 圆球）。
+                // 所以轨道与 thumb 各带一份同参数 chrome（同步淡入上浮），
+                // thumb 的 chrome 挂在 15dp 高的包装上，离屏 layer 完整包住圆球。
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(6.dp)
+                        .playerChrome(vm, transition, riseDp = 13f)
                         .clip(RoundedCornerShape(3.dp))
                         .background(c.n200)
                 )
                 Box(
                     Modifier
-                        .fillMaxWidth(shownPct)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(c.accent)
-                )
-                // v1.4.0:必须显式竖直居中 —— BoxWithConstraints 默认 contentAlignment 是 TopStart,
-                // 而滑块用 requiredSize(15.dp) 真的溢出父级 6dp 高度 → 它会被摆在盒子**顶部**,
-                // 圆心比条身圆心低 (15-6)/2 = 4.5dp,视觉上"旋钮吊在进度条下方"。
-                //
-                // ⚠️ 必须用 CenterStart 而**不是 Center**:Center = BiasAlignment(0,0) 会**连水平
-                // 一起居中**,把滑块先摆到条中央(50%),随后 `.offset(x = …*shownPct)` 再叠加上去
-                // → 圆心实际落在「50% + 进度」。表现为"刚开始播,圆心就已经过半",进度接近末尾时
-                // 圆心直接跑出条外看不见。CenterStart = BiasAlignment(-1, 0):水平靠 start、
-                // 竖直居中,offset 便从条首起算,圆心才与填充头部重合。
-                androidx.compose.foundation.layout.BoxWithConstraints(
-                    Modifier.fillMaxWidth(),
+                        .fillMaxWidth()
+                        // 布局高 = thumb 直径：chrome 的离屏 layer 以它为准，圆球不再被裁。
+                        // ⚠️ 必须 requiredHeight（enforceIncoming=false）：父容器是 6dp 高，
+                        // 普通 height(15.dp) 会被传入约束压回 6dp，layer 还是 6dp——
+                        // thumb 凸出部分照样被裁（探针+连通域双重取证，2026-12-03）。
+                        .requiredHeight(15.dp)
+                        .playerChrome(vm, transition, riseDp = 13f),
                     contentAlignment = Alignment.CenterStart,
                 ) {
+                    // 填充轨道（6dp，垂直居中于 15dp 包装）
+                    Box(
+                        Modifier
+                            .fillMaxWidth(shownPct)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(c.accent)
+                    )
                     // v1.5.0 B1④:scrub 期间 thumb 放大 + 光晕,松手 spring 收回。
                     // 跟手原则不变(scrub 位置直取手指值,无滤抖/延迟);动效只在状态切换上。
                     val isScrubbing = scrubFraction != null
@@ -625,36 +707,44 @@ fun PlayerScreen(vm: MainViewModel) {
                         tween(180),
                         label = "glow",
                     )
-                    // 外层 wrapper 用 requiredSize(thumbSize) 保住原定位语义
-                    // (offset = (maxWidth - thumbSize) * shownPct,与 15dp 版本一致);
-                    // 光晕 requiredSize(thumbSize + 16.dp) 在 wrapper 内居中,溢出部分
-                    // 是绘制,不参与命中测试(触区仍由父级 6dp Box 的 pointerInput 决定)。
+                    // thumb 右缘与填充右缘齐平（CenterEnd of 同一份 fillMaxWidth(shownPct)）。
                     Box(
                         Modifier
-                            .offset(x = (maxWidth - thumbSize) * shownPct)
-                            .requiredSize(thumbSize),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth(shownPct)
+                            .requiredHeight(15.dp),
+                        contentAlignment = Alignment.CenterEnd,
                     ) {
-                        // 光晕(先画=底层)
                         Box(
-                            Modifier
-                                .requiredSize(thumbSize + 16.dp)
-                                .clip(CircleShape)
-                                .background(c.accent.copy(alpha = glowAlpha))
-                        )
-                        // thumb
-                        Box(
-                            Modifier
-                                .requiredSize(thumbSize)
-                                .clip(CircleShape)
-                                .background(c.accent)
-                        )
+                            Modifier.requiredSize(thumbSize),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            // 光晕(先画=底层)
+                            Box(
+                                Modifier
+                                    .requiredSize(thumbSize + 16.dp)
+                                    .clip(CircleShape)
+                                    .background(c.accent.copy(alpha = glowAlpha))
+                            )
+                            // thumb
+                            Box(
+                                Modifier
+                                    .requiredSize(thumbSize)
+                                    .clip(CircleShape)
+                                    .background(c.accent)
+                            )
+                        }
                     }
                 }
             }
             // v1.3.x 实测反馈(两次):时间行与进度条**挨得太近**——加 12dp 上间距
             // (原来只有进度条 Box 底部到文字的自然间距,视觉上贴在一起)。
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .playerChrome(vm, transition, riseDp = 13f)
+                    .padding(top = 12.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(formatDuration(shownPosMs / 1000), style = body(12f, FontWeight.Normal, c.n600))
                 Text(formatDuration(durMs / 1000), style = body(12f, FontWeight.Normal, c.n600))
             }
@@ -667,27 +757,39 @@ fun PlayerScreen(vm: MainViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .clickable { vm.player.toggleShuffle() },
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.Shuffle, 19.dp, if (vm.player.shuffleFlag) c.a700 else c.n500) }
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable { vm.player.prev() },
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.SkipBack, 26.dp, c.text) }
+                // 端点按路径坐标 + 描边补偿画布留白：Shuffle 左缘 = (2 - 2.75/2) × 19/24。
+                PlayerTransportIcon(
+                    size = 42.dp,
+                    align = Alignment.CenterStart,
+                    icon = Lucide.Shuffle,
+                    iconSize = 19.dp,
+                    tint = if (vm.player.shuffleFlag) c.a700 else c.n500,
+                    iconModifier = Modifier.offset(x = (-0.59).dp),
+                    modifier = Modifier.playerChrome(vm, transition),
+                    onClick = { vm.player.toggleShuffle() },
+                )
+                PlayerTransportIcon(
+                    size = 52.dp,
+                    icon = Lucide.SkipBack,
+                    iconSize = 26.dp,
+                    tint = c.text,
+                    modifier = Modifier.playerChrome(vm, transition),
+                    onClick = { vm.player.prev() },
+                )
+                val playSource = remember { MutableInteractionSource() }
                 Box(
                     Modifier
                         .size(74.dp)
+                        .playerMiniSlot(vm, transition, { transition.playerPlay }) { transition.playerPlay = it }
+                        .playerPressScale(playSource)
                         .shadowMd(CircleShape)
                         .clip(CircleShape)
                         .background(c.accent)
-                        .clickable { vm.player.toggle() },
+                        .clickable(
+                            interactionSource = playSource,
+                            indication = null,
+                            onClick = { vm.player.toggle() },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     OIcon(
@@ -696,61 +798,79 @@ fun PlayerScreen(vm: MainViewModel) {
                         modifier = if (vm.player.isPlaying) Modifier else Modifier.offset(x = 2.dp),
                     )
                 }
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable { vm.player.next() },
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.SkipForward, 26.dp, c.text) }
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .clickable { vm.player.cycleRepeat() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    OIcon(
-                        // v1.3.10 需求 A25:单曲循环用官方 repeat-1 图标,
-                        // 不再在 Repeat 上叠一个 9sp 的"1"(叠字又糊又土)。
-                        if (vm.player.repeatMode == XPlayer.REPEAT_MODE_ONE) Lucide.Repeat1 else Lucide.Repeat,
-                        19.dp,
-                        if (vm.player.repeatMode != XPlayer.REPEAT_MODE_OFF) c.a700 else c.n500,
-                    )
-                }
+                PlayerTransportIcon(
+                    size = 52.dp,
+                    icon = Lucide.SkipForward,
+                    iconSize = 26.dp,
+                    tint = c.text,
+                    modifier = Modifier.playerChrome(vm, transition),
+                    onClick = { vm.player.next() },
+                )
+                PlayerTransportIcon(
+                    size = 42.dp,
+                    align = Alignment.CenterEnd,
+                    icon = if (vm.player.repeatMode == XPlayer.REPEAT_MODE_ONE) Lucide.Repeat1 else Lucide.Repeat,
+                    iconSize = 19.dp,
+                    tint = if (vm.player.repeatMode != XPlayer.REPEAT_MODE_OFF) c.a700 else c.n500,
+                    iconModifier = Modifier.offset(x = 1.68.dp),
+                    modifier = Modifier.playerChrome(vm, transition),
+                    onClick = { vm.player.cycleRepeat() },
+                )
             }
 
             // 固定两端 + 中间自选（1..4）同一行，40dp 方形热区，纯线性图标、无底色。
+            // Keyline 对齐（2026-11-30）：去掉原先额外的 8dp 左右内边距，与封面/标题/
+            // 进度条共用父级 24dp 基准线；最左「输出设备」/最右「播放列表」固定在
+            // 40dp 槽位内贴边（图标外缘对齐基准线），中间项在 weight(1f) 内均分，
+            // 选 1~4 个中间按钮时两端位置纹丝不动。
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlayerBarIcon(Lucide.Speaker, 21.dp) {
+                PlayerBarIcon(
+                    Lucide.Speaker, 21.dp, Alignment.CenterStart,
+                    iconModifier = Modifier.offset(x = (-2.30).dp),
+                    iconExtra = Modifier.playerMiniSlot(vm, transition, { transition.playerSpeaker }) { transition.playerSpeaker = it },
+                ) {
                     SystemOutputSwitcherDialogController.showDialog(ctx)
                 }
-                vm.playerShortcuts.forEach { action ->
-                    PlayerBarIcon(action.icon, 20.dp) {
-                        when (action) {
-                            com.shiyin.music.ui.PlayerShortcutAction.INFO -> vm.trackInfoOpen = true
-                            com.shiyin.music.ui.PlayerShortcutAction.SAVE_TO_PLAYLIST -> vm.saveSheetFor = track.id
-                            com.shiyin.music.ui.PlayerShortcutAction.ALBUM ->
-                                if (track.album != com.shiyin.music.data.NO_ALBUM) vm.goAlbumOf(track.id, highlight = false)
-                            com.shiyin.music.ui.PlayerShortcutAction.ARTIST -> vm.goArtistOf(track.id)
-                            com.shiyin.music.ui.PlayerShortcutAction.SLEEP -> vm.pMenuView = "timer"
-                            com.shiyin.music.ui.PlayerShortcutAction.SPEED -> vm.pMenuView = "speed"
-                            com.shiyin.music.ui.PlayerShortcutAction.KEY -> vm.pMenuView = "key"
-                            com.shiyin.music.ui.PlayerShortcutAction.KARAOKE ->
-                                if (vm.karaokeEnabled) vm.pMenuView = "karaoke"
-                            com.shiyin.music.ui.PlayerShortcutAction.LYRICS_SOURCE -> vm.lyricsSourcePicker = true
-                            com.shiyin.music.ui.PlayerShortcutAction.HIDE_TRACK -> vm.toggleTrackHidden(track.id)
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .playerChrome(vm, transition, riseDp = 19f),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    vm.playerShortcuts.forEach { action ->
+                        PlayerBarIcon(action.icon, 20.dp) {
+                            when (action) {
+                                com.shiyin.music.ui.PlayerShortcutAction.INFO -> vm.trackInfoOpen = true
+                                com.shiyin.music.ui.PlayerShortcutAction.SAVE_TO_PLAYLIST -> vm.saveSheetFor = track.id
+                                com.shiyin.music.ui.PlayerShortcutAction.ALBUM ->
+                                    if (track.album != com.shiyin.music.data.NO_ALBUM) vm.goAlbumOf(track.id, highlight = false)
+                                com.shiyin.music.ui.PlayerShortcutAction.ARTIST -> vm.goArtistOf(track.id)
+                                com.shiyin.music.ui.PlayerShortcutAction.SLEEP -> vm.pMenuView = "timer"
+                                com.shiyin.music.ui.PlayerShortcutAction.SPEED -> vm.pMenuView = "speed"
+                                com.shiyin.music.ui.PlayerShortcutAction.KEY -> vm.pMenuView = "key"
+                                com.shiyin.music.ui.PlayerShortcutAction.KARAOKE ->
+                                    if (vm.karaokeEnabled) vm.pMenuView = "karaoke"
+                                com.shiyin.music.ui.PlayerShortcutAction.LYRICS_SOURCE -> vm.lyricsSourcePicker = true
+                                com.shiyin.music.ui.PlayerShortcutAction.HIDE_TRACK -> vm.toggleTrackHidden(track.id)
+                            }
                         }
                     }
                 }
-                PlayerBarIcon(Lucide.ListQueue, 21.dp) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
+                PlayerBarIcon(
+                    Lucide.ListQueue, 21.dp, Alignment.CenterEnd,
+                    iconModifier = Modifier.offset(x = 2.08.dp),
+                    modifier = Modifier.playerChrome(vm, transition, riseDp = 19f),
+                ) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
             }
 
-            LyricsPeekCard(vm, artBg, artFg, dimC, btnBg)
+            LyricsPeekCard(
+                vm, artBg, artFg, dimC, btnBg,
+                Modifier.playerChrome(vm, transition, riseDp = 24f),
+            )
         }
 
         // ⚠️ 顶栏是**外层 Box 的最后一个子项**（后绘制 = 叠在滚动内容之上），**不在滚动容器里**。
@@ -759,7 +879,12 @@ fun PlayerScreen(vm: MainViewModel) {
         // 位置/大小/样式与原版一字不改；insets 与留白自带（外层 Box 只额外承担了
         // 底部导航栏让位，见上面的 .navigationBarsPadding）。
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp).padding(top = 6.dp),
+            Modifier
+                .fillMaxWidth()
+                .playerChrome(vm, transition)
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -791,21 +916,62 @@ fun PlayerScreen(vm: MainViewModel) {
     }
 }
 
-/** 底栏统一按钮：40dp 方形热区、圆角方形水波纹、纯线性图标，无背景光圈。 */
-@androidx.compose.runtime.Composable
-private fun PlayerBarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, iconSize: androidx.compose.ui.unit.Dp = 20.dp, onClick: () -> Unit) {
-    val c = LocalOrganic.current
+/** 播控按钮：固定原热区，不显示涟漪；图标与点击回调保持原样。 */
+@Composable
+private fun PlayerTransportIcon(
+    size: androidx.compose.ui.unit.Dp,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconSize: androidx.compose.ui.unit.Dp,
+    tint: Color,
+    align: Alignment = Alignment.Center,
+    iconModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
     Box(
-        Modifier
+        modifier
+            .size(size)
+            .playerPressScale(source)
+            .clip(CircleShape)
+            .clickable(interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = align,
+    ) { OIcon(icon, iconSize, tint, modifier = iconModifier) }
+}
+
+/** 底栏统一按钮：40dp 方形热区、纯线性图标，无背景与圆形涟漪。
+ *  align/iconModifier 只校准视觉边缘，热区和点击行为不变。 */
+@androidx.compose.runtime.Composable
+private fun PlayerBarIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp,
+    align: Alignment = Alignment.Center,
+    iconModifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
+    iconExtra: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val c = LocalOrganic.current
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier
             .size(40.dp)
+            .playerPressScale(source)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { OIcon(icon, iconSize, c.n600) }
+            .clickable(interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = align,
+    ) { OIcon(icon, iconSize, c.n600, modifier = iconModifier.then(iconExtra)) }
 }
 
 @Composable
-private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: Color, btnBg: Color) {
+private fun LyricsPeekCard(
+    vm: MainViewModel,
+    artBg: Color,
+    artFg: Color,
+    dimC: Color,
+    btnBg: Color,
+    modifier: Modifier = Modifier,
+) {
     val c = LocalOrganic.current
     val track = vm.trackById(vm.player.currentId) ?: return
     val ly = vm.currentLyrics
@@ -834,7 +1000,7 @@ private fun LyricsPeekCard(vm: MainViewModel, artBg: Color, artFg: Color, dimC: 
     val hasLyrics = lines.isNotEmpty() && ly != null
 
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(top = 22.dp, bottom = 28.dp)
             .shadowMd(RoundedCornerShape(28.dp))

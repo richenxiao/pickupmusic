@@ -1483,14 +1483,18 @@ private fun MiniPlayer(
                                         indication = null,
                                     ) { vm.playerOpen = true },
                             ) {
+                                val titleLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                                val artistLayout = remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
                                 Text(
                                     pageTrack.title,
                                     style = body(13.5f, FontWeight.Bold, c.text),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { titleLayout.value = it },
                                     modifier = if (slotIndex == 1) {
                                         Modifier.miniTransitionSlot(vm, transition) { transition.miniTitle }
                                             .playerMiniAnchor(transition) { transition.miniTitle = it }
+                                            .playerTextAnchor(transition, titleLayout) { transition.miniTitleAnchor = it }
                                     } else Modifier,
                                 )
                                 // v1.3.10: 补 overflow——原实现只有 maxLines,Compose 默认 Clip,
@@ -1501,9 +1505,11 @@ private fun MiniPlayer(
                                     style = body(11.5f, FontWeight.Normal, c.n600),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { artistLayout.value = it },
                                     modifier = if (slotIndex == 1) {
                                         Modifier.miniTransitionSlot(vm, transition) { transition.miniArtist }
                                             .playerMiniAnchor(transition) { transition.miniArtist = it }
+                                            .playerTextAnchor(transition, artistLayout) { transition.miniArtistAnchor = it }
                                     } else Modifier,
                                 )
                             }
@@ -1658,8 +1664,8 @@ private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
                         .weight(1f)
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        // 选中指示：柔和圆角矩形的浅橙底；其余结构/图标/标签/切换逻辑不变。
-                        .background(if (active) c.a200 else Color.Transparent)
+                        // 2026-12-02 用户拍板：去掉选中项浅红底（"不好看"）——选中态
+                        // 只靠图标放大回弹 + 颜色，不再铺底色。
                         .testTag("nav_" + tab.name.lowercase())
                         // 2026-10-23 用户：去掉触碰水波纹——浅色模式下太明显，
                         // 手指一碰就亮一片、比滑动胶囊先反应，视觉上抢戏。
