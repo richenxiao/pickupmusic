@@ -316,7 +316,7 @@ class PlaybackService : MediaSessionService() {
                 val dao = com.shiyin.music.data.db.AppDatabase.get(appContext).dao()
                 val exists = dao.playlistHasTrack("p3", mediaId)
                 if (exists) dao.removeFromPlaylist("p3", mediaId)
-                else dao.addToPlaylist(com.shiyin.music.data.db.PlaylistTrackEntity("p3", mediaId, System.currentTimeMillis()))
+                else dao.addToPlaylist(com.shiyin.music.data.db.PlaylistTrackEntity("p3", mediaId, System.currentTimeMillis(), dao.nextPlaylistTrackPosition("p3")))
             } catch (e: Exception) {
                 android.util.Log.w("PlaybackService", "通知栏点赞落库失败 mediaId=$mediaId", e)
             }

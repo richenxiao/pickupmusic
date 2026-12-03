@@ -1149,6 +1149,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var plId by mutableStateOf<String?>(null)
     // v3.0: playlist detail ⋮ menu + edit dialogs (rename / cover / delete)
     var plMenuOpen by mutableStateOf(false)
+    var plEdit by mutableStateOf(false)
     var plRenameFor by mutableStateOf<String?>(null)
     var plCoverPickerFor by mutableStateOf<String?>(null)
     var plDeleteFor by mutableStateOf<String?>(null)
@@ -1587,6 +1588,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         albumEdit = false
         albumEditText = false
         albumMenuOpen = false
+        plEdit = false
         batchMoveMode = false
         batchMoveSelected = emptySet()
         hlId = null
@@ -2791,7 +2793,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dao.playlistsFlow().collect { playlists = it } }
         viewModelScope.launch {
             dao.playlistTracksFlow().collect { l ->
-                playlistTracks = l.sortedBy { it.addedAt }.groupBy({ it.playlistId }, { it.mediaId })
+                playlistTracks = l.groupBy { it.playlistId }.mapValues { (_, rows) ->
+                    com.shiyin.music.data.PlaylistOrderRules.orderedIds(rows)
+                }
             }
         }
         viewModelScope.launch { dao.lyricsFlow().collect { l -> savedLyricsMap = l.associateBy { it.mediaId } } }
@@ -4298,8 +4302,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = load()
             when (res) {
-                is com.shiyin.music.data.ai.AgentAttachmentFactory.Result.Ok ->
-                    agentDraftAttachments = agentDraftAttachments + res.attachment
+                is com.shiyin.music.data.ai.AgentAttachmentFactory.Result.Ok -> {
+                    val saved = runCatching {
+                        com.shiyin.music.data.ai.AgentAttachmentStore.persist(getApplication(), res.attachment)
+                    }.getOrNull()
+                    if (saved != null) agentDraftAttachments = agentDraftAttachments + saved
+                    else agentMessages = agentMessages + AgentMessage("agent", "附件没能保存，请重新选择后再发送。")
+                }
                 is com.shiyin.music.data.ai.AgentAttachmentFactory.Result.Rejected ->
                     agentMessages = agentMessages + AgentMessage("agent", res.reason)
             }
@@ -4309,6 +4318,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeAgentAttachment(id: String) {
         agentDraftAttachments = agentDraftAttachments.filterNot { it.id == id }
+        com.shiyin.music.data.ai.AgentAttachmentStore.delete(getApplication(), id)
     }
 
     // ── v1.3.13: 空态欢迎语的会话状态(只活在进程内——进程即"会话") ──────────
@@ -4413,6 +4423,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 thinking = m.thinking,
                 steps = m.steps?.map { "${it.label}:${it.status}" }.orEmpty(),
                 tokens = m.tokens,
+                attachmentStates = m.attachments.map {
+                    com.shiyin.music.data.log.AgentChatDump.AttachmentState(
+                        name = it.displayName, kind = it.kind.name,
+                        payloadPages = it.pageDataUrls.size,
+                        hasText = !it.textContent.isNullOrBlank(),
+                        persisted = com.shiyin.music.data.ai.AgentAttachmentStore.hasPayload(getApplication(), it),
+                    )
+                },
             )
         }
         val active = llmProviders.firstOrNull { it.key == llmActiveProvider }
@@ -4815,6 +4833,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     it.processHistory.map { p -> "${p.type}:${p.label}=${p.status}(${p.durationMs}ms)" },
                 tokens = it.tokens,
                 thinkingMs = it.thinkingMs,
+                attachmentStates = it.attachments.map { att ->
+                    com.shiyin.music.data.log.AgentChatDump.AttachmentState(
+                        att.displayName, att.kind.name, att.pageDataUrls.size, !att.textContent.isNullOrBlank(),
+                        com.shiyin.music.data.ai.AgentAttachmentStore.hasPayload(getApplication(), att),
+                    )
+                },
             )
         }
         val trail = agentMessages.flatMap { it.processHistory }
@@ -4864,6 +4888,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val list = dao.allAgentConversations()
             kotlinx.coroutines.withContext(Dispatchers.Main) { agentConversations = list }
+            val config = activeLlmConfig() ?: return@launch
+            // 旧版对话没有总结状态：在真正打开历史页且连接可用时逐条补齐。
+            // 手动改名不会被自动总结覆盖；失败的留待下次连接恢复再试。
+            for (conv in list.filter { !it.titleCustom && it.titlePending }) {
+                val first = decodeAgentMessages(conv.messagesJson).firstOrNull { it.role == "user" } ?: continue
+                val request = com.shiyin.music.data.ai.agentAttachmentRequestText(first.text, first.attachments)
+                    .ifBlank { "请阅读用户提供的附件" }
+                val response = com.shiyin.music.data.ai.LlmClient.call(
+                    config,
+                    listOf("user" to com.shiyin.music.data.ai.AgentConversationTitle.prompt(request)),
+                    temperature = 0.2, maxTokens = 128, callSec = 30, noThinking = true,
+                )
+                val title = com.shiyin.music.data.ai.AgentConversationTitle.sanitize(response?.content)
+                if (title != null) dao.setGeneratedAgentConversationTitle(conv.id, title)
+                else dao.setAgentConversationTitlePending(conv.id, true)
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                agentConversations = dao.allAgentConversations()
+            }
         }
     }
 
@@ -4871,6 +4914,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun agentConversationTitle(msgs: List<AgentMessage>): String {
         val first = msgs.firstOrNull { it.role == "user" }?.text?.trim() ?: return "新对话"
         return if (first.length > 24) first.take(24) + "…" else first
+    }
+
+    /** 连接恢复后的标题总结永不带进正在进行的对话请求。 */
+    private val agentTitleScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+    )
+    private val titleTasks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** 只在首轮/上次总结失败后调用；同一对话不并发重复生成。 */
+    private fun generateAgentConversationTitle(
+        conversationId: String,
+        firstRequest: String,
+        config: com.shiyin.music.data.ai.LlmProviderConfig,
+    ) {
+        if (firstRequest.isBlank() || !titleTasks.add(conversationId)) return
+        agentTitleScope.launch {
+            try {
+                val response = com.shiyin.music.data.ai.LlmClient.call(
+                    config,
+                    listOf("user" to com.shiyin.music.data.ai.AgentConversationTitle.prompt(firstRequest)),
+                    temperature = 0.2,
+                    maxTokens = 128,
+                    callSec = 30,
+                    noThinking = true,
+                )
+                val title = com.shiyin.music.data.ai.AgentConversationTitle.sanitize(response?.content)
+                if (title != null) {
+                    dao.setGeneratedAgentConversationTitle(conversationId, title)
+                } else {
+                    dao.setAgentConversationTitlePending(conversationId, true)
+                }
+            } finally {
+                titleTasks.remove(conversationId)
+                refreshAgentConversationsFromDb()
+            }
+        }
+    }
+
+    private fun refreshAgentConversationsFromDb() {
+        agentTitleScope.launch {
+            val list = dao.allAgentConversations()
+            withContext(Dispatchers.Main) { agentConversations = list }
+        }
     }
 
     /** 当前对话整体落库（一轮完成/被打断/离开页面时调用）。空对话不落。 */
@@ -4882,34 +4968,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
             val prev = dao.allAgentConversations().firstOrNull { it.id == id }
-            // 附件的发送载荷（base64 大图）不落库——一条对话几 MB，DB 扛不住。
-            // 只保留缩略图与元数据：历史气泡仍能显示小图/文件名；重发旧消息的图
-            // 自然退化成"文字+附件标签"（模型那边拿不到图，与重启后的现实一致）。
+            val msgs = agentMessages.map { msg ->
+                if (msg.attachments.isEmpty()) msg else msg.copy(
+                    attachments = msg.attachments.map {
+                        it.copy(thumbDataUrl = com.shiyin.music.data.ai.AgentAttachmentStore.thumbnail(getApplication(), it))
+                    },
+                )
+            }
+            // 发送载荷已在选择附件时保存到私有目录；Room 只存元数据，重试时按 id 恢复。
             val stripped = msgs.map { m ->
                 if (m.attachments.isEmpty()) m
-                else m.copy(attachments = m.attachments.map { it.copy(pageDataUrls = emptyList(), textContent = null) })
+                else m.copy(attachments = m.attachments.map {
+                    com.shiyin.music.data.ai.AgentAttachmentStore.persist(getApplication(), it)
+                })
             }
             dao.upsertAgentConversation(
                 com.shiyin.music.data.db.AgentConversationEntity(
                     id = id,
                     title = prev?.title?.takeIf { it.isNotBlank() && it != "新对话" }
                         ?: agentConversationTitle(msgs),
+                    titleCustom = prev?.titleCustom ?: false,
+                    titlePending = prev?.titlePending ?: true,
                     pinned = prev?.pinned ?: 0,
                     createdAt = prev?.createdAt ?: now,
                     updatedAt = now,
                     messagesJson = com.google.gson.Gson().toJson(stripped),
                 ),
             )
+            if (prev?.titleCustom != true && prev?.titlePending != false) {
+                val first = msgs.firstOrNull { it.role == "user" }
+                val request = first?.let {
+                    com.shiyin.music.data.ai.agentAttachmentRequestText(it.text, it.attachments)
+                }.orEmpty().ifBlank { "请阅读用户提供的附件" }
+                activeLlmConfig()?.let { generateAgentConversationTitle(id, request, it) }
+            }
         }
     }
-
-    /** 打开一段历史对话：消息装入当前页 + 最后一条用户消息复制进输入框
-     *  （发送时**覆盖**该条起的后续内容——主流产品的「编辑重发」语义，
-     *  不是另起新消息）。 */
+    /** 打开一段历史对话：消息装入当前页；不自动把旧问句回填输入框。 */
     fun openAgentConversation(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val row = dao.allAgentConversations().firstOrNull { it.id == id } ?: return@launch
-            val msgs = decodeAgentMessages(row.messagesJson)
+            val msgs = decodeAgentMessages(row.messagesJson).map { msg ->
+                if (msg.attachments.isEmpty()) msg else msg.copy(
+                    attachments = msg.attachments.map {
+                        it.copy(thumbDataUrl = com.shiyin.music.data.ai.AgentAttachmentStore.thumbnail(getApplication(), it))
+                    },
+                )
+            }
             kotlinx.coroutines.withContext(Dispatchers.Main) {
                 agentConversationId = id
                 agentMessages = msgs
@@ -4930,7 +5035,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (msg.role != "user") return
         agentDraft = msg.text
         // 附件也装回草稿区——覆盖重发不该把图悄悄丢掉。
-        agentDraftAttachments = msg.attachments
+        val restored = msg.attachments.map {
+            com.shiyin.music.data.ai.AgentAttachmentStore.restore(getApplication(), it)
+        }
+        if (restored.any { it.pageDataUrls.isEmpty() && it.textContent.isNullOrBlank() }) {
+            agentMessages = agentMessages + AgentMessage(
+                "agent", "这段旧对话的附件本体已不可用，请重新选择附件后再编辑发送。",
+            )
+            return
+        }
+        agentDraftAttachments = restored
         agentEditFromIndex = index
     }
 
@@ -4954,18 +5068,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun renameAgentConversation(id: String, title: String) {
         viewModelScope.launch(Dispatchers.IO) {
             dao.renameAgentConversation(id, title.trim().ifBlank { "新对话" })
+            dao.markAgentConversationTitleCustom(id)
             loadAgentConversations()
         }
     }
 
-    fun deleteAgentConversation(id: String) {
+    fun deleteAgentConversation(id: String) = deleteAgentConversations(setOf(id))
+
+    fun setAgentConversationsPinned(ids: Set<String>) {
+        if (ids.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            dao.deleteAgentConversation(id)
+            val pin = dao.allAgentConversations().any { it.id in ids && it.pinned != 1 }
+            for (id in ids) dao.setAgentConversationPinned(id, if (pin) 1 else 0)
+            loadAgentConversations()
+        }
+    }
+
+    fun deleteAgentConversations(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (id in ids) {
+                val row = dao.allAgentConversations().firstOrNull { it.id == id }
+                decodeAgentMessages(row?.messagesJson.orEmpty()).flatMap { it.attachments }
+                    .forEach { com.shiyin.music.data.ai.AgentAttachmentStore.delete(getApplication(), it.id) }
+                dao.deleteAgentConversation(id)
+            }
             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                if (agentConversationId == id) {
-                    agentMessages = emptyList()
-                    agentConversationId = null
-                    agentEditFromIndex = -1
+                if (agentConversationId in ids) {
+                    agentMessages = emptyList(); agentConversationId = null; agentEditFromIndex = -1
                 }
                 loadAgentConversations()
             }
@@ -4988,8 +5118,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 重试只是"用同一句重发一遍":问句本来就在上方那条用户气泡里看得见,回填纯属噪音。
         // 仍需 agentEditFromIndex-覆盖语义:从该用户消息起替换后续内容,而不是追加。
         agentEditFromIndex = userIdx
-        // 重试 = 同一句（含附件）重发一遍；发送时草稿区会被正常清空。
-        agentDraftAttachments = agentMessages[userIdx].attachments
+        // 重试恢复私有目录里的真正载荷；旧版已丢失本体的附件明确提示重选，不静默降级。
+        agentDraftAttachments = agentMessages[userIdx].attachments.map {
+            com.shiyin.music.data.ai.AgentAttachmentStore.restore(getApplication(), it)
+        }
+        val missing = agentDraftAttachments.filter {
+            it.pageDataUrls.isEmpty() && it.textContent.isNullOrBlank()
+        }
+        if (missing.isNotEmpty()) {
+            agentDraftAttachments = emptyList()
+            agentMessages = agentMessages + AgentMessage(
+                "agent", "这段旧对话只保存了附件名称，原图/文件本体无法重试。请重新选择附件后再发送。",
+            )
+            return
+        }
         sendAgentMessage(agentMessages[userIdx].text)
     }
 
@@ -5303,7 +5445,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun sendAgentMessage(text: String, confirmedPlan: com.shiyin.music.data.ai.AgentEngine.IntentPlan?) {
-        val attachments = agentDraftAttachments
+        val attachments = agentDraftAttachments.map {
+            com.shiyin.music.data.ai.AgentAttachmentStore.restore(getApplication(), it)
+        }
         if (agentRunning || (text.isBlank() && attachments.isEmpty())) return
         // v1.3.15:新一轮 → 回合序号 +1,并记下原话(推荐槽位的 TTL 按回合算;
         // 技能还要在原话里兜底扫"用户到底点了哪个歌手")。
@@ -5427,12 +5571,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     .dropLast(1)  // 当前指令的占位是空文本,已被过滤;这里再兜一层
                     .takeLast(4)
                     .map { m ->
-                        // 附件本体（base64）不进历史——每轮重复计费且图片 token 巨大；
-                        // 降级成文字标签,模型仍知道"那条消息带了什么"。
-                        val label = if (m.attachments.isEmpty()) ""
-                        else m.attachments.joinToString("、", prefix = "\n[附件: ", postfix = "]") { it.historyLabel() }
-                        m.role to (m.text.take(300) + label)
+                        // 后续轮次恢复已保存的真实附件，让模型仍能读图/读文档；
+                        // 无文字附件不伪装成此前已经下达过识别或播放任务。
+                        val restored = m.attachments.map {
+                            com.shiyin.music.data.ai.AgentAttachmentStore.restore(getApplication(), it)
+                        }
+                        m.role to com.shiyin.music.data.ai.agentAttachmentRequestText(m.text.take(300), restored)
                     }
+                    .filter { !(it.first == "user" && it.second.startsWith("用户只附上了图片或 PDF")) }
+                    .filter { it.second.isNotBlank() }
+                val historyAttachments = agentMessages.dropLast(1).filter { it.role == "user" && it.text.isNotBlank() }
+                    .takeLast(2).flatMap { it.attachments }
+                    .flatMap { com.shiyin.music.data.ai.AgentAttachmentStore.restore(getApplication(), it).pageDataUrls }
+                    .takeLast(2)
+                val historyImageMessages = history.mapIndexedNotNull { index, (role, text) ->
+                    if (role != "user" || !text.contains("[附件:")) null
+                    else {
+                        val attachment = agentMessages.firstOrNull {
+                            it.role == "user" && it.text.take(300) == text.substringBefore("\n[附件:")
+                        }?.attachments?.firstOrNull()
+                        val pages = attachment?.let {
+                            com.shiyin.music.data.ai.AgentAttachmentStore.restore(getApplication(), it).pageDataUrls.take(2)
+                        }.orEmpty()
+                        if (pages.isEmpty()) null else index to pages
+                    }
+                }.toMap()
                 // 思考链实时流出(reasoning 增量) + 聊天回复实时流出(打字机数据源)
                 var intentThinking: String? = null
                 var streamedReply: String? = null
@@ -5592,6 +5755,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         maxSearchRounds = if (Regex("歌词|找词|lrc|lyrics", RegexOption.IGNORE_CASE).containsMatchIn(text)) 3 else 2,
                         onWebEvidence = { sources -> agentWebEvidenceSources = sources },
                         history = history,
+                        historyImageMessages = historyImageMessages,
                         onThinking = { th ->
                             mainHandler.post {
                                 if (turnSerial != agentTurnSerial || turnSealed.get()) return@post
@@ -7348,7 +7512,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val name = "新歌单 #${playlists.size + 1}"
         viewModelScope.launch(Dispatchers.IO) {
             dao.upsertPlaylist(com.shiyin.music.data.db.PlaylistEntity(id, name, playlists.size))
-            dao.addToPlaylist(com.shiyin.music.data.db.PlaylistTrackEntity(id, trackId, now))
+            dao.addToPlaylist(com.shiyin.music.data.db.PlaylistTrackEntity(id, trackId, now, 1))
         }
         showToast("已创建「$name」并加入当前歌曲", null)
     }
@@ -8215,11 +8379,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return ids.mapNotNull { byId[it] }
     }
 
+    /** 拖动时只重排本歌单，事务内一次性写回，播放队列仍以当前播放曲为锚。 */
+    fun reorderPlaylistTrack(pid: String, from: Int, to: Int) {
+        val ids = playlistTracks[pid]?.toMutableList() ?: return
+        if (from !in ids.indices || to !in ids.indices || from == to) return
+        ids.add(to, ids.removeAt(from))
+        playlistTracks = playlistTracks + (pid to ids.toList())
+        val cur = player.currentId
+        if (cur != null && player.queueKey == "playlist:$pid" && ids.any { it == cur }) {
+            player.syncQueue(collapseSplitRuns(playbackFiltered(playlistTrackList(pid)), cur))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.withTransaction {
+                ids.forEachIndexed { index, mediaId ->
+                    dao.setPlaylistTrackPosition(pid, mediaId, index + 1)
+                }
+            }
+        }
+    }
+
+    /** 新增曲目放到当前手动顺序之后；老歌单仍保持添加时间顺序。 */
+    private suspend fun nextPlaylistPosition(pid: String): Int = dao.nextPlaylistTrackPosition(pid)
+
     fun togglePlaylistMembership(pid: String, mediaId: Long) {
         val inPl = playlistTracks[pid]?.contains(mediaId) == true
         viewModelScope.launch(Dispatchers.IO) {
             if (inPl) dao.removeFromPlaylist(pid, mediaId)
-            else dao.addToPlaylist(PlaylistTrackEntity(pid, mediaId, System.currentTimeMillis()))
+            else dao.addToPlaylist(PlaylistTrackEntity(pid, mediaId, System.currentTimeMillis(), nextPlaylistPosition(pid)))
         }
     }
 
@@ -8315,7 +8501,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             dao.clearPlaylistTracks(id)
             dao.deletePlaylist(id)
         }
-        plId = null
+        plId = null; plEdit = false
     }
 
     /**
@@ -10067,7 +10253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 被自动选中了"。歌单行在 chip==null 时本来就显示(见 LibraryScreen 的 chip==null
         // 分支),所以这里改选筛选既没必要、又会在退出后留下一个用户没选过的筛选态。
         if (tab != Tab.Library) pendingLibraryReveal = true
-        plId = pid; tab = Tab.Library
+        plId = pid; tab = Tab.Library; plEdit = false
         settingsOpen = false; albumKey = null; artistKey = null
     }
 

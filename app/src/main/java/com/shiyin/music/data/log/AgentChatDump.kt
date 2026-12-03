@@ -26,6 +26,16 @@ internal object AgentChatDump {
         val steps: List<String>,
         val tokens: Pair<Int, Int>?,
         val thinkingMs: Long = 0L,
+        val attachmentStates: List<AttachmentState> = emptyList(),
+    )
+
+    /** 只记录附件是否真正可重试，不导出 base64 本体。 */
+    data class AttachmentState(
+        val name: String,
+        val kind: String,
+        val payloadPages: Int,
+        val hasText: Boolean,
+        val persisted: Boolean,
     )
 
     /** 环境信息(便于判断"是不是这个模型/这个版本的问题")。 */
@@ -74,6 +84,13 @@ internal object AgentChatDump {
             sb.append("      \"steps\": [").append(m.steps.joinToString(", ") { str(it) }).append("]")
             m.tokens?.let { (p, c) ->
                 sb.append(",\n      \"tokens\": {\"prompt\": ").append(p).append(", \"completion\": ").append(c).append("}")
+            }
+            if (m.attachmentStates.isNotEmpty()) {
+                sb.append(",\n      \"attachments\": [")
+                sb.append(m.attachmentStates.joinToString(", ") {
+                    "{\"name\":${str(it.name)},\"kind\":${str(it.kind)},\"payloadPages\":${it.payloadPages},\"hasText\":${it.hasText},\"persisted\":${it.persisted}}"
+                })
+                sb.append("]")
             }
             sb.append("\n    }").append(if (i == messages.lastIndex) "" else ",").append("\n")
         }

@@ -1319,10 +1319,8 @@ fun CoverArt(
 }
 
 /**
- * v3.0: A 2x2 mosaic assembled from up to four distinct album covers, used as
- * the default playlist cover when the user hasn't picked one. Employs linear
- * stacks of [CoverArt] thumbnails so it reuses the embedded-art cache (no
- * extra downloads). Fewer than 4 distinct covers center a smaller tile.
+ * 默认封面少于五首是第一首，五首及以上为前四个不同专辑的四拼图。
+ * 复用 [CoverArt] 的封面缓存；大图请求高分辨率档，避免放大列表缩略图。
  */
 @Composable
 fun CoverArtMosaic(
@@ -1331,19 +1329,16 @@ fun CoverArtMosaic(
     shape: Shape = RoundedCornerShape(10.dp),
     fillToParent: Boolean = false,
     modifier: Modifier = Modifier,
+    highResolution: Boolean = false,
 ) {
     val c = LocalOrganic.current
-    // Pick up to 4 distinct covers by albumId.
-    val distinct = remember(tracks) {
-        val seen = HashSet<Long>()
-        val out = ArrayList<Track>()
-        for (t in tracks) {
-            val key = if (t.albumId > 0) t.albumId else -t.id
-            if (seen.add(key)) out.add(t)
-            if (out.size >= 4) break
-        }
-        out
+    // 大图四拼图按 1024 缓存档解码；不把 160px 的列表小图放大成模糊拼格。
+    val requestedPx = with(LocalDensity.current) { size.roundToPx() }
+    val tileSize = with(LocalDensity.current) {
+        if (highResolution) com.shiyin.music.data.PlaylistOrderRules.decodePx(requestedPx).toDp()
+        else size
     }
+    val distinct = tracks.take(4)
     val szMod = if (fillToParent) Modifier.fillMaxSize() else Modifier.size(size)
     Box(
         modifier = modifier.then(szMod).clip(shape).background(c.n200),
@@ -1354,11 +1349,14 @@ fun CoverArtMosaic(
                     OIcon(Lucide.ListMusic, (if (fillToParent) 42.dp else size * 0.42f), c.n500)
                 }
             }
-            1, 2 -> {
+            1 -> {
+                CoverArt(distinct[0], tileSize, fillToParent = true, shape = RoundedCornerShape(0.dp))
+            }
+            2 -> {
                 Column(Modifier.fillMaxSize()) {
                     distinct.forEach { t ->
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            CoverArt(t, if (fillToParent) 1.dp else size, fillToParent = fillToParent, shape = RoundedCornerShape(0.dp))
+                            CoverArt(t, tileSize, fillToParent = true, shape = RoundedCornerShape(0.dp))
                         }
                     }
                 }
@@ -1366,13 +1364,13 @@ fun CoverArtMosaic(
             else -> {
                 Column(Modifier.fillMaxSize()) {
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[0], 1.dp, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
-                        Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[1], 1.dp, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
+                        Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[0], tileSize, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
+                        Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[1], tileSize, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
                     }
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[2], 1.dp, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
+                        Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[2], tileSize, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
                         if (distinct.size >= 4) {
-                            Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[3], 1.dp, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
+                            Box(Modifier.weight(1f).fillMaxHeight()) { CoverArt(distinct[3], tileSize, fillToParent = true, shape = RoundedCornerShape(0.dp)) }
                         }
                     }
                 }
@@ -1862,8 +1860,13 @@ fun ThreeStopSegmentedControl(
     labels: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    /** v1.4.0: 传了图标就画图标（主题三档：手机/太阳/月亮），否则画文字。 */
+    /** 传了图标就画图标（主题三档：手机/太阳/月亮），否则画文字。 */
     icons: List<androidx.compose.ui.graphics.vector.ImageVector>? = null,
+    /** 特殊页面可指定本页色板，滑块轨迹与动画仍统一复用本组件。 */
+    trackColor: Color? = null,
+    selectedColor: Color? = null,
+    selectedTextColor: Color? = null,
+    unselectedTextColor: Color? = null,
 ) {
     val c = LocalOrganic.current
     val n = labels.size
@@ -1872,7 +1875,7 @@ fun ThreeStopSegmentedControl(
             .fillMaxWidth()
             .height(38.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(c.n200),
+            .background(trackColor ?: c.n200),
     ) {
         val segWDp = maxWidth / n
         val segPx = constraints.maxWidth.toFloat() / n
@@ -1905,7 +1908,7 @@ fun ThreeStopSegmentedControl(
                 // v1.3.10 需求 A18:选中指示器用**实心 accent**——与各"开"状态控件
                 // (OrganicSwitch 开态、播放主键)同一套语言。旧版是 accent 0.20 淡橙,
                 // 实测反馈"和其他打开状态的按钮颜色不一致"。
-                .background(c.accent),
+                .background(selectedColor ?: c.accent),
         )
         Row(
             Modifier
@@ -1942,7 +1945,7 @@ fun ThreeStopSegmentedControl(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (icons != null && i < icons.size) {
-                        OIcon(icons[i], 17.dp, if (active) c.bg else c.n600)
+                        OIcon(icons[i], 17.dp, if (active) selectedTextColor ?: c.bg else unselectedTextColor ?: c.n600)
                     } else Text(
                         label,
                         style = body(
@@ -1950,7 +1953,7 @@ fun ThreeStopSegmentedControl(
                             if (active) FontWeight.Bold else FontWeight.Normal,
                             // 选中项文字用 c.bg(与"实心 accent 底上的文字"同惯例,见播放主键),
                             // 保证在实心橙底上可读;未选中仍用次级灰。
-                            if (active) c.bg else c.n600,
+                            if (active) selectedTextColor ?: c.bg else unselectedTextColor ?: c.n600,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

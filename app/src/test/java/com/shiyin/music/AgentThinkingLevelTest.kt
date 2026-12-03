@@ -9,7 +9,7 @@ import org.junit.Test
 class AgentThinkingLevelTest {
     @Test
     fun `五档固定且映射到递增真实请求预算`() {
-        assertEquals(listOf("Low", "Medium", "High", "XHigh", "Max"), AgentThinkingLevel.entries.map { it.label })
+        assertEquals(listOf("Low", "Medium", "High", "xHigh", "Max"), AgentThinkingLevel.entries.map { it.label })
         assertEquals(listOf(2048, 4096, 6144, 8192, 12288), AgentThinkingLevel.entries.map { it.maxTokens })
         assertEquals(AgentThinkingLevel.Medium, AgentThinkingLevel.fromOrdinal(99))
     }

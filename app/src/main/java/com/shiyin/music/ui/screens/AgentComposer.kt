@@ -136,21 +136,23 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
         }
         Row(
             Modifier.fillMaxWidth().requiredHeight(56.dp)
-                .clip(RoundedCornerShape(26.dp)).background(AgentControlSurface)
+                .clip(RoundedCornerShape(26.dp)).background(AgentPageBackground)
                 .border(1.dp, AgentControlBorder, RoundedCornerShape(26.dp))
                 .padding(start = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 「+」保持纯图标、无圆形底色；颜色与发送键的焦糖棕统一。
             Box(
-                Modifier.size(38.dp).clip(CircleShape)
+                Modifier.size(38.dp)
                     .clickable(enabled = !vm.agentAttachmentBusy) { menuOpen = !menuOpen },
                 contentAlignment = Alignment.Center,
             ) {
                 OIcon(
-                    Lucide.Plus, 23.dp, AgentPrimaryText,
+                    Lucide.Plus, 23.dp, AgentSecondaryText,
                     Modifier.graphicsLayer { rotationZ = plusRotation },
                 )
             }
+            Spacer(Modifier.width(10.dp))
             BasicTextField(
                 value = vm.agentDraft,
                 onValueChange = { vm.agentDraft = it },
@@ -161,16 +163,7 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (vm.agentDraft.isEmpty()) {
-                            Text(
-                                "发消息...",
-                                style = body(15f, color = AgentSecondaryText),
-                                maxLines = 1,
-                            )
-                        }
-                        inner()
-                    }
+                    Box(contentAlignment = Alignment.CenterStart) { inner() }
                 },
             )
             Spacer(Modifier.width(8.dp))
@@ -248,43 +241,19 @@ private fun AgentAttachmentMenu(
             AgentAttachmentMenuRow(Lucide.FileText, "文件", onDocument)
             Spacer(Modifier.padding(vertical = 9.dp).fillMaxWidth().height(1.dp).background(AgentMenuDivider))
             Text(
-                "深度思考",
+                "思考强度",
                 style = body(14f, androidx.compose.ui.text.font.FontWeight.Bold, AgentPrimaryText),
                 modifier = Modifier.padding(start = 8.dp, bottom = 10.dp, top = 2.dp),
             )
-            Row(
-                Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(12.dp))
-                    .background(AgentSliderTrack).padding(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (level in AgentThinkingLevel.entries) {
-                    val active = level == selected
-                    val background by animateColorAsState(
-                        if (active) AgentAccent else Color.Transparent,
-                        animationSpec = tween(180), label = "thinkingLevelBackground",
-                    )
-                    val foreground by animateColorAsState(
-                        if (active) Color.White else AgentSecondaryText,
-                        animationSpec = tween(180), label = "thinkingLevelForeground",
-                    )
-                    Box(
-                        Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(10.dp))
-                            .background(background).clickable { onSelect(level) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            level.label,
-                            style = body(
-                                11.5f,
-                                if (active) androidx.compose.ui.text.font.FontWeight.Bold
-                                else androidx.compose.ui.text.font.FontWeight.Medium,
-                                foreground,
-                            ),
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+            com.shiyin.music.ui.components.ThreeStopSegmentedControl(
+                labels = AgentThinkingLevel.entries.map { it.label },
+                selectedIndex = selected.ordinal,
+                onSelect = { onSelect(AgentThinkingLevel.fromOrdinal(it)) },
+                trackColor = AgentSliderTrack,
+                selectedColor = AgentAccent,
+                selectedTextColor = Color.White,
+                unselectedTextColor = AgentSecondaryText,
+            )
         }
     }
 }

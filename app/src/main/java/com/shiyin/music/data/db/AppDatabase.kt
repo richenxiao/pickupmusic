@@ -78,6 +78,8 @@ data class PlaylistTrackEntity(
     val playlistId: String,
     val mediaId: Long,
     val addedAt: Long,
+    /** 用户拖拽顺序；老数据默认 0，继续按 addedAt 稳定排序。 */
+    val position: Int = 0,
 )
 
 // ── v2.0 artist schema ──────────────────────────────────────────────────
@@ -464,6 +466,10 @@ data class AgentConversationEntity(
     val pinned: Int = 0,
     val createdAt: Long,
     val updatedAt: Long,
+    /** 用户手改标题后，自动总结不得再覆盖它。 */
+    val titleCustom: Boolean = false,
+    /** 首轮总结未成功时留待连接恢复后补生成；不为每个后续回合重复收费。 */
+    val titlePending: Boolean = true,
     /** Gson 序列化的 List<MainViewModel.AgentMessage>。 */
     val messagesJson: String,
 )
@@ -549,6 +555,12 @@ interface ShiyinDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addToPlaylist(e: PlaylistTrackEntity)
+
+    @Query("UPDATE playlist_track SET position = :position WHERE playlistId = :playlistId AND mediaId = :mediaId")
+    suspend fun setPlaylistTrackPosition(playlistId: String, mediaId: Long, position: Int)
+
+    @Query("SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_track WHERE playlistId = :playlistId")
+    suspend fun nextPlaylistTrackPosition(playlistId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaylist(e: PlaylistEntity)
@@ -1029,6 +1041,15 @@ interface ShiyinDao {
     @Query("UPDATE agent_conversation SET title = :title WHERE id = :id")
     suspend fun renameAgentConversation(id: String, title: String)
 
+    @Query("UPDATE agent_conversation SET title = :title, titlePending = 0 WHERE id = :id AND titleCustom = 0")
+    suspend fun setGeneratedAgentConversationTitle(id: String, title: String)
+
+    @Query("UPDATE agent_conversation SET titleCustom = 1, titlePending = 0 WHERE id = :id")
+    suspend fun markAgentConversationTitleCustom(id: String)
+
+    @Query("UPDATE agent_conversation SET titlePending = :pending WHERE id = :id AND titleCustom = 0")
+    suspend fun setAgentConversationTitlePending(id: String, pending: Boolean)
+
     @Query("UPDATE agent_conversation SET pinned = :pinned WHERE id = :id")
     suspend fun setAgentConversationPinned(id: String, pinned: Int)
 
@@ -1254,7 +1275,7 @@ data class PlayEventKey(val mediaId: Long, val playedAt: Long)
         // 有效历史：永久保留 + 跨自然日切片，播放次数仍只由 play_event 计数。
         ListeningDaySliceEntity::class, PlaySessionRefEntity::class,
     ],
-    version = 27,
+    version = 28,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -1765,9 +1786,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Agent 标题与歌单手动顺序；老歌单的添加次序保持不变。 */
+        private val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE agent_conversation ADD COLUMN titleCustom INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE agent_conversation ADD COLUMN titlePending INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE playlist_track ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "shiyin.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28)
                 // 不使用 fallbackToDestructiveMigration：迁移失败时宁可崩溃也不要删全库。
                 // 之前该选项导致迁移异常时删除所有用户数据（排序、专辑名、播放历史等）。
                 .addCallback(object : Callback() {

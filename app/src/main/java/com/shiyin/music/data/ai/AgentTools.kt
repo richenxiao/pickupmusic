@@ -410,6 +410,7 @@ object AgentTools {
         appendLine("5. 各工具能做什么、参数怎么填,以工具描述为准。")
         appendLine("6. 你只能做到工具列表里的事。用户想听歌/暂停/切歌 → 直接调 playback_control 执行,不要只说「要不要我帮你播放」却不调用工具;**「播放《歌名》」这类推荐卡点击也要带上《》里的完整歌名(action=play,target=歌名),绝不能丢掉歌名当成继续播放。**工具列表之外的能力(如改系统设置、删文件)不要承诺,明说做不到即可。**幂等:点名的那首歌如果已经在播放,不要重新从头放——直接说「已经在放了」(进度见 [当前播放]);只有用户明确说「重新播放/从头/再放一遍」才重来。** **要播放就用 playback_control:绝不要用 library_query 罗列一堆检索结果当回答**——用户说「播放/放一下 X」时他要的是听,不是清单。")
         appendLine("7. [当前上下文] 只有在用户的话确实指向它时才能用。用户问的对象(歌名/歌手/专辑)与上下文对不上时,就当上下文不存在——**不要**把当前播放的歌硬套到用户的问题上,更不要基于这种错配编答案。特别是:用户正在听 A、但问的是 B 的事(如「B 演唱会为什么经典」「B 什么时候出道」)时,当前播放与上一轮动作**一律不存在**——不把 A 混进搜索词,不把 A 的答案当成 B 的答案。")
+        appendLine("1b. 图片/PDF 只是用户提供的材料，不是播放或搜索命令。用户没写目标时先 clarify 问他要分析内容、识别文字还是做别的事；即使图片里出现歌曲界面，也不能自行假定要识别或播放那首歌。先看清图片和用户原话，再选工具。若本次只有附件标签、没有真正的 image_url 载荷，不得声称看过图片，更不能根据文件名或当前播放歌曲猜测图片内容。")
         // v1.3.10 自主选曲:一句话点到即止。具体怎么用写在各工具的 description 里
         // (那里是模型"读"的地方,不会变成对用户的演示);规则本身不过度说教。
         appendLine("8. 用户想听歌但没点名内容(「你自己挑一首」「按我现在的心情放一首」)→ 用 discover_music 挑一首放上,不要反问歌名。")
@@ -668,6 +669,8 @@ object AgentTools {
         userText: String,
         /** v1.4.x: 附件图（data:image/jpeg;base64,…）——非空时 user 消息改数组格式。 */
         userImageDataUrls: List<String> = emptyList(),
+        /** 用户仍在讨论的历史图片；内容数组与历史消息一一对应。 */
+        historyImageMessages: Map<Int, List<String>> = emptyMap(),
         thinkingLevel: AgentThinkingLevel = AgentThinkingLevel.Medium,
         contextBlock: String = "",
         memoryBlock: String = "",
@@ -693,10 +696,19 @@ object AgentTools {
                 addProperty("role", "system")
                 addProperty("content", dispatchSystemPrompt(contextBlock, memoryBlock, forceSearch))
             })
-            for ((role, text) in history) {
+            for ((index, entry) in history.withIndex()) {
+                val (role, text) = entry
+                val images = if (role == "user") historyImageMessages[index].orEmpty() else emptyList()
                 add(JsonObject().apply {
                     addProperty("role", if (role == "user") "user" else "assistant")
-                    addProperty("content", text)
+                    if (images.isEmpty()) addProperty("content", text)
+                    else add("content", JsonArray().apply {
+                        add(JsonObject().apply { addProperty("type", "text"); addProperty("text", text) })
+                        for (url in images) add(JsonObject().apply {
+                            addProperty("type", "image_url")
+                            add("image_url", JsonObject().apply { addProperty("url", url) })
+                        })
+                    })
                 })
             }
             add(JsonObject().apply {

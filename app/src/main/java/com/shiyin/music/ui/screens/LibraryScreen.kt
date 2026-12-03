@@ -146,26 +146,36 @@ fun TrackMenuButton(vm: MainViewModel, track: Track) {
 }
 
 /**
- * v3.0: Playlist cover render — a chosen single album cover when the user has
- * picked one (via the ⋮ menu), otherwise a 2x2 mosaic assembled from the
- * playlist's tracks (or the ♪ placeholder when the playlist is empty).
- * Co-located in LibraryScreen because it needs [Track] but stays generic.
+ * 列表 / 网格 / 详情 / 转场共用：自定义封面 > 手选专辑 > 当前歌曲顺序产生的默认封面。
+ * 默认封面少于五首是第一首，五首及以上为前四个不同专辑的四拼图。
  */
 @Composable
-fun PlaylistCover(vm: MainViewModel, pid: String, size: Dp, shape: Shape) {
+fun PlaylistCoverContent(
+    vm: MainViewModel,
+    pid: String,
+    tracks: List<Track>,
+    size: Dp,
+    shape: Shape,
+    fillToParent: Boolean = false,
+    highResolution: Boolean = true,
+) {
     val pl = vm.playlists.firstOrNull { it.id == pid }
-    val tracks = remember(pid, vm.playlistTracks[pid]) { vm.playlistTrackList(pid) }
-    val chosenTrack = remember(pl?.coverAlbumId) {
+    val chosenTrack = remember(pl?.coverAlbumId, tracks) {
         pl?.coverAlbumId?.let { aid -> tracks.firstOrNull { it.albumId == aid } }
     }
-    // 2026-10-26：**只有用户显式设过自定义封面**才走新分支；
-    // 没设过 ⇒ 与改动前逐字相同（爱心 / 拼接 / 专辑封面三条老路一行未动）。
     val customUri = pl?.coverUri?.takeIf { it.isNotBlank() }
+    val coverTracks = remember(tracks) { com.shiyin.music.data.PlaylistOrderRules.coverTracks(tracks) }
     when {
-        customUri != null -> PlaylistCustomCover(customUri, size, shape, fillToParent = false)
-        chosenTrack != null -> CoverArt(chosenTrack, size, shape = shape)
-        else -> CoverArtMosaic(tracks, size, shape = shape)
+        customUri != null -> PlaylistCustomCover(customUri, size, shape, fillToParent)
+        chosenTrack != null -> CoverArt(chosenTrack, size, shape, fillToParent = fillToParent)
+        else -> CoverArtMosaic(coverTracks, size, shape, fillToParent, highResolution = highResolution)
     }
+}
+
+@Composable
+fun PlaylistCover(vm: MainViewModel, pid: String, size: Dp, shape: Shape) {
+    val tracks = remember(pid, vm.playlistTracks[pid]) { vm.playlistTrackList(pid) }
+    PlaylistCoverContent(vm, pid, tracks, size, shape, highResolution = size >= 180.dp)
 }
 
 /**
@@ -193,23 +203,14 @@ private fun PlaylistCustomCover(uri: String, size: Dp, shape: Shape, fillToParen
  */
 @Composable
 fun PlaylistCoverFill(vm: MainViewModel, pid: String, shape: Shape) {
-    val pl = vm.playlists.firstOrNull { it.id == pid }
     val tracks = remember(pid, vm.playlistTracks[pid]) { vm.playlistTrackList(pid) }
-    val chosenTrack = remember(pl?.coverAlbumId) {
-        pl?.coverAlbumId?.let { aid -> tracks.firstOrNull { it.albumId == aid } }
-    }
-    val customUri = pl?.coverUri?.takeIf { it.isNotBlank() }
     Box(
         Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(shape),
     ) {
-        when {
-            customUri != null -> PlaylistCustomCover(customUri, 130.dp, shape, fillToParent = true)
-            chosenTrack != null -> CoverArt(chosenTrack, 130.dp, shape = RoundedCornerShape(0.dp), fillToParent = true)
-            else -> CoverArtMosaic(tracks, 130.dp, shape = RoundedCornerShape(0.dp), fillToParent = true)
-        }
+        PlaylistCoverContent(vm, pid, tracks, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
     }
 }
 
@@ -1197,8 +1198,16 @@ internal fun PlaylistDetail(
     val pl = vm.playlists.firstOrNull { it.id == pid } ?: return
     val tracks = vm.playlistTrackList(pid)
     val (bg, fg) = coverPalette(((pid.hashCode() and 0x7fffffff) % 8) + 1)
-    val chosenCover = vm.playlistCoverTrack(pid)
     val staggerTotal = minOf(4 + tracks.size, 12)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val headerCount = 5
+    val reorderState = rememberReorderableLazyListState(lazyListState = listState) { from, to ->
+        val fromTrack = from.index - headerCount
+        val toTrack = to.index - headerCount
+        if (fromTrack in tracks.indices && toTrack in tracks.indices) {
+            vm.reorderPlaylistTrack(pid, fromTrack, toTrack)
+        }
+    }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val screenWDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     val overlayClip = remember(overlay != null, screenWDp, density) {
@@ -1214,6 +1223,7 @@ internal fun PlaylistDetail(
     // v1.2.0 #6: 歌单详情重建为专辑页样式(大封面+名+播放按钮+曲目行),但曲目行显各自专辑封面
     // (showCover=true,歌单跨专辑);大封面为用户手选 or 4 拼 mosaic(跨专辑拼各自封面)。
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().clipToBounds(),
         contentPadding = if (overlay != null) PaddingValues(
             start = 20.dp, end = 20.dp,
@@ -1250,7 +1260,7 @@ internal fun PlaylistDetail(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         BackButton {
                             if (overlay != null) overlay.onBack()
-                            else { vm.plId = null; vm.restoreTabIfDrillFullyClosed() }
+                            else { vm.plId = null; vm.plEdit = false; vm.restoreTabIfDrillFullyClosed() }
                         }
                     }
                 }
@@ -1340,9 +1350,7 @@ internal fun PlaylistDetail(
                         // 「我的喜欢」：固定封面图铺满（与应用其余三处同一张图、同一条出口）。
                         // 此前是 heartBrush 底 + 122dp 白心矢量，飞行层另画一份 ⇒ 落地跳变。
                         isHeartPl -> com.shiyin.music.ui.components.FavoritesCover(Modifier.fillMaxSize())
-                        tracks.isEmpty() -> OIcon(Lucide.ListMusic, 64.dp, fg.copy(alpha = 0.5f))
-                        chosenCover != null -> CoverArt(chosenCover, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
-                        else -> CoverArtMosaic(tracks, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
+                        else -> PlaylistCoverContent(vm, pid, tracks, 320.dp, RoundedCornerShape(0.dp), fillToParent = true)
                     }
                 }
             }
@@ -1430,9 +1438,13 @@ internal fun PlaylistDetail(
         item {
             Staggered(overlay?.phase, index = 2, total = staggerTotal, enabled = overlay != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                PillButton("播放", onClick = { vm.playPlaylist(pid) }, icon = Lucide.Play)
-                Box(Modifier.size(40.dp).clip(CircleShape).background(c.surface).clickable { vm.plMenuOpen = true }, contentAlignment = Alignment.Center) {
-                    OIcon(Lucide.MoreVertical, 18.dp, c.text)
+                if (vm.plEdit) {
+                    PillButton("完成", onClick = { vm.plEdit = false }, bg = null, textColor = c.text, borderColor = c.divider)
+                } else {
+                    PillButton("播放", onClick = { vm.playPlaylist(pid) }, icon = Lucide.Play)
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(c.surface).clickable { vm.plMenuOpen = true }, contentAlignment = Alignment.Center) {
+                        OIcon(Lucide.MoreVertical, 18.dp, c.text)
+                    }
                 }
             }
             }
@@ -1447,7 +1459,22 @@ internal fun PlaylistDetail(
         // 曲目行:像专辑页 NumberedTrackRow,但 showCover=true(歌单跨专辑→显各自封面)
         itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
             Staggered(overlay?.phase, index = 3 + i, total = staggerTotal, enabled = overlay != null) {
-                NumberedTrackRow(vm = vm, track = t, idx = i + 1, sub = t.artist, onClick = { vm.playPlaylist(pid, t.id) }, showMenu = true, showCover = true)
+                if (!vm.plEdit) {
+                    NumberedTrackRow(vm = vm, track = t, idx = i + 1, sub = t.artist, onClick = { vm.playPlaylist(pid, t.id) }, showMenu = true, showCover = true)
+                } else {
+                    ReorderableItem(state = reorderState, key = t.id) {
+                        NumberedTrackRow(
+                            vm = vm, track = t, idx = i + 1, sub = t.artist,
+                            onClick = { vm.playPlaylist(pid, t.id) }, showCover = true, reorderScope = this,
+                            editControls = {
+                                Box(
+                                    Modifier.size(36.dp).longPressDraggableHandle().clip(CircleShape).background(c.surface),
+                                    contentAlignment = Alignment.Center,
+                                ) { OIcon(Lucide.GripLines, 18.dp, c.n500) }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -1460,6 +1487,9 @@ internal fun PlaylistDetail(
             title = { Text(pl.name, style = body(15f, FontWeight.ExtraBold, c.text)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (tracks.size > 1) {
+                        MenuAction("调整歌曲顺序", Lucide.GripLines) { vm.plMenuOpen = false; vm.plEdit = true }
+                    }
                     // 2026-10-21 图标审查：原为 `ListMusic`（歌单架，不是"改名"）→ `square-pen`。
                     MenuAction("重命名歌单", Lucide.SquarePen) { vm.plMenuOpen = false; vm.plRenameFor = pid }
                     // 2026-10-21 图标审查第 2 轮：原为 `Disc`（唱片，不是"换图"）→ 相片。

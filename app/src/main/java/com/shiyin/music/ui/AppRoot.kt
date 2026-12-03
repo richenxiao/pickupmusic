@@ -1236,7 +1236,7 @@ private fun RootBackHandler(vm: MainViewModel) {
                     vm.sel = emptyMap()
                 }
             }
-            vm.plId != null -> { vm.plId = null; vm.restoreTabIfDrillFullyClosed() }
+            vm.plId != null -> { vm.plId = null; vm.plEdit = false; vm.restoreTabIfDrillFullyClosed() }
             vm.albumKey != null -> {
                 vm.albumKey = null; vm.albumEdit = false; vm.albumEditText = false
                 // v1.3.3 返回恢复:若下钻层已全清(如从首页进的专辑),tab 恢复原页面
@@ -5143,31 +5143,28 @@ private fun DetailOverlayHost(
             vm.artistImage(current.id).ifBlank { null }, 360.dp,
         )
     } else null
-    // 歌单：与 CoverArtMosaic 同一套槽位（最多 4 张不同专辑）。
+    // 默认封面与静态页共用同一规则；自定义/手选封面不被排序覆盖。
     val flyPlTracks = if (current.type == com.shiyin.music.ui.DetailType.Playlist) {
         remember(current.id, vm.playlistTracks[current.id]) {
-            val seen = HashSet<Long>()
-            val out = ArrayList<com.shiyin.music.data.Track>()
-            for (t in vm.playlistTrackList(current.id)) {
-                val k = if (t.albumId > 0) t.albumId else -t.id
-                if (seen.add(k)) out.add(t)
-                if (out.size >= 4) break
-            }
-            out
+            com.shiyin.music.data.PlaylistOrderRules.coverTracks(vm.playlistTrackList(current.id))
         }
     } else emptyList()
-    val flyA0 = flyPlTracks.getOrNull(0)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, 320.dp) }
-    val flyA1 = flyPlTracks.getOrNull(1)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, 320.dp) }
-    val flyA2 = flyPlTracks.getOrNull(2)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, 320.dp) }
-    val flyA3 = flyPlTracks.getOrNull(3)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, 320.dp) }
-    // 与 PlaylistCover 同一规则：设过「封面专辑」就只用那一张，没设才拼图。
-    val flyPlChosen = remember(current.id, vm.playlists) {
+    val flyCoverPx = with(androidx.compose.ui.platform.LocalDensity.current) { 320.dp.roundToPx() }
+    val flyTileDp = with(androidx.compose.ui.platform.LocalDensity.current) {
+        com.shiyin.music.data.PlaylistOrderRules.decodePx(flyCoverPx).toDp()
+    }
+    val flyA0 = flyPlTracks.getOrNull(0)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, flyTileDp) }
+    val flyA1 = flyPlTracks.getOrNull(1)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, flyTileDp) }
+    val flyA2 = flyPlTracks.getOrNull(2)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, flyTileDp) }
+    val flyA3 = flyPlTracks.getOrNull(3)?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, flyTileDp) }
+    // 与 PlaylistCover 同一规则：设过「封面专辑」就只用那一张，没设才按默认规则。
+    val flyPlChosen = remember(current.id, vm.playlists, vm.playlistTracks[current.id]) {
         val pl = vm.playlists.firstOrNull { it.id == current.id }
         pl?.coverAlbumId?.let { aid ->
             vm.playlistTrackList(current.id).firstOrNull { it.albumId == aid }
         }
     }
-    val flyChosenArt = flyPlChosen?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, 320.dp) }
+    val flyChosenArt = flyPlChosen?.let { com.shiyin.music.ui.components.rememberAlbumArt(it, flyTileDp) }
     // 与 PlaylistCover 同样的优先级：自定义封面 > 手选封面专辑 > 拼图。
     val flyPlUri = remember(current.id, vm.playlists) {
         vm.playlists.firstOrNull { it.id == current.id }?.coverUri?.takeIf { it.isNotBlank() }

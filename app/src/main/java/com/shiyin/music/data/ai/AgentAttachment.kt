@@ -24,7 +24,8 @@ import java.util.UUID
  *   不占视觉通道。DOCX 只剥 word/document.xml 的标签（zip+正则，不引第三方库）。
  * - **体积闸**：base64 有 ~1.37 倍膨胀，单附件压完仍超过 [MAX_PAYLOAD_BYTES] 就拒收
  *   （用户可见原因，不静默丢）——上下文窗口与 token 费用都扛不住整本扫描件。
- * - **历史不落盘**：dataUrl/正文只活在内存消息里，重启后历史对话只显示文件名占位。
+ * - **历史可重试**：发送载荷存应用私有文件，Room 只保留元数据；重启后可恢复。
+ *   历史上下文本体仍只放附件短标签，避免每轮重复发送大图。
  */
 data class AgentAttachment(
     val id: String,

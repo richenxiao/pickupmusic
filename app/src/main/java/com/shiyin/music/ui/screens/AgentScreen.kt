@@ -442,7 +442,7 @@ fun AgentScreen(vm: MainViewModel) {
                             contentDescription = null,
                             modifier = Modifier.size(76.dp),
                         )
-                        Spacer(Modifier.height(22.dp))
+                        Spacer(Modifier.height(11.dp))
                         TypewriterGreeting(
                             lines = AGENT_GREETINGS[greetingIdx % AGENT_GREETINGS.size],
                             played = vm.agentGreetingPlayed,
@@ -2111,7 +2111,7 @@ private val AGENT_GREETINGS: List<List<String>> = listOf(
     // ── 两行(长) ──
     listOf("要不要听点什么？", "你决定，我播放。"),
     listOf("要不要一起，", "把这张专辑从头听到尾？"),
-    listOf("音乐都整理好了。", "想听歌，还是随便聊聊？"),
+    listOf("音乐都整理好了", "想听歌，还是随便聊聊？"),
     listOf("架上的唱片都整理好了。", "想从哪一张开始？"),
     listOf("你想找的那首，", "也许就躺在架上第三排。"),
     listOf("有想听的专辑吗？", "没有的话，我挑一张。"),

@@ -11,7 +11,7 @@ enum class AgentThinkingLevel(val label: String, val maxTokens: Int) {
     Low("Low", 2048),
     Medium("Medium", 4096),
     High("High", 6144),
-    XHigh("XHigh", 8192),
+    XHigh("xHigh", 8192),
     Max("Max", 12288),
     ;
 
@@ -28,11 +28,15 @@ fun agentAttachmentRequestText(
 ): String {
     val documents = attachments.filter { !it.textContent.isNullOrBlank() }
     val visualPayload = attachments.any { it.pageDataUrls.isNotEmpty() }
+    val visualOnly = visualPayload && text.isBlank()
     val restoredLabels = attachments.filter {
         it.pageDataUrls.isEmpty() && it.textContent.isNullOrBlank()
     }
     return buildString {
         append(text)
+        if (visualOnly) {
+            append("用户只附上了图片或 PDF，没有写要做什么。不要猜测歌曲、不要识别为某首歌，不要播放、搜索或执行其他技能。先用 clarify 询问他想分析内容、识别文字，还是做别的事；让他补充具体目标。")
+        }
         if (!visualPayload && restoredLabels.isNotEmpty()) {
             append(restoredLabels.joinToString("、", prefix = "\n[附件: ", postfix = "]") {
                 it.historyLabel()

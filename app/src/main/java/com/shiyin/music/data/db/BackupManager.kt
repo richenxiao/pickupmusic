@@ -367,7 +367,14 @@ internal class BackupManager(
         val artistAlbumOrders = data.artistAlbumOrders.orEmpty()
         val ignoredFolders = data.ignoredFolders.orEmpty()
         if (playlists.isNotEmpty()) dao.upsertAllPlaylists(playlists)
-        if (playlistTracks.isNotEmpty()) dao.upsertAllPlaylistTracks(playlistTracks)
+        // 老备份没有 position：按文件内顺序补齐，保持导入前后的歌单顺序一致。
+        if (playlistTracks.isNotEmpty()) {
+            dao.upsertAllPlaylistTracks(
+                playlistTracks.groupBy { it.playlistId }.values.flatMap { rows ->
+                    rows.mapIndexed { index, row -> row.copy(position = index + 1) }
+                },
+            )
+        }
         if (manualLyrics.isNotEmpty()) dao.upsertAllLyrics(manualLyrics)
         if (albumOrders.isNotEmpty()) dao.upsertAllAlbumOrders(albumOrders)
         if (artistAlbumOrders.isNotEmpty()) dao.upsertAllArtistAlbumOrders(artistAlbumOrders)
