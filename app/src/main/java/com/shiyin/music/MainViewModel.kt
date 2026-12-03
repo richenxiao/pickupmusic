@@ -4250,6 +4250,67 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** v1.3.2: 默认回复建议(专辑页 Agent 入口带入,Agent 页点一条即发送)。 */
     var agentSuggestions by mutableStateOf<List<String>>(emptyList()); private set
 
+    /** v1.4.x: 输入区待发送的附件（选择后即处理好载荷，发送时随消息清空）。 */
+    var agentDraftAttachments by mutableStateOf<List<com.shiyin.music.data.ai.AgentAttachment>>(emptyList())
+        private set
+    /** 附件处理中（图片解码/PDF 渲染在 IO 线程跑，输入区显示小菊花）。 */
+    var agentAttachmentBusy by mutableStateOf(false); private set
+    /** 五档思考预算；只影响下一次真实请求，不在输入栏常驻展示。 */
+    var agentThinkingLevel by mutableStateOf(com.shiyin.music.data.ai.AgentThinkingLevel.Medium)
+
+    fun addAgentDocument(context: android.content.Context, uri: android.net.Uri) {
+        if (uri.toString().endsWith(".pdf", ignoreCase = true)) {
+            addAgentAttachment(context, uri, isPdf = true)
+            return
+        }
+        addAgentAttachment(context, uri) {
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            val pdf = mime == "application/pdf" || uri.toString().endsWith(".pdf", ignoreCase = true)
+            if (pdf) com.shiyin.music.data.ai.AgentAttachmentFactory.fromPdfUri(context, uri)
+            else com.shiyin.music.data.ai.AgentAttachmentFactory.fromDocumentUri(context, uri)
+        }
+    }
+
+    fun addAgentPhoto(context: android.content.Context, bitmap: android.graphics.Bitmap) {
+        addAgentAttachment(context, null) {
+            com.shiyin.music.data.ai.AgentAttachmentFactory.fromBitmap(context, bitmap)
+        }
+    }
+
+    /** 把选好的文件交给处理管线；失败原因直接作为一条 agent 提示消息露出。 */
+    fun addAgentAttachment(context: android.content.Context, uri: android.net.Uri, isPdf: Boolean) {
+        addAgentAttachment(context, uri) {
+            if (isPdf) com.shiyin.music.data.ai.AgentAttachmentFactory.fromPdfUri(context, uri)
+            else com.shiyin.music.data.ai.AgentAttachmentFactory.fromImageUri(context, uri)
+        }
+    }
+
+    private fun addAgentAttachment(
+        context: android.content.Context,
+        uri: android.net.Uri?,
+        load: suspend () -> com.shiyin.music.data.ai.AgentAttachmentFactory.Result,
+    ) {
+        if (agentDraftAttachments.size >= 4) {
+            agentMessages = agentMessages + AgentMessage("agent", "一次最多带 4 个附件——先发送或删掉几个。")
+            return
+        }
+        agentAttachmentBusy = true
+        viewModelScope.launch {
+            val res = load()
+            when (res) {
+                is com.shiyin.music.data.ai.AgentAttachmentFactory.Result.Ok ->
+                    agentDraftAttachments = agentDraftAttachments + res.attachment
+                is com.shiyin.music.data.ai.AgentAttachmentFactory.Result.Rejected ->
+                    agentMessages = agentMessages + AgentMessage("agent", res.reason)
+            }
+            agentAttachmentBusy = false
+        }
+    }
+
+    fun removeAgentAttachment(id: String) {
+        agentDraftAttachments = agentDraftAttachments.filterNot { it.id == id }
+    }
+
     // ── v1.3.13: 空态欢迎语的会话状态(只活在进程内——进程即"会话") ──────────
     // 放 VM 而不是 rememberSaveable:切 tab 会离开组合,而 AppRoot 下没有
     // SaveableStateHolder,rememberSaveable 撑不住"切回来不重放"。
@@ -4821,6 +4882,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
             val prev = dao.allAgentConversations().firstOrNull { it.id == id }
+            // 附件的发送载荷（base64 大图）不落库——一条对话几 MB，DB 扛不住。
+            // 只保留缩略图与元数据：历史气泡仍能显示小图/文件名；重发旧消息的图
+            // 自然退化成"文字+附件标签"（模型那边拿不到图，与重启后的现实一致）。
+            val stripped = msgs.map { m ->
+                if (m.attachments.isEmpty()) m
+                else m.copy(attachments = m.attachments.map { it.copy(pageDataUrls = emptyList(), textContent = null) })
+            }
             dao.upsertAgentConversation(
                 com.shiyin.music.data.db.AgentConversationEntity(
                     id = id,
@@ -4829,7 +4897,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     pinned = prev?.pinned ?: 0,
                     createdAt = prev?.createdAt ?: now,
                     updatedAt = now,
-                    messagesJson = com.google.gson.Gson().toJson(msgs),
+                    messagesJson = com.google.gson.Gson().toJson(stripped),
                 ),
             )
         }
@@ -4861,6 +4929,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val msg = agentMessages.getOrNull(index) ?: return
         if (msg.role != "user") return
         agentDraft = msg.text
+        // 附件也装回草稿区——覆盖重发不该把图悄悄丢掉。
+        agentDraftAttachments = msg.attachments
         agentEditFromIndex = index
     }
 
@@ -4918,6 +4988,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 重试只是"用同一句重发一遍":问句本来就在上方那条用户气泡里看得见,回填纯属噪音。
         // 仍需 agentEditFromIndex-覆盖语义:从该用户消息起替换后续内容,而不是追加。
         agentEditFromIndex = userIdx
+        // 重试 = 同一句（含附件）重发一遍；发送时草稿区会被正常清空。
+        agentDraftAttachments = agentMessages[userIdx].attachments
         sendAgentMessage(agentMessages[userIdx].text)
     }
 
@@ -4945,6 +5017,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val processHistory: List<ProcessStep> = emptyList(),
         /** 已写库并读回一致的歌词；UI 不得从模型正文伪造。 */
         val lyrics: com.shiyin.music.data.ai.AgentEngine.LyricsImportOutcome? = null,
+        /** v1.4.x: 用户消息携带的附件（图片/PDF）。只在内存里，重启后历史对话不恢复。 */
+        val attachments: List<com.shiyin.music.data.ai.AgentAttachment> = emptyList(),
         /** 仅本轮新落定的多步回复启用入场；历史解码保持 false。 */
         val animateEntrance: Boolean = false,
     )
@@ -5229,11 +5303,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun sendAgentMessage(text: String, confirmedPlan: com.shiyin.music.data.ai.AgentEngine.IntentPlan?) {
-        if (agentRunning || text.isBlank()) return
+        val attachments = agentDraftAttachments
+        if (agentRunning || (text.isBlank() && attachments.isEmpty())) return
         // v1.3.15:新一轮 → 回合序号 +1,并记下原话(推荐槽位的 TTL 按回合算;
         // 技能还要在原话里兜底扫"用户到底点了哪个歌手")。
         agentTurnIndex += 1
         agentTurnUserText = text.trim()
+        val thinkingLevel = agentThinkingLevel
         // v1.3.11:记忆状态是**本回合**的过程反馈——新一轮开始即清空重来。
         // 上一轮的终态(记忆已保存/未找到相关记忆)故意保留到这一刻才清:用户回复后
         // 仍能回头看"刚才到底存下来没有",而不会永久占据聊天记录。
@@ -5259,15 +5335,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         android.util.Log.d(
             "Agent",
             "sendAgentMessage: provider=$llmActiveProvider model=${config?.model} baseUrl=${config?.baseUrl} " +
-                "keyLen=${config?.apiKey?.length ?: 0} tavilySet=${tavilyApiKey.isNotBlank()} ctx(album=$albumKey artist=$artistKey)",
+                "keyLen=${config?.apiKey?.length ?: 0} tavilySet=${tavilyApiKey.isNotBlank()} ctx(album=$albumKey artist=$artistKey) attach=${attachments.size}",
         )
-        agentMessages = agentMessages + AgentMessage("user", text.trim())
+        agentMessages = agentMessages + AgentMessage("user", text.trim(), attachments = attachments)
         if (config == null) {
             agentMessages = agentMessages + AgentMessage("agent", "尚未配置 LLM(右上设置里填 API Key + 选模型)。")
             // review#B6: 未配置也是一次完整往返(同步回复),闸门放开
             agentRunning = false
             return
         }
+        // 附件走视觉通道。能不能看图由**服务端**裁决：模型不认 image_url 时
+        // 会返回真实错误（400 等），dispatch 的错误透传链路如实显示——
+        // 客户端不写死名单预判（名单永远跟不上供应商升级，sensenova 多模态就是反例）。
+        // 附件随这条消息发出，草稿区立即清空（失败重发走消息本身的重试语义）。
+        agentDraftAttachments = emptyList()
         if (tavilyApiKey.isBlank()) {
             agentMessages = agentMessages + AgentMessage("agent", "尚未配置 Tavily API Key(联网搜证不可用,在右上设置里填)。")
         }
@@ -5342,10 +5423,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // "再放一遍"(真机 bug 的直接根因之一)。现在技能回复也进历史;每条限长,
                 // 免得长验收清单把上下文挤爆。
                 val history = agentMessages
-                    .filter { it.text.isNotBlank() }
+                    .filter { it.text.isNotBlank() || it.attachments.isNotEmpty() }
                     .dropLast(1)  // 当前指令的占位是空文本,已被过滤;这里再兜一层
                     .takeLast(4)
-                    .map { it.role to it.text.take(300) }
+                    .map { m ->
+                        // 附件本体（base64）不进历史——每轮重复计费且图片 token 巨大；
+                        // 降级成文字标签,模型仍知道"那条消息带了什么"。
+                        val label = if (m.attachments.isEmpty()) ""
+                        else m.attachments.joinToString("、", prefix = "\n[附件: ", postfix = "]") { it.historyLabel() }
+                        m.role to (m.text.take(300) + label)
+                    }
                 // 思考链实时流出(reasoning 增量) + 聊天回复实时流出(打字机数据源)
                 var intentThinking: String? = null
                 var streamedReply: String? = null
@@ -5489,10 +5576,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (fastPlan != null) {
                     android.util.Log.i("Agent", "fast-path: skill=${fastPlan.skillKey} args=${fastPlan.args}(省一次分发 LLM)")
                 } else {
+                    val attachPayload = attachments.flatMap { it.pageDataUrls }
+                    // 历史恢复的旧附件只有元数据没有图——给模型的文本里补上附件标签，
+                    // 模型才知道"这条消息原本带了什么"（与 history 降级同一口径）。
+                    val textForModel = com.shiyin.music.data.ai.agentAttachmentRequestText(text, attachments)
                     val disp = com.shiyin.music.data.ai.AgentTools.dispatch(
                         config = config,
                         tavilyKey = tavilyApiKey,
-                        userText = text,
+                        userText = textForModel,
+                        userImageDataUrls = attachPayload,
+                        thinkingLevel = thinkingLevel,
                         contextBlock = agentContext,
                         memoryBlock = memoryBlock,
                         forceSearch = agentForceSearch || explicitWeb,
@@ -5736,6 +5829,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         config = config,
                         tavilyKey = tavilyApiKey,
                         userText = text,
+                        thinkingLevel = thinkingLevel,
                         contextBlock = listOf(
                             agentContext,
                             "[系统] 用户这条是在**要求播放**,不是查库。直接调用 playback_control 播放它;" +
@@ -5907,6 +6001,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             config = config,
                             tavilyKey = tavilyApiKey,
                             userText = text,
+                            thinkingLevel = thinkingLevel,
                             contextBlock = listOf(agentContext, note)
                                 .filter { it.isNotBlank() }.joinToString("\n"),
                             memoryBlock = memoryBlock,
@@ -10388,6 +10483,23 @@ internal fun decodeAgentMessages(json: String): List<MainViewModel.AgentMessage>
                     success = lo.bool("success") ?: false,
                 ).takeIf { it.success && it.savedText.isNotBlank() }
             },
+            // v1.4.x: 附件只恢复元数据+缩略图（发送载荷入库前已被剥掉）。
+            attachments = o.get("attachments")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { ae ->
+                if (!ae.isJsonObject) return@mapNotNull null
+                val ao = ae.asJsonObject
+                com.shiyin.music.data.ai.AgentAttachment(
+                    id = ao.str("id") ?: return@mapNotNull null,
+                    kind = runCatching {
+                        com.shiyin.music.data.ai.AgentAttachment.Kind.valueOf(ao.str("kind") ?: "")
+                    }.getOrDefault(com.shiyin.music.data.ai.AgentAttachment.Kind.IMAGE),
+                    displayName = ao.str("displayName") ?: "",
+                    mimeType = ao.str("mimeType") ?: "",
+                    sizeBytes = ao.lng("sizeBytes") ?: 0L,
+                    pageDataUrls = emptyList(),
+                    pageCount = ao.lng("pageCount")?.toInt() ?: 1,
+                    thumbDataUrl = ao.str("thumbDataUrl"),
+                )
+            } ?: emptyList(),
         )
     }
 }.getOrElse {

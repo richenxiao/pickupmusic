@@ -15,11 +15,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,8 +81,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -359,7 +363,7 @@ fun AgentScreen(vm: MainViewModel) {
     // 已经把整页(列表+输入框)一体上移了,列表 contentPadding 又绑了一次 IME 高度
     // ——双重 padding = 消息与输入框之间凭空多出一整块键盘高度的空白。contentPadding
     // 恒定小间距即可,同步移动全部交给外层那一个 imePadding。
-    Column(Modifier.fillMaxSize().background(c.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(agentPageBackground).imePadding()) {
         // 顶栏
         Row(
             // v1.3.12(实测反馈"各页返回键位置乱、与板块不对齐"):拾光 Agent 所有层级
@@ -476,64 +480,7 @@ fun AgentScreen(vm: MainViewModel) {
 
         // 选择卡是对话流里的真实输出项，不能悬浮在列表外却让用户以为没有响应。
 
-        // v1.3.5: 底部任务清单组件已撤(用户澄清:状态面板跟着对话消息走,不做固定
-        // 清单)。输入区(v1.3.3: imePadding 已提到主 Column,这里不再重复)
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { vm.agentDraft = it },
-                modifier = Modifier.weight(1f).focusRequester(clarifyFocus),
-                // v1.3.3: 删掉执行中占位提示——不需要告诉用户"可打断",停止键本身就说明了。
-                // v1.3.10: 选择题卡片弹出期间给出绕过提示(直接打字 = 选了「其他」)。
-                placeholder = if (vm.agentClarify != null) {
-                    { Text("或直接回复…", style = body(14f, FontWeight.Normal, c.n500)) }
-                } else null,
-                singleLine = false,
-                maxLines = 3,
-                // v1.3.3: 执行中也可继续码字(草稿暂存),只有发送被闸住。
-                enabled = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = c.text, fontSize = 14.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = c.text, unfocusedTextColor = c.text, cursorColor = c.accent,
-                    focusedBorderColor = c.accent, unfocusedBorderColor = c.divider,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (input.isNotBlank() && !vm.agentRunning) {
-                        vm.sendAgentMessage(input); vm.agentDraft = ""; keyboard?.hide()
-                    }
-                }),
-            )
-            // v1.3.2: 发送键改图1风格——accent 圆角方块 + 白色向上箭头(原为圆形 + Send 纸飞机)
-            // v1.3.3: 执行中变成停止键(■ 方块,可打断回复——对标 Claude/ChatGPT)。
-            if (vm.agentRunning) {
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(c.accent)
-                        .clickable { vm.stopAgent() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(13.dp).clip(RoundedCornerShape(2.dp)).background(androidx.compose.ui.graphics.Color.White))
-                }
-            } else {
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (input.isBlank()) c.n400 else c.accent)
-                        .clickable(enabled = input.isNotBlank()) {
-                            vm.sendAgentMessage(input); vm.agentDraft = ""; keyboard?.hide()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) { OIcon(Lucide.ArrowUp, 20.dp, androidx.compose.ui.graphics.Color.White) }
-            }
-        }
+        AgentComposer(vm, clarifyFocus)
     }
     AgentPageTransition(visible = vm.agentSettingsOpen) {
         AgentSettingsDialog(vm) { vm.agentSettingsOpen = false }
@@ -1577,26 +1524,16 @@ private fun AgentBubble(
                 defaultCollapsed = vm.agentThinkingCollapsed,
             )
         }
-        if (msg.text.isNotBlank()) {
+        if (msg.text.isNotBlank() || msg.attachments.isNotEmpty()) {
             if (isUser) {
-                Box(
-                    Modifier
-                        .widthIn(max = 320.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(c.accent)
-                        // v1.3.5: 点击只装回输入框,**不再删对话**——旧版点历史消息
-                        // 直接 rewind 掉之后的整段对话,用户点一下气泡"对话全没了"
-                        // (误触灾难)。改写后点发送 = 以草稿重发一条新消息,历史保留。
-                        .clickable(enabled = !vm.agentRunning) {
-                            // v1.3.9: 点击用户消息 = 装回输入框 + 置覆盖锚点,
-                            // 发送时**替换**该条起的后续内容(主流产品的编辑重发语义)。
-                            vm.prepareAgentMessageEdit(index)
-                            keyboard?.show()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    Text(msg.text, style = body(13.5f, FontWeight.Normal, androidx.compose.ui.graphics.Color.White))
-                }
+                AgentUserMessage(
+                    msg = msg,
+                    enabled = !vm.agentRunning,
+                    onEdit = {
+                        vm.prepareAgentMessageEdit(index)
+                        keyboard?.show()
+                    },
+                )
             } else {
                 // v1.3.9: 顺序修正(定调)——**思考链在上、最终输出在下**。
                 // 之前是 [已思考] → [正文] → [查看执行过程],正文被夹在中间;
@@ -3105,3 +3042,5 @@ private fun trimCost(v: Double): String = when {
     else -> "%.3f".format(v)
 }
 
+
+// 输入栏、附件菜单与用户图文气泡统一在 AgentComposer.kt；本文件保留对话流与设置。

@@ -666,6 +666,9 @@ object AgentTools {
         config: LlmProviderConfig,
         tavilyKey: String,
         userText: String,
+        /** v1.4.x: 附件图（data:image/jpeg;base64,…）——非空时 user 消息改数组格式。 */
+        userImageDataUrls: List<String> = emptyList(),
+        thinkingLevel: AgentThinkingLevel = AgentThinkingLevel.Medium,
         contextBlock: String = "",
         memoryBlock: String = "",
         forceSearch: Boolean = false,
@@ -696,7 +699,27 @@ object AgentTools {
                     addProperty("content", text)
                 })
             }
-            add(JsonObject().apply { addProperty("role", "user"); addProperty("content", userText) })
+            add(JsonObject().apply {
+                addProperty("role", "user")
+                if (userImageDataUrls.isEmpty()) {
+                    addProperty("content", userText)
+                } else {
+                    // OpenAI 兼容视觉格式：content 为 text + image_url 数组。
+                    // 纯附件消息也要给一句 text（部分供应商要求 text 块存在）。
+                    add("content", JsonArray().apply {
+                        add(JsonObject().apply {
+                            addProperty("type", "text")
+                            addProperty("text", userText.ifBlank { "（看看我发的内容）" })
+                        })
+                        for (url in userImageDataUrls) {
+                            add(JsonObject().apply {
+                                addProperty("type", "image_url")
+                                add("image_url", JsonObject().apply { addProperty("url", url) })
+                            })
+                        }
+                    })
+                }
+            })
         }
 
         val started = System.currentTimeMillis()
@@ -746,7 +769,7 @@ object AgentTools {
                     c?.let { contentSb.append(it); onContent(contentSb.toString()) }
                 }
             } ?: LlmClient.callWithToolsStream(
-                config, messages, tools, maxTokens = 4096,
+                config, messages, tools, maxTokens = thinkingLevel.maxTokens,
                 onDelta = { c, reason ->
                     // (null,null) = 重试轮开始,清空缓冲(重试会从头重发全量)
                     if (c == null && reason == null) {

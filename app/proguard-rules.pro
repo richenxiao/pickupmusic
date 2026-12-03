@@ -95,6 +95,9 @@
 -keep class com.shiyin.music.data.ai.AgentEngine$Step { *; }
 -keep class com.shiyin.music.data.ai.AgentEngine$LyricsImportOutcome { *; }
 -keep class com.shiyin.music.data.ai.TavilyService$SearchSource { *; }
+# v1.4.x: Agent 附件（对话历史 Gson 写入侧字段名必须恒定）。
+-keep class com.shiyin.music.data.ai.AgentAttachment { *; }
+-keep class com.shiyin.music.data.ai.AgentAttachment$Kind { *; }
 
 # ── v1.4.0: 自定义写真源（Gson 写 / 字面键名读，与上面同一种不对称）──
 # CustomImageSourceCodec.encode 走 `Gson().toJson(list)`（键名 = 字段名），
