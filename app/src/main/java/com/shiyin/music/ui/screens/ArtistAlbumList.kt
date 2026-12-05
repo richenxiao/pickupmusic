@@ -1,5 +1,10 @@
 package com.shiyin.music.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -40,6 +45,8 @@ import com.shiyin.music.ui.components.body
 import com.shiyin.music.ui.components.heading
 import com.shiyin.music.ui.components.shadowSm
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.LocalOrganic
 import com.shiyin.music.ui.theme.OrganicColors
@@ -61,6 +68,9 @@ fun ArtistAlbumList(
     artistName: String,
     albums: Map<String, List<Track>>,
     onBack: () -> Unit,
+    visible: Boolean = true,
+    modifier: Modifier = Modifier,
+    onProgress: ((Float) -> Unit)? = null,
 ) {
     val c = LocalOrganic.current
     var editMode by remember { mutableStateOf(false) }
@@ -121,6 +131,26 @@ fun ArtistAlbumList(
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(0f) }
 
+    val listState = remember(artistName) { androidx.compose.animation.core.MutableTransitionState(visible) }
+    listState.targetState = visible
+    val listTransition = androidx.compose.animation.core.updateTransition(listState, label = "artistAlbumList")
+    val listProgress by listTransition.animateFloat(
+        transitionSpec = { spring(dampingRatio = 1f, stiffness = 380f) },
+        label = "artistAlbumListProgress",
+    ) { if (it) 1f else 0f }
+    androidx.compose.runtime.LaunchedEffect(listProgress) { onProgress?.invoke(listProgress) }
+    AnimatedVisibility(
+        visibleState = listState,
+        modifier = modifier.fillMaxSize().background(c.bg),
+        enter = slideInHorizontally(
+            animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+            initialOffsetX = { it },
+        ),
+        exit = slideOutHorizontally(
+            animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
+            targetOffsetX = { it },
+        ),
+    ) {
     LazyColumn(
         // v1.3.6: 歌手页(ArtistDetail)整体不加 statusBarsPadding(写真铺 y=0),
         // 专辑栏作为其子页要在自己这层补——否则返回键顶到状态栏与系统时间挤
@@ -296,6 +326,7 @@ fun ArtistAlbumList(
             }
         }
     }
+    }
 }
 
 /** 年份(20XX)——无日期返回空串。 */
@@ -316,11 +347,18 @@ private fun AlbumRow(
 ) {
     val first = album.firstTrack
     val year = yearOf(album.releaseDate)
+    val startWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !editMode) { vm.openAlbum(album.key) }
+            .clickable(enabled = !editMode) {
+                if (vm.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist) {
+                    vm.openAlbumFromArtistFlight(album.key, startWidthPx, 6f)
+                } else {
+                    vm.openAlbumFromInPageArtist(album.key, startWidthPx, 6f)
+                }
+            }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -349,7 +387,19 @@ private fun AlbumRow(
             56.dp,
             RoundedCornerShape(6.dp),
             fontSize = 20,
-            modifier = Modifier.shadowSm(RoundedCornerShape(6.dp)),
+            modifier = Modifier.shadowSm(RoundedCornerShape(6.dp))
+                .graphicsLayer {
+                    val key = "artist-album-${album.key}"
+                    if (vm.detailCoverHiddenKey == key ||
+                        (vm.detailFlightKey == key && vm.detailManualFlyerKey == key)
+                    ) alpha = 0f
+                }
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    val key = "artist-album-${album.key}"
+                    val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
+                    if (vm.flightSrcRects[key] != r) vm.flightSrcRects[key] = r
+                },
         )
         Column(Modifier.weight(1f)) {
             Text(
@@ -357,6 +407,16 @@ private fun AlbumRow(
                 style = body(13.5f, FontWeight.Bold, c.text),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .graphicsLayer {
+                        if (vm.detailTextHiddenKey == "artist-album-${album.key}") alpha = 0f
+                    }
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        val key = "artist-album-${album.key}"
+                        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 13.5f)
+                        if (vm.srcTitleAnchors[key] != a) vm.srcTitleAnchors[key] = a
+                    },
             )
             // v1.3.3b: 不再标「XX类型 XX首」(隔行已区分)——改标 20XX 年份,无日期不标。
             Text(

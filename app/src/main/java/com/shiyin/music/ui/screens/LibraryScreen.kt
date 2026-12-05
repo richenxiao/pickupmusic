@@ -2995,6 +2995,9 @@ internal fun ArtistDetail(
     val savedUi = if (overlay == null || restoreSnapshot) vm.artistUiState(name)
     else com.shiyin.music.ui.ArtistUiState()
     var showAllAlbums by remember(name) { mutableStateOf(savedUi.showAllAlbums) }
+    // 覆盖层模式下页内局部布尔不可见：VM 是三级页的唯一全局状态。
+    // 页内入口保持 savedUi 恢复；覆盖层入口按 VM 保留三级层。
+    val albumListVisible = if (overlay == null) showAllAlbums else vm.artistAlbumListOpen
     // v4.3: song list grows 5 at a time when the user taps 展开 — no longer a
     // single 展开→all toggle. Initial cap is 5 tracks.
     var songCap by remember(name) { mutableStateOf(savedUi.songCap) }
@@ -3018,22 +3021,20 @@ internal fun ArtistDetail(
         }
     }
 
-    if (showAllAlbums) {
-        // v1.3.4: 专辑栏是歌手主页内的"三级层"——返回必须先收它、回歌手主页,而不是
-        // 直接清 artistKey 退到首页(RootBackHandler 感知不到这个内部状态,此前三级
-        // 返回直接跳一级)。onBack 由 LazyColumn 顶栏返回键共用同一逻辑。
-        BackHandler { showAllAlbums = false }
-        ArtistAlbumList(
-            vm = vm,
-            artistName = name,
-            albums = albums.associate { it.key to it.value },
-            onBack = { showAllAlbums = false },
-        )
-        return
+    // 专辑列表不再替换父页：歌手页继续作为底层，列表按设置子页同款位移覆盖。
+    // 覆盖层模式下 BackHandler 由 VM 的 artistAlbumListOpen 统一收口。
+    if (albumListVisible) {
+        BackHandler {
+            if (overlay == null) showAllAlbums = false else vm.closeArtistAlbumList()
+        }
     }
-
+    val albumListProgress = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .graphicsLayer { translationX = -0.3f * size.width * albumListProgress.floatValue }
+        ) {
     // v1.2.0 #6: 写真大图背景层 + scrollOffset 驱动折叠头。向下滚动时上层 sheet 上移
-    // 整片盖住写真图（视差：写真滞后半速）；返回折叠恢复，歌名定格进顶栏。写真经
     // ArtistImageResolver 解析（override→cache→Discogs 等自动源），URL 存独立
     // artist_image_cache/override 表，重启/重扫/更新不丢，自动源不覆盖手选。
     // 性能：折叠量走 graphicsLayer 内 deferred 读 listState，滚动时主体不重组，故不卡。
@@ -3270,7 +3271,8 @@ internal fun ArtistDetail(
     // 热门/专辑/底部留白都属于同一张内容上卷纸，不能滚动到中途露出页面底色。
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().background(c.bg).testTag("artist_detail_list"),
+        // 列表容器必须透明，否则整页米色底会盖住前面的写真；内容行自身保持不透明上卷。
+        modifier = Modifier.fillMaxSize().testTag("artist_detail_list"),
             contentPadding = PaddingValues(top = artistHeroH, bottom = with(density) { bottomContentPx.toDp() }),
         ) {
             item {
@@ -3316,7 +3318,10 @@ internal fun ArtistDetail(
                             Box(
                                 Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { showAllAlbums = true }
+                                    .clickable {
+                                        showAllAlbums = true
+                                        vm.artistAlbumListOpen = true
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                             ) {
                                 Text("展开全部", style = body(12f, FontWeight.Bold, c.a700))
@@ -3524,7 +3529,7 @@ internal fun ArtistDetail(
                 OIcon(
                     Lucide.ChevronLeft, 24.dp,
                     androidx.compose.ui.graphics.lerp(
-                        if (avatarBmp != null) Color.White else c.text,
+                        if (avatarUrl.isNotBlank()) Color.White else c.text,
                         c.text,
                         collapseProgress,
                     ),
@@ -3575,10 +3580,12 @@ internal fun ArtistDetail(
             // 从窄源飞来）全程只见前缀，落地才整名复现（用户 2026-11-14 录屏 V1-4）。
             val artistTitleFly = overlay?.titleFly
             val artistTitlePrefixLen = artistTitleFly?.prefixLen?.coerceIn(0, name.length) ?: 0
-            val artistTitleBaseColor = androidx.compose.runtime.remember {
+            // 写真地址已知、位图尚在解码时也必须按白字准备；否则首帧把
+            // c.text 写入真实样式和飞行锚点，图片到达后仍沿用深色。
+            val artistTitleBaseColor = androidx.compose.runtime.remember(avatarUrl, c.text) {
                 androidx.compose.runtime.derivedStateOf {
                     androidx.compose.ui.graphics.lerp(
-                        if (avatarBmp != null) Color.White else c.text,
+                        if (avatarUrl.isNotBlank()) Color.White else c.text,
                         c.text,
                         collapseProgress,
                     )
@@ -3712,6 +3719,16 @@ internal fun ArtistDetail(
             )
             }
         }
+        }
+        }
+        ArtistAlbumList(
+            vm = vm,
+            artistName = name,
+            albums = albums.associate { it.key to it.value },
+            onBack = { if (overlay == null) showAllAlbums = false else vm.closeArtistAlbumList() },
+            visible = albumListVisible,
+            onProgress = { albumListProgress.floatValue = it },
+        )
     }
     // v1.2.0 #6: 管理归属改 AlertDialog（参考专辑编辑样式，完成键恒显）
     if (vm.artistMerge) ArtistMergeDialog(vm = vm, name = name)
