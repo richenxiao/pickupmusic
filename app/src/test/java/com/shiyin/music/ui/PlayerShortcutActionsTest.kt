@@ -5,9 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerShortcutActionsTest {
-    @Test fun `empty or invalid settings fall back to info`() {
-        assertEquals(listOf(PlayerShortcutAction.INFO), PlayerShortcutAction.decode(""))
-        assertEquals(listOf(PlayerShortcutAction.INFO), PlayerShortcutAction.decode("unknown"))
+    @Test fun `explicit empty selection is preserved and unknown ids are ignored`() {
+        assertEquals(emptyList<PlayerShortcutAction>(), PlayerShortcutAction.decode(""))
+        assertEquals(emptyList<PlayerShortcutAction>(), PlayerShortcutAction.decode("unknown"))
     }
 
     @Test fun `order and duplicates are normalized`() {

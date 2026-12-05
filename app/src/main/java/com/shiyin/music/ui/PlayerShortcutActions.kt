@@ -22,9 +22,10 @@ enum class PlayerShortcutAction(val id: String, val label: String, val icon: Ima
     companion object {
         fun fromId(id: String): PlayerShortcutAction? = entries.firstOrNull { it.id == id }
         fun decode(raw: String): List<PlayerShortcutAction> {
-            val parsed = raw.split(',').mapNotNull { fromId(it.trim()) }.distinct()
-            val valid = parsed.ifEmpty { listOf(INFO) }.take(4)
-            return if (valid.isEmpty()) listOf(INFO) else valid
+            // 显式空串 = 用户主动全不选（0 个快捷按钮），与"缺省值"区分：
+            // 缺省由 SettingsStore 的默认值 "info" 兜底，不会走到这里。
+            if (raw.isBlank()) return emptyList()
+            return raw.split(',').mapNotNull { fromId(it.trim()) }.distinct().take(4)
         }
         fun encode(list: List<PlayerShortcutAction>): String = list.joinToString(",") { it.id }
     }

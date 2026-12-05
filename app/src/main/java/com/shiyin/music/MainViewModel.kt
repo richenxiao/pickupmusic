@@ -8064,7 +8064,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setEqualizerOn(v: Boolean) = viewModelScope.launch { settingsStore.setEqualizerOn(v) }
 
     fun updatePlayerShortcuts(list: List<com.shiyin.music.ui.PlayerShortcutAction>) {
-        val valid = list.distinct().take(4).ifEmpty { listOf(com.shiyin.music.ui.PlayerShortcutAction.INFO) }
+        // 允许 0 个（底栏只剩两端固定按钮）；上限 4 个。
+        val valid = list.distinct().take(4)
         playerShortcuts = valid
         viewModelScope.launch { settingsStore.setPlayerShortcuts(valid.map { it.id }) }
     }

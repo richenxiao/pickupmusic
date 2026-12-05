@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -2346,58 +2347,67 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
     }
 
-    @Composable
-    fun fixedIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            OIcon(icon, 21.dp, c.n600)
-        }
-    }
-
-    Row(
+    // 预览与播放页底栏同一套定位（常量与 PlayerScreen 底栏 Layout 注释一致）：
+    // Speaker 墨迹左缘贴基准线、ListQueue 尖端对齐后 +2.5dp 视觉补偿，
+    // 中间项中心距严格相等、0~4 个数量自适应；中间项用 LazyRow 保住长按排序。
+    val shortcutCount = order.size
+    androidx.compose.foundation.layout.BoxWithConstraints(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(androidx.compose.ui.graphics.Color(0xFFF7EFE0))
             .padding(horizontal = 8.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        fixedIcon(Lucide.Speaker)
-        androidx.compose.foundation.lazy.LazyRow(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-            userScrollEnabled = false,
-        ) {
-            items(order, key = { it.id }) { action ->
-                ReorderableItem(reorderState, key = action.id) { isDragging ->
-                    Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                            .then(if (isDragging) Modifier else Modifier.animateItem(
-                                placementSpec = androidx.compose.animation.core.spring(
-                                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-                                ),
-                            ))
-                            .longPressDraggableHandle(                                onDragStarted = {
-                                    draggingId = action.id
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                },
-                                onDragStopped = {
-                                    draggingId = null
-                                    vm.updatePlayerShortcuts(order)
-                                },
-                            )
-                            .graphicsLayer {
-                                scaleX = if (isDragging) 1.12f else 1f
-                                scaleY = scaleX
-                            }
-                            .zIndex(if (isDragging) 2f else 0f),
-                        contentAlignment = Alignment.Center,
-                    ) { OIcon(action.icon, 20.dp, c.n600) }
+        val leftX = -(9.5f + 2.297f).dp
+        val rightX = maxWidth - (9.5f + 19.578f).dp + 2.5.dp
+        val step = (rightX - leftX) / (shortcutCount + 1)
+        Box(Modifier.fillMaxWidth().height(40.dp)) {
+            Box(Modifier.offset(x = leftX).size(40.dp), contentAlignment = Alignment.Center) {
+                OIcon(Lucide.Speaker, 21.dp, c.n600)
+            }
+            if (shortcutCount > 0) {
+                androidx.compose.foundation.lazy.LazyRow(
+                    state = listState,
+                    modifier = Modifier
+                        .offset(x = leftX + step)
+                        .width(step * (shortcutCount - 1) + 40.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    userScrollEnabled = false,
+                ) {
+                    items(order, key = { it.id }) { action ->
+                        ReorderableItem(reorderState, key = action.id) { isDragging ->
+                            Box(
+                                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                                    .then(if (isDragging) Modifier else Modifier.animateItem(
+                                        placementSpec = androidx.compose.animation.core.spring(
+                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                        ),
+                                    ))
+                                    .longPressDraggableHandle(                                onDragStarted = {
+                                            draggingId = action.id
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        },
+                                        onDragStopped = {
+                                            draggingId = null
+                                            vm.updatePlayerShortcuts(order)
+                                        },
+                                    )
+                                    .graphicsLayer {
+                                        scaleX = if (isDragging) 1.12f else 1f
+                                        scaleY = scaleX
+                                    }
+                                    .zIndex(if (isDragging) 2f else 0f),
+                                contentAlignment = Alignment.Center,
+                            ) { OIcon(action.icon, 20.dp, c.n600) }
+                        }
+                    }
                 }
             }
+            Box(Modifier.offset(x = rightX).size(40.dp), contentAlignment = Alignment.Center) {
+                OIcon(Lucide.ListQueue, 21.dp, c.n600)
+            }
         }
-        fixedIcon(Lucide.ListQueue)
     }
 }
 

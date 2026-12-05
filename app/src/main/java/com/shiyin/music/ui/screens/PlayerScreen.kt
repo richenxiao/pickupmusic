@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.shiyin.music.LyState
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.data.formatDuration
@@ -830,29 +832,21 @@ fun PlayerScreen(
                 )
             }
 
-            // 固定两端 + 中间自选（1..4）同一行，40dp 方形热区，纯线性图标、无底色。
-            // Keyline 对齐（2026-11-30）：去掉原先额外的 8dp 左右内边距，与封面/标题/
-            // 进度条共用父级 24dp 基准线；最左「输出设备」/最右「播放列表」固定在
-            // 40dp 槽位内贴边（图标外缘对齐基准线），中间项在 weight(1f) 内均分，
-            // 选 1~4 个中间按钮时两端位置纹丝不动。
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlayerBarIcon(
-                    Lucide.Speaker, 21.dp, Alignment.CenterStart,
-                    iconModifier = Modifier.offset(x = (-2.30).dp),
-                    iconExtra = Modifier.playerMiniSlot(vm, transition, { transition.playerSpeaker }) { transition.playerSpeaker = it },
-                ) {
-                    SystemOutputSwitcherDialogController.showDialog(ctx)
-                }
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .playerChrome(vm, transition, riseDp = 19f),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            // 底部工具栏：最左 Speaker 墨迹左缘贴齐基准线（与封面/进度条/Shuffle 同一 24dp
+            // 基准）；最右 ListQueue 在尖端对齐的基础上额外右移 2.5dp 作视觉补偿——其视觉
+            // 主体是左侧三条横线，按尖端死卡会让整块图标观感偏左；补偿后横线右端落在
+            // 基准线上、三角尖端探出基准线约 2dp。
+            // 中间 0~4 个按钮等间距（中心距严格相等），两端位置不随数量变化。
+            // 所有图标在各自 40dp 热区内严格居中、无 iconModifier offset；
+            // 热区允许自然溢出到外层 24dp padding 中，不影响点击。
+            Layout(
+                content = {
+                    PlayerBarIcon(
+                        Lucide.Speaker, 21.dp,
+                        iconExtra = Modifier.playerMiniSlot(vm, transition, { transition.playerSpeaker }) { transition.playerSpeaker = it },
+                    ) {
+                        SystemOutputSwitcherDialogController.showDialog(ctx)
+                    }
                     vm.playerShortcuts.forEach { action ->
                         PlayerBarIcon(action.icon, 20.dp) {
                             when (action) {
@@ -871,12 +865,30 @@ fun PlayerScreen(
                             }
                         }
                     }
+                    PlayerBarIcon(Lucide.ListQueue, 21.dp) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
+                },
+                modifier = Modifier.fillMaxWidth().playerChrome(vm, transition, riseDp = 19f),
+            ) { measurables, constraints ->
+                val count = measurables.size
+                if (count == 0) return@Layout layout(0, 0) {}
+                val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+                val buttonWidth = placeables.first().width
+                val buttonHeight = placeables.first().height
+                val totalWidth = constraints.maxWidth.toFloat()
+                // 墨迹边缘换算（24×24 viewport、stroke 2.75、round cap，21dp 缩放比 21/24）：
+                //   Speaker 路径 x∈[4,20]   → 墨迹 [2.625, 21.375] × 21/24，左墨迹 2.297dp
+                //   ListQueue 尖端路径 x=21 → 右墨迹 22.375 × 21/24 = 19.578dp（距图标左缘）
+                // 图标在 40dp 热区内居中，图标左缘距热区左缘 (40-21)/2 = 9.5dp。
+                // 左端：Speaker 左墨迹 = 0        → 热区 x = -(9.5 + 2.297)
+                // 右端：尖端对齐 = 总宽 - (9.5 + 19.578)，再 +2.5dp 视觉补偿
+                val leftHotX = -(9.5f + 2.297f).dp.toPx()
+                val rightHotX = totalWidth - (9.5f + 19.578f).dp.toPx() + 2.5.dp.toPx()
+                val step = if (count > 1) (rightHotX - leftHotX) / (count - 1).toFloat() else 0f
+                layout(totalWidth.toInt(), buttonHeight) {
+                    placeables.forEachIndexed { i, placeable ->
+                        placeable.placeRelative((leftHotX + step * i).roundToInt(), 0)
+                    }
                 }
-                PlayerBarIcon(
-                    Lucide.ListQueue, 21.dp, Alignment.CenterEnd,
-                    iconModifier = Modifier.offset(x = 2.08.dp),
-                    modifier = Modifier.playerChrome(vm, transition, riseDp = 19f),
-                ) { vm.qSheetOpen = !vm.qSheetOpen; vm.qEdit = false }
             }
 
             LyricsPeekCard(
