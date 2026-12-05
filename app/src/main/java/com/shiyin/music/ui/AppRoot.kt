@@ -531,7 +531,20 @@ fun AppRoot(vm: MainViewModel) {
                     }
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
                 }       // ← SharedTransitionLayout
-                // 第 4 层已移到根级 Box（见主内容块之后），与播放页共享同一窗口坐标系。
+                // 页面仍在原 tab 舞台内，只有播放页与飞行层跨出底栏占位。
+
+                    // 播放页与它的共享元素使用完整根窗口约束，但仍在 SharedTransitionLayout
+                    // 内。详情飞行层的 renderInSharedTransitionScopeOverlay 与它同一
+                    // overlay 坐标/层级，才能恢复旧版"播放页在上、飞行体再高一层"的交接。
+                    Box(Modifier.matchParentSize()) {
+                        if (vm.playerOpen) {
+                            PlayerMiniOverlay(vm, playerMiniTransition)
+                            ToastHost(vm)
+                        }
+                        if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
+                            PlayerMiniTransitionOverlay(vm, playerMiniTransition)
+                        }
+                    }
             }
             val cur = vm.trackById(vm.player.currentId)
             // v1.3.0: Agent 页是独立对话界面,不显示底部导航栏和 MiniPlayer。
@@ -579,15 +592,6 @@ fun AppRoot(vm: MainViewModel) {
                     BottomNav(vm, animateSelection = false)
                 }
             }
-            }
-
-            // 播放页与共享元素直接挂在根级 Box：完整窗口约束，始终压过底栏兄弟层。
-            if (vm.playerOpen) {
-                PlayerMiniOverlay(vm, playerMiniTransition)
-                ToastHost(vm)
-            }
-            if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
-                PlayerMiniTransitionOverlay(vm, playerMiniTransition)
             }
         }
 
