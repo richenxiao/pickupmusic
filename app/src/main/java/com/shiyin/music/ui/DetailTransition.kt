@@ -179,6 +179,8 @@ data class TextAnchor(
      * 飞行体把文字中心误推到槽位中心（与真实端点差出几十 px）。默认 = width 保持旧语义。
      */
     val contentWidthPx: Float = width,
+    /** 该端实际省略后的可见文本；飞行层必须使用它，不能拿完整文本硬裁到同一宽度。 */
+    val visibleText: String? = null,
 )
 
 /** 歌单详情在覆盖层模式下的参数；标题飞行 + 封面共享，其余元素错开。 */

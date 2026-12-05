@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -432,6 +433,17 @@ fun PlayerScreen(
                         modifier = Modifier
                             .playerMiniSlot(vm, transition, { transition.playerTitle }) { transition.playerTitle = it }
                             .playerTextAnchor(transition, playerTitleLayout) { transition.playerTitleAnchor = it }
+                            .then(
+                                // 只延迟真实文字的绘制，不改布局尺寸：跑马灯初始 pass 仍把
+                                // 完整终态锚点交给飞行层，随后不绘制并跳过它的滚动动画。
+                                // 到 p≈1 才恢复真实静态标题，避免落地瞬间跑两次布局。
+                                if (transition.progress in 0.001f..0.999f) {
+                                    Modifier.layout { measurable, constraints ->
+                                        val placeable = measurable.measure(constraints)
+                                        layout(placeable.width, placeable.height) {}
+                                    }
+                                } else Modifier,
+                            )
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
                                 // §8：点歌名与点封面同样飞进专辑，落定后再滚动到当前曲目。

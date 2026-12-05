@@ -366,10 +366,12 @@ fun AppRoot(vm: MainViewModel) {
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = playerMiniTransition.progress * 0.12f
+                                alpha = if (vm.playerOpen) {
+                                    playerMiniTransition.progress * 0.12f
+                                } else 0f
                             }
                             .background(Color.Black)
-                            .zIndex(0.5f),
+                            .zIndex(1.5f),
                     )
                     // v1.3.x:恢复原版交叉淡化转场(fadeIn+fadeOut)——slide 转场被
                     // 用户否决("切换途中错误渲染前一页元素"),换回淡入淡出。窗口底色
@@ -4351,8 +4353,9 @@ private fun DetailOverlayHost(
     // 这里不碰 openedDetail，避免重开详情造成的默认返回动画/封面消失竞态。
     LaunchedEffect(vm.playerReturnToExistingDetail) {
         if (!vm.playerReturnToExistingDetail) return@LaunchedEffect
-        // P7：每页都有一个 host；只有详情所属页处理这条反向飞行。
-        if (tab != vm.detailSourceTab) return@LaunchedEffect
+        // 详情唯一宿主就是当前展示页。open 的 sourceTab 是实体来源，可能在
+        // 播放页→歌手页→专辑的途中沿用 Library，不能据此交给另一个 tab 的空宿主。
+        if (tab != vm.tab) return@LaunchedEffect
         com.shiyin.music.ui.Diag.d(
             "FlyDebug",
             "reverse effect start track=${vm.playerCoverTrackId} src=${vm.playerCoverRectScreen} tgt=$tgtCover",

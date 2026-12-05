@@ -111,6 +111,10 @@ fun Modifier.playerTextAnchor(
             availWidthPx = layout.layoutInput.constraints.maxWidth.toFloat(),
             style = style,
             contentWidthPx = layout.size.width.toFloat(),
+            visibleText = layout.layoutInput.text.text.substring(
+                0,
+                layout.getLineEnd(0, visibleEnd = true),
+            ),
         ),
     )
 }
@@ -360,7 +364,7 @@ fun PlayerMiniTransitionOverlay(
  *  1. 两端各按**真实字族/字号/字重**排版（锚点带完整 TextStyle），交接帧不换字体；
  *  2. 字号按真实 sp 插值（不用 graphicsLayer 缩放），位置 = 锚点 lerp + em 偏移；
  *  3. 终态一次测量（绝不逐帧重排），落地帧用与真实标题同字符串/同样式/同宽约束绘制；
- *  4. 起点放不下的截断部分：省略号在头 0.35 程内淡出（退出末 0.35 程淡入）；
+ *  4. 起飞帧使用 MiniPlayer 实际省略文本，进入播放页时才逐步展开后缀；返回时反向收束；
  *  5. p(t) 只在本组合内读，宿主不逐帧重组。
  */
 @Composable
@@ -393,29 +397,45 @@ private fun BoxScope.PlayerTextFlyer(
             constraints = androidx.compose.ui.unit.Constraints(maxWidth = termWidthPx),
         )
     }
-    val truncated = term.didOverflowWidth || term.getLineEnd(0, visibleEnd = true) < text.length
-    val fontSizeNow = lerp(src.fontSizeSp, tgt.fontSizeSp, p)
+    // 起点直接使用真实 MiniPlayer 的省略结果，不能拿完整文本在飞行层重新硬裁。
+    // visibleText 不含 Compose 绘制的省略号，需要手动补上，并在后缀展开时淡出。
+    val srcText = src.visibleText?.takeIf { it.isNotEmpty() } ?: text
+    val hasEllipsis = srcText.length < text.length
+    val srcSuffix = if (hasEllipsis) text.substring(srcText.length) else ""
     val color = androidx.compose.ui.graphics.lerp(
         srcStyle.color.takeIf { it.isSpecified } ?: LocalOrganic.current.text,
         tgtStyle.color.takeIf { it.isSpecified } ?: LocalOrganic.current.text,
         p,
     )
-    // 省略号：进入前 0.35 程淡出；退出末 0.35 程淡入（progress 1→0）。
-    val ellipsisAlpha = if (!truncated) 0f else (1f - p / 0.35f).coerceIn(0f, 1f)
+    val suffixAlpha = (p / 0.65f).coerceIn(0f, 1f)
+    val ellipsisAlpha = 1f - suffixAlpha
     // 飞行体宽度按两端**内容宽度**插值：短歌名的槽位远比文字宽，用槽位会把文字中心
     // 推离真实端点（退出落地时标题向左跳一截——实测 2026-12-03）。
     val srcW = (if (src.contentWidthPx > 0f) src.contentWidthPx else src.width).coerceAtLeast(1f)
     val tgtW = (if (tgt.contentWidthPx > 0f) tgt.contentWidthPx else tgt.width).coerceAtLeast(1f)
     val widthNowDp = with(density) { lerp(srcW, tgtW, p).toDp() }
+    val fontSizeNow = lerp(src.fontSizeSp, tgt.fontSizeSp, p)
     val nowStyle = tgtStyle.copy(fontSize = fontSizeNow.sp, color = color)
-    val ann = if (truncated && ellipsisAlpha > 0f) {
-        androidx.compose.ui.text.AnnotatedString.Builder(text + "…").apply {
+    // 构建带省略号的 AnnotatedString：srcText + "…"(淡出) + suffix(淡入)
+    val ann = if (hasEllipsis && suffixAlpha < 1f) {
+        val displayText = srcText + "…" + srcSuffix
+        androidx.compose.ui.text.AnnotatedString.Builder(displayText).apply {
+            // 省略号：从完全不透明到透明
             addStyle(
                 androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = color.alpha * ellipsisAlpha)),
-                text.length,
-                text.length + 1,
+                srcText.length,
+                srcText.length + 1,
+            )
+            // 后缀：从透明到不透明
+            addStyle(
+                androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = color.alpha * suffixAlpha)),
+                srcText.length + 1,
+                displayText.length,
             )
         }.toAnnotatedString()
+    } else if (hasEllipsis) {
+        // 后缀已完全显示，不需要省略号
+        androidx.compose.ui.text.AnnotatedString(text)
     } else {
         androidx.compose.ui.text.AnnotatedString(text)
     }
