@@ -318,35 +318,60 @@ fun AgentScreen(vm: MainViewModel) {
 
     // 打开页时刷新累计 tokens
     LaunchedEffect(Unit) { vm.refreshAgentTokens() }
-    // 只要用户没有主动翻历史，最新输出就持续贴底；用户上滑后绝不强拽。
+    // 只跟踪真实手势，不把程序自动滚动误判为用户上滑。
     var followOutput by remember { mutableStateOf(true) }
+    var userDragging by remember { mutableStateOf(false) }
+    var lastListPosition by remember { mutableStateOf(0 to 0) }
     val outputItemCount = vm.agentMessages.size + if (vm.agentClarify != null) 1 else 0
     fun nearOutputBottom(): Boolean {
         val info = listState.layoutInfo
         val last = info.visibleItemsInfo.lastOrNull() ?: return true
-        return last.index >= outputItemCount - 2 &&
-            last.offset + last.size <= info.viewportEndOffset + 160
+        return last.index >= outputItemCount - 1 &&
+            last.offset + last.size <= info.viewportEndOffset + 96
     }
     suspend fun scrollToOutputBottom() {
         if (outputItemCount == 0) return
         listState.scrollToItem(outputItemCount - 1, scrollOffset = Int.MAX_VALUE)
     }
     LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            followOutput = if (scrolling) nearOutputBottom() else followOutput || nearOutputBottom()
+        androidx.compose.runtime.snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collect { position ->
+            if (userDragging) {
+                val movedUp = position.first < lastListPosition.first ||
+                    (position.first == lastListPosition.first && position.second < lastListPosition.second)
+                if (movedUp) followOutput = false
+                if (nearOutputBottom()) followOutput = true
+            }
+            lastListPosition = position
         }
     }
     LaunchedEffect(outputItemCount) {
-        followOutput = true
-        scrollToOutputBottom()
+        val lastUserIndex = vm.agentMessages.indexOfLast { it.role == "user" }
+        if (lastUserIndex == outputItemCount - 1) {
+            followOutput = true
+            // 新提问先置顶，给回复留出生长空间；不在前几个字时瞬间跳到底。
+            listState.animateScrollToItem(lastUserIndex)
+        } else if (followOutput) {
+            scrollToOutputBottom()
+        }
     }
-    // 思考链/正文是 replaceAt 更新（消息数不变）。内容变高后也必须滚动到本条消息底部，
-    // 只 scrollToItem(index) 会把超长消息的顶部钉住，最新文字仍在屏幕外。
-    // 不以 agentRunning 为门槛：最终回复常常在 running 刚置 false 后才落进来，
-    // 那一帧被门槛挡掉就是"焦点停在旧内容、最新输出被裁在屏幕外"的来源。
+    // 打字机完成比 agentRunning=false 晚：静态署名挂载后再确认一次终态。
     val lastMsg = vm.agentMessages.lastOrNull()
-    LaunchedEffect(lastMsg?.text, lastMsg?.thinking, lastMsg?.processHistory?.size, vm.agentRunning) {
-        if (followOutput && lastMsg?.role == "agent") scrollToOutputBottom()
+    var finalContentReady by remember { mutableStateOf(false) }
+    var finalScrollDone by remember { mutableStateOf(false) }
+    LaunchedEffect(lastMsg?.text, lastMsg?.thinking, lastMsg?.processHistory?.size, vm.agentRunning, finalContentReady) {
+        if (!finalContentReady) finalScrollDone = false
+        if (followOutput && lastMsg?.role == "agent") {
+            if (finalContentReady && !finalScrollDone) {
+                // 等 LOGO 与操作行完成布局后只确认一次，之后绝不持续抢占用户滚动。
+                androidx.compose.runtime.withFrameNanos { }
+                scrollToOutputBottom()
+                finalScrollDone = true
+            } else if (!finalContentReady) {
+                listState.animateScrollToItem(outputItemCount - 1, scrollOffset = Int.MAX_VALUE)
+            }
+        }
     }
     // v1.3.3: 键盘弹出时对话内容也要"顶上去"——列表高度被 imePadding 压缩后,
     // 最新消息会落在可视区外被键盘遮住;监听 IME inset 变化自动滚到底,内容保持可见。
@@ -399,14 +424,30 @@ fun AgentScreen(vm: MainViewModel) {
         // 承担,这里恒定小间距,消除"列表与输入框之间一大块空白")。
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        userDragging = true
+                        do {
+                            val event = awaitPointerEvent()
+                        } while (event.changes.any { it.pressed })
+                        userDragging = false
+                        if (nearOutputBottom()) followOutput = true
+                    }
+                },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp,
+                start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             itemsIndexed(vm.agentMessages) { idx, msg ->
-                AgentBubble(msg, vm, isLast = idx == vm.agentMessages.lastIndex, index = idx)
+                AgentBubble(
+                    msg, vm, isLast = idx == vm.agentMessages.lastIndex, index = idx,
+                    onFinalContentReady = if (idx == vm.agentMessages.lastIndex) {
+                        { finalContentReady = it }
+                    } else null,
+                )
             }
             vm.agentClarify?.let { cq ->
                 item(key = "agent-clarify") {
@@ -1447,6 +1488,7 @@ private fun AgentBubble(
     vm: MainViewModel,
     isLast: Boolean = false,
     index: Int = -1,
+    onFinalContentReady: ((Boolean) -> Unit)? = null,
 ) {
     val c = LocalOrganic.current
     val isUser = msg.role == "user"
@@ -1596,6 +1638,8 @@ private fun AgentBubble(
                 // 模型结束且逐字输出追平后，才切换成静态署名；思考阶段绝不提前署名。
                 val isExecuting = (vm.agentRunning && isLast) || (isLast && typingNow)
                 val hasContent = msg.text.isNotBlank()
+                val finalReady = hasContent && !isExecuting && replyState.isIdle && replyState.currentState
+                LaunchedEffect(finalReady) { onFinalContentReady?.invoke(finalReady) }
 
                 when {
                     isExecuting && hasContent -> {
