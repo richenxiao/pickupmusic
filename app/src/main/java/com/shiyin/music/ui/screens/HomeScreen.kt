@@ -117,11 +117,10 @@ private fun HomeAlbumEntry(
                 visible && vm.detailCoverHiddenKey != flightKey,
             )
     )
+    // 返回栈里当前详情可能已换成另一实体；源文字是否隐藏只认本次飞行
+    // 留下的 hiddenKey，不能再用 detailFlightKey 当额外开关，否则提前复现。
     val titleMod = Modifier
-        .then(
-            if (!participates) Modifier
-            else Modifier.graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
-        )
+        .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         // 起点锚点按 flightKey 归档、无条件登记：点击帧即可取到（见 srcTitleAnchors）。
         // 未裁剪矩形（见 rectInRootUnclipped）：滚出视野后 boundsInRoot() 会塌成零矩形。
         .onGloballyPositioned { coords ->
@@ -130,10 +129,7 @@ private fun HomeAlbumEntry(
             if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
         }
     val artistMod = Modifier
-        .then(
-            if (!participates) Modifier
-            else Modifier.graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
-        )
+        .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         .onGloballyPositioned { coords ->
             val b = coords.rectInRootUnclipped()
             val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 11f)

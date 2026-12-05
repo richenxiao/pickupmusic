@@ -313,7 +313,10 @@ fun PlayerMiniTransitionOverlay(
         )
         SharedRect(transition, transition.miniCover, transition.playerCover, z = 8f) {
             // 与静态页保持同一份封面裁切逻辑；外层只负责统一缩放，禁止拉成非等比。
-            val art = rememberAlbumArt(track, ArtCache.AlbumCoverDp)
+            // 大图桶未就绪时沿用任何已缓存尺寸（与 CoverArt 的跨尺寸回退同规则）；
+            // 避免专辑页有图、迷你共享飞行替身却短帧回落到占位或旧图。
+            val artState = com.shiyin.music.ui.components.rememberAlbumArtState(track, ArtCache.AlbumCoverDp)
+            val art = artState.art
             val (bg, fg) = coverPalette(track.paletteIndex)
             val ratio = art?.let { CoverRatio.ratioOf(it.width, it.height) }
             val slotRatio = CoverRatio.slotRatio(ratio)
@@ -636,12 +639,15 @@ fun PlayerMiniOverlay(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = sheetFade
+                    // 点封面走详情手写飞行：sheet 淡出期间让飞行体接管，避免
+                    // "播放页淡出 + 另一份飞行封面" 同帧叠成提前落成的虚影。
+                    alpha = if (sheetOnFlightClock) 0f else sheetFade
                     AnimProbe.record(
                         "player:overlay",
                         mapOf(
                             "slide" to transition.slide.value,
-                            "alpha" to sheetFade,
+                            "alpha" to alpha,
+                            "sheetFade" to sheetFade,
                         ),
                     )
                 }

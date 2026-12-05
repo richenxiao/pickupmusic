@@ -304,7 +304,7 @@ fun AppRoot(vm: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
+                    .then(if (vm.playerOpen) Modifier else Modifier.navigationBarsPadding())
                 // 不加 imePadding——它会随键盘把整个 Column(含 MiniPlayer/BottomNav)顶起,
                 // "搜索页弹键盘顶飞底部导航栏"的根源。键盘盖住底部导航即可;要避让键盘的
                 // 界面各自处理:AgentScreen 根 Column 自带 imePadding,播放 sheet 内容在
@@ -332,7 +332,10 @@ fun AppRoot(vm: MainViewModel) {
             var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
             val gestureBox = Modifier
                 .fillMaxSize()
-                .padding(bottom = with(LocalDensity.current) { bottomChromeHeightPx.toDp() })
+                .then(
+                    if (vm.agentOpen || vm.playerOpen) Modifier
+                    else Modifier.padding(bottom = with(LocalDensity.current) { bottomChromeHeightPx.toDp() }),
+                )
                 .then(
                     if (onHomePage && sidebarProgress.value < 0.001f) Modifier
                         .pointerInput(openThresholdPx) {
@@ -1532,12 +1535,9 @@ private fun MiniPlayer(
                 slots.forEachIndexed { slotIndex, pageTrack ->
                     if (pageTrack == null) return@forEachIndexed
                     val pageBaseX = (slotIndex - 1) * pageW
-                    // v1.3.10 需求 A17:封面槽的 key **只含槽位,不含 track.id**。
-                    // 为什么:换歌时若 key 变化,这个 CoverArt 实例会被重建 → 它 `remember`
-                    // 里的"上一张已就绪封面"(lastArt)被清空 → 跨专辑淡化失去垫底的旧封面,
-                    // 且新曲封面未就绪时会落到**首字占位**(真机报障的"原封面→首字→新封面"闪烁)。
-                    // 只按槽位作 key(0/1/2 天然唯一)保留实例与 lastArt,淡化才成立。
-                    key(slotIndex) {
+                    // 中间槽必须跟随当前曲目；只按槽位保留会把上一首的 lastArt
+                    // 留在迷你栏，直到另一个刷新事件碰巧触发。邻槽只负责预加载。
+                    key(slotIndex, if (slotIndex == 1) pageTrack.id else 0L) {
                         Box(
                             Modifier
                                 .align(Alignment.CenterStart)
@@ -6223,6 +6223,10 @@ private fun DetailOverlayHost(
                     origin = hostOriginRoot,
                     entering = flyerEntering,
                     prefixLen = titlePrefixLen,
+                    // 与两端真实文字同字重：首页专辑卡是 Bold；源端真实样式
+                    // 尚未登记前才回退到旧默认，不能一律按 SemiBold 测量。
+                    sourceWeight = srcTitleAnchor.style?.fontWeight
+                        ?: androidx.compose.ui.text.font.FontWeight.SemiBold,
                 )
             }
         }
@@ -6360,6 +6364,8 @@ private fun TextFlyer(
     entering: Boolean,
     /** 由飞行体承载的前缀字符数；其余字符由详情端真实标题画（尾部层）。 */
     prefixLen: Int,
+    sourceWeight: androidx.compose.ui.text.font.FontWeight =
+        androidx.compose.ui.text.font.FontWeight.SemiBold,
 ) {
     // 与 ArtistNameFlyer 同一条纪律：统一时钟在**飞行体自己的作用域**里读，
     // 宿主在组合期不再订阅 Flight，每帧只有这个小组合重组。
@@ -6392,14 +6398,14 @@ private fun TextFlyer(
         )
     }
     // ── 2. 卡片真实样式（起点侧偏移的度量样式）──────────────────────────
-    val cardStyle = com.shiyin.music.ui.components.body(src.fontSizeSp, weight, srcColor)
+    val cardStyle = com.shiyin.music.ui.components.body(src.fontSizeSp, sourceWeight, srcColor)
 
     // ── 3. 前缀按终态真实换行切段（**只有前缀**由飞行体画，尾部留在终点淡入）──────
     // 预览 HTML 的模型：起点宽度放不下的那截（尾部）从不参与飞行，从第一帧就停在落点
     // 最终位置上，只做透明度变化；因此不存在"等尾部对齐"这一步，也就没有落地前的抽动。
     val n = prefixLen.coerceIn(0, text.length)
     val truncated = n < text.length
-    val segs = remember(term, text, n, weight, src.fontSizeSp, srcColor, cardStyle) {
+    val segs = remember(term, text, n, weight, src.fontSizeSp, srcColor, sourceWeight, cardStyle) {
         val out = ArrayList<FlyerSeg>()
         if (n > 0) {
             for (k in 0 until term.lineCount) {
@@ -6587,9 +6593,12 @@ private fun TextFlyer(
     // 绝不能在这里再切 span：跨 span 会拆 shaping run，推进量按整像素取整，前缀/尾部
     // 相对真实标题偏 1px（2026-11-16 交接帧实测前缀最大通道差 54）。截断时尾部多画一遍
     // 也不可见——终点端真实标题同一位置、同一颜色重复绘制。
-    val landed = p >= 1f - 1e-4f
+    val landed = if (entering) p >= 1f - 1e-4f else p <= 1e-4f
     if (landed) {
-        val wDp = with(density) { tgt.availWidthPx.toDp() }
+        val landedText = if (entering || !truncated) text else text.take(n) + "…"
+        val wDp = with(density) {
+            (if (entering) tgt.availWidthPx else src.availWidthPx).toDp()
+        }
         Box(
             Modifier
                 .offset {
@@ -6601,10 +6610,10 @@ private fun TextFlyer(
                 .then(if (wDp.value > 0f) Modifier.width(wDp) else Modifier)
         ) {
             androidx.compose.material3.Text(
-                androidx.compose.ui.text.AnnotatedString(text),
-                style = termStyle.copy(color = color),
-                softWrap = true,
-                maxLines = tgt.maxLines,
+                androidx.compose.ui.text.AnnotatedString(landedText),
+                style = if (entering) termStyle.copy(color = color) else cardStyle.copy(color = color),
+                softWrap = entering,
+                maxLines = if (entering) tgt.maxLines else 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
