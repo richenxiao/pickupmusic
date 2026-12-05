@@ -361,17 +361,18 @@ fun AppRoot(vm: MainViewModel) {
                 androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
                     val sharedScope = this
                     Box(Modifier.fillMaxSize()) {
-                    // MiniPlayer 与全屏页进入/下拉共用此进度；底层内容不做任何缩放。
+                    // 播放页的轻微压暗只作用于 tab 舞台；详情与它的共享飞行层
+                    // 必须留在原层级，否则点封面时会先闪一块黑、回退时又遮住写真。
                     Box(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = if (vm.playerOpen) {
+                                alpha = if (vm.playerOpen && vm.openedDetail == null) {
                                     playerMiniTransition.progress * 0.12f
                                 } else 0f
                             }
                             .background(Color.Black)
-                            .zIndex(1.5f),
+                            .zIndex(0.5f),
                     )
                     // v1.3.x:恢复原版交叉淡化转场(fadeIn+fadeOut)——slide 转场被
                     // 用户否决("切换途中错误渲染前一页元素"),换回淡入淡出。窗口底色
@@ -542,14 +543,11 @@ fun AppRoot(vm: MainViewModel) {
                         .fillMaxWidth()
                         .onSizeChanged { bottomChromeHeightPx = it.height }
                         .graphicsLayer {
+                            // playerOpen=false 是关闭的终点，不再读取可能滞留的 slide 进度。
                             val navT = if (vm.playerOpen) {
                                 (playerMiniTransition.progress / 0.38f).coerceIn(0f, 1f)
                             } else 0f
-                            alpha = when {
-                                vm.playerCoverHidden || vm.playerFlightFading -> 0f
-                                vm.playerOpen -> 1f - navT
-                                else -> 1f
-                            }
+                            alpha = if (vm.playerOpen) 1f - navT else 1f
                             translationY = size.height * navT
                         }
                         .testTag("nav.chrome")
