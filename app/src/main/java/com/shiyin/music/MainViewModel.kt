@@ -1144,6 +1144,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // the manual edits.
     var rematchPromptFor by mutableStateOf<String?>(null)  // "album:<key>" or "track:<id>"
     var artistKey by mutableStateOf<String?>(null)
+    /** 歌手页的「展开全部」专辑列表：覆盖层模式下也保持一级返回层级。 */
+    var artistAlbumListOpen by mutableStateOf(false)
+
+    fun closeArtistAlbumList() {
+        artistAlbumListOpen = false
+    }
     var artistMerge by mutableStateOf(false)
     var folderKey by mutableStateOf<String?>(null)
     var plId by mutableStateOf<String?>(null)
@@ -1577,6 +1583,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         flightSrcRects[flightKey]?.let { flightEntryRects[flightKey] = it }
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
         detailBehind = behind
+        // 专辑从「展开全部」列表打开时，关闭专辑仍回到这张列表；
+        // 只有随后关闭歌手页本身才清掉三级层。
+        val keepArtistAlbumList = type == com.shiyin.music.ui.DetailType.Album &&
+            behind?.type == com.shiyin.music.ui.DetailType.Artist && artistAlbumListOpen
+        if (!keepArtistAlbumList) artistAlbumListOpen = false
         // 只有"叠在已打开详情之上"才留源层；其余入口一律置 null，避免上一轮的源层残留。
         detailStackBelow = if (stacking) behind else null
         detailPromoteBehind = false
@@ -1919,6 +1930,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val closing = openedDetail
         if (closing != null) {
+        if (closing?.type == com.shiyin.music.ui.DetailType.Artist) artistAlbumListOpen = false
             openedDetail = null
         }
     }
@@ -10264,6 +10276,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (tab != Tab.Library) pendingLibraryReveal = true
         artistKey = name; tab = Tab.Library
         settingsOpen = false; artistMerge = false; albumKey = null; plId = null
+        artistAlbumListOpen = false
     }
 
     fun openAlbum(key: String) {
