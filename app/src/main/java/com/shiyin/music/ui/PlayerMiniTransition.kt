@@ -493,6 +493,16 @@ fun PlayerMiniOverlay(
         vm.playerFlightFading = false
         vm.playerCoverHidden = false
         transition.anchorsFrozen = false
+        // 2026-12-06 用户报障③：播放页→专辑→再点迷你播放器，"完成进入态虚影闪 0.2s"。
+        // 根因：本类被提升到 AppRoot 顶层跨开关持久，slide 在"飞行接管关闭"时停在 0f
+        // （=全开）；再次打开时组合首帧 progress=1，展开动效跑起来后才 snap/动画展开。
+        // 旧版（e504c36c 之前的 remember { Animatable(1f) }）每次打开都从 1f 起步——
+        // 这里把同一语义补回：关闭时立即复位到"收起"。
+        if (slide.value < 1f) {
+            kotlinx.coroutines.MainScope().launch {
+                runCatching { slideMutator.mutateWith(slideScrollState) { slide.snapTo(1f) } }
+            }
+        }
     }
     val slideEvents = remember { Channel<PlayerSlideEvent>(Channel.CONFLATED) }
 
@@ -560,6 +570,10 @@ fun PlayerMiniOverlay(
     }
 
     SideEffect {
+        // 2026-12-06 报障①/②：导航关闭播放页必须先走 closePlayerNow 的收尾——
+        // 直接写 playerOpen=false 会把"已展开"的 slide 留到下一次从迷你栏打开，
+        // 组合首帧就是完成态（用户报的"提前渲染完成进入的虚影"）。
+        vm.playerCloseRitual = { closePlayerNow() }
         vm.playerExitRequest = {
             scope2.launch {
                 slideMutator.mutateWith(slideScrollState) {
@@ -571,6 +585,7 @@ fun PlayerMiniOverlay(
     }
     DisposableEffect(Unit) {
         onDispose {
+            vm.playerCloseRitual = null
             if (vm.playerExitRequest != null) vm.playerExitRequest = null
             vm.playerOverlayTranslateY = 0f
         }

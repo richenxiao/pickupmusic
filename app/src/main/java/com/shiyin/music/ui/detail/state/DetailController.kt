@@ -143,6 +143,27 @@ class DetailController(
     }
 
     /**
+     * 栈顶同一层的**原地重进**（2026-12-06 报障①，第 4 步专用）。
+     *
+     * 播放页 → 歌手页 → 再拉起播放页 → 再点播放页的歌手名：目标层已是栈顶，
+     * [open] 按规则 1 拒绝压栈，但它脚下的源层换了（第一次是专辑页，这次是播放页），
+     * 旧 originKey 指向专辑页的名字锚点 —— 不换就是"没有飞行、播放页硬切消失"。
+     * 这里只替换顶层的起点锚点，不动层数/滚动；是否补播进入由调用方决定。
+     */
+    fun replaceTopOrigin(entry: Entry) {
+        val st = s.stack
+        if (st.isEmpty()) return
+        val cur = st.last()
+        if (cur.ref.flightKey != entry.ref.flightKey) return
+        s = s.copy(stacks = s.stacks + (s.tab to st.dropLast(1) + entry))
+    }
+
+    /** 原地重进后补一笔 Entering（不增层）：宿主据此把 shown 重置并按新起点重播。 */
+    fun markEntering() {
+        s = s.copy(transition = Transition.Entering, exitingKey = null, exitFadeOnly = false)
+    }
+
+    /**
      * 打开详情：压栈；**栈顶已是同一目标时拒绝**（幂等），栈深超过 [MAX_DEPTH] 时丢弃最底层。
      *
      * [originKey] = 起点锚点 key（无源入口传 null，退出一律整体淡出）。

@@ -4164,7 +4164,14 @@ private fun DetailOverlayHost(
     // 本帧 effects 跑完、下一帧才重组，共享元素再下一帧才起跑 ⇒ 点击到起飞 3 帧。
     // 组合期写这几个 state 会触发同帧第二遍组合，帧数就省下来了。
     // 排除两条路径：已排定"丢弃"（切页回来看列表）与歌手页提升（不重播进入）。
-    if (open != null && shown?.flightKey != open.flightKey &&
+    // 2026-12-06 报障①（第 4 步）：播放页 → 歌手页 → 再拉起播放页 → 再点播放页的歌手名。
+    // 目标层已在栈顶（open==shown），VM 把顶层起点"重记"为播放页这一份并打一个
+    // 重进 tick —— 这里把同一层原地重置（shown/相位/Flight），按新起点重播一次已验收
+    // 的进入动画；否则就是"播放页关掉、歌手页直接出现"的硬切。
+    var lastReentryTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val reentryRequest = vm.detailReentryTick != lastReentryTick
+    if (reentryRequest) lastReentryTick = vm.detailReentryTick
+    if (open != null && (shown?.flightKey != open.flightKey || reentryRequest) &&
         tab !in vm.detailInstantCloseTabs &&
         promotedRef?.flightKey != open.flightKey
     ) {
@@ -4544,7 +4551,8 @@ private fun DetailOverlayHost(
     }
 
     // 文字飞行 + 统一时钟：标题/歌手共用 Flight.geometryP，与封面同帧同进度。
-    LaunchedEffect(open) {
+    // key 带上重进 tick：第 4 步原地重进时 open 的引用不变，没有它不会再起一次飞行。
+    androidx.compose.runtime.LaunchedEffect(open, vm.detailReentryTick) {
         val target = open
         if (target != null) {
             // 详情栈返回（提升为前台）**不是打开**：这一层本来就一直在组合，绝不能

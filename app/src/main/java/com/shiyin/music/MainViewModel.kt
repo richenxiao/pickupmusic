@@ -1146,11 +1146,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var artistKey by mutableStateOf<String?>(null)
     /** 歌手页的「展开全部」专辑列表：覆盖层模式下也保持一级返回层级。 */
     var artistAlbumListOpen by mutableStateOf(false)
+    var artistMerge by mutableStateOf(false)
 
     fun closeArtistAlbumList() {
         artistAlbumListOpen = false
     }
-    var artistMerge by mutableStateOf(false)
     var folderKey by mutableStateOf<String?>(null)
     var plId by mutableStateOf<String?>(null)
     // v3.0: playlist detail ⋮ menu + edit dialogs (rename / cover / delete)
@@ -1221,6 +1221,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // playerOpen=false 收尾(同 onDismissRequest 既有收尾链,零新状态机)。
     // 注入方为空(播放 sheet 未组合)时兜底直接关,防手势空窗。
     var playerExitRequest by mutableStateOf<(() -> Unit)?>(null)
+    /** 导航关闭播放页（不播退出动画）的收尾钩子：PlayerMiniOverlay 组合期挂上。 */
+    var playerCloseRitual by mutableStateOf<(() -> Unit)?>(null)
+    /**
+     * 2026-12-06 报障①：第 4 步（播放页 → 歌手页 → 再拉起播放页 → 再点歌手名）的
+     * 原地重进信号。命中时 VM 只替换顶层起点锚点、不压栈；宿主把已展示的同一层
+     * 重置并重播已验收的进入飞行（见 AppRoot 同步进入块）。
+     */
+    var detailReentryTick by mutableIntStateOf(0)
     fun requestPlayerExit() {
         playerExitRequest?.invoke() ?: run { playerOpen = false; sleepMenu = false }
     }
@@ -1322,7 +1330,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         m["promote"] = if (detailPromoteBehind) 1f else 0f
         m["who"] = extra["who"] ?: 0f
         for ((k, v) in extra) if (k != "who") m[k] = v
+        // 2026-12-06 报障①取证：第 4 步无动画，需要知道点击时栈里到底有几层、各是谁。
+        val st = detailNavState.value?.stack.orEmpty()
+        m["stackN"] = st.size.toFloat()
+        m["occ"] = st.count { it.ref.flightKey == openedDetail?.flightKey }.toFloat()
+        val dbg = "navDbg $who stackN=${st.size} occ=${st.count { it.ref.flightKey == openedDetail?.flightKey }} " +
+            "stack=${st.joinToString(">") { it.ref.flightKey.take(22) }}" +
+            " clicked=${openedDetail?.flightKey?.take(22)}"
         com.shiyin.music.ui.AnimProbe.record("nav:$who#${navTraceSeq++}", m)
+        android.util.Log.d("FlyDebug", dbg)
     }
 
     /** 唯一写入点：AppRoot 在起跑/落定帧调用（时序与原有赋值逐点一致）。 */
@@ -1574,6 +1590,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             traceNav("openReject", mapOf("want" to type.ordinal.toFloat()))
             return
         }
+        // 2026-12-06 报障①（第 4 步）：播放页 → 歌手页 → 再拉起播放页 → 再点歌手名。
+        // 此时目标层已经在栈顶（Beats 规则 1 会拒绝压栈），但它脚下的源层已经换了：
+        // 第一次进入的底下是专辑页（或 tab 根页），这次是播放页（behind）。
+        // 旧栈保留的 originKey 指向专辑页的名字锚点，播放页则按 open==shown 被整段
+        // 跳过 → 没有飞行、播放页硬切消失。这里把顶层原地"重记"一次：起点锚点换成
+        // 播放页这一份，open() 仍会按规则 1 拒绝压栈，但宿主会把 shown 重置回点击前
+        // 状态并重新武装 Flight —— 同一条已验收的进入动画，源换成播放页。
+        if (openedDetail?.flightKey == flightKey) {
+            val old = detailNavState.value?.openedEntry ?: return
+            detailNav.replaceTopOrigin(
+                com.shiyin.music.ui.detail.state.DetailController.Entry(old.ref, originKey = flightKey),
+            )
+            detailReentryTick++
+        }
         // JankStats 取证：这里是"点击被受理"的一刻 —— 日志里 `click` 与随后的
         // `flight-enter` 两条 TRANS 之间隔了多少帧，就是真机上的"点击→起飞"延迟。
         com.shiyin.music.perf.AnimPerf.tag(flightKey, "click")
@@ -1582,12 +1612,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 飞行层不武装，封面整段停在详情位（用户 2026-11-14 V2-4"只有字在飞"）。
         flightSrcRects[flightKey]?.let { flightEntryRects[flightKey] = it }
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
-        detailBehind = behind
+
         // 专辑从「展开全部」列表打开时，关闭专辑仍回到这张列表；
         // 只有随后关闭歌手页本身才清掉三级层。
         val keepArtistAlbumList = type == com.shiyin.music.ui.DetailType.Album &&
             behind?.type == com.shiyin.music.ui.DetailType.Artist && artistAlbumListOpen
         if (!keepArtistAlbumList) artistAlbumListOpen = false
+        detailBehind = behind
         // 只有"叠在已打开详情之上"才留源层；其余入口一律置 null，避免上一轮的源层残留。
         detailStackBelow = if (stacking) behind else null
         detailPromoteBehind = false
@@ -1929,8 +1960,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val closing = openedDetail
-        if (closing != null) {
         if (closing?.type == com.shiyin.music.ui.DetailType.Artist) artistAlbumListOpen = false
+        if (closing != null) {
             openedDetail = null
         }
     }
@@ -4902,8 +4933,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             kotlinx.coroutines.withContext(Dispatchers.Main) { agentConversations = list }
             val config = activeLlmConfig() ?: return@launch
             // 旧版对话没有总结状态：在真正打开历史页且连接可用时逐条补齐。
-            // 手动改名不会被自动总结覆盖；失败的留待下次连接恢复再试。
-            for (conv in list.filter { !it.titleCustom && it.titlePending }) {
+            // 旧的「日常闲聊」也重新总结，避免多段不同话题在历史里同名；手动改名永不覆盖。
+            for (conv in list.filter { !it.titleCustom && (it.titlePending || it.title == "日常闲聊") }) {
                 val first = decodeAgentMessages(conv.messagesJson).firstOrNull { it.role == "user" } ?: continue
                 val request = com.shiyin.music.data.ai.agentAttachmentRequestText(first.text, first.attachments)
                     .ifBlank { "请阅读用户提供的附件" }
@@ -5386,12 +5417,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Triple(key, tracks.first().albumId, tracks.first().album)
             }
             // 进度回调在主线程 post,fetchArtistAlbumDates 内部已处理;这里只留存最后一条
-            // 非空原因,失败时原样回执(与歌手页状态行同一套文案)
+            // 非空结果原样回执：全部完成与部分未确认都如实说明。
             var lastReason = ""
             val n = fetchArtistAlbumDates(artistName, triples) { if (it.isNotBlank()) lastReason = it }
             return com.shiyin.music.data.ai.AgentEngine.AlbumDateOutcome(
                 n,
-                if (n > 0) "" else lastReason.ifBlank { "未能获取「$artistName」的发布时间" },
+                lastReason,
             )
         }
         override fun logUsage(promptTokens: Int, completionTokens: Int, cacheTokens: Int) {
@@ -8175,6 +8206,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             progress("全部 ${alreadyDated.size} 张已有日期,直接重排")
             val ordered0 = alreadyDated.sortedByDescending { it.second }.map { it.first }
             saveArtistAlbumOrder(artistName, ordered0.map { it.first })
+            progress("已按时间重排全部 ${alreadyDated.size} 张")
             progress("")
             return@withContext alreadyDated.size
         }
@@ -8269,53 +8301,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return@withContext 0
         }
 
-        // 3. 解析 JSON → 名字→日期(归一化匹配:剥括号/空白,contains 兜底)
-        // 第7轮:修 norm 正则——原式末尾多了一个字面 "]",括号注释根本剥不掉
-        // ("Gen (Deluxe)" 匹配不上 AI 返回的 "Gen",单测实锤)。
-        fun norm(s: String) = s.replace(Regex("[(（\\[【].*?[)）\\]】]"), "").replace(Regex("""\s+"""), "").lowercase()
-        // 第7轮:全角符号归一——CJK 语境的模型偶发把 JSON 结构符写成全角
-        // (｛｝＂，：和全角数字),logcat 里肉眼不可辨,但 "{" 正则找不到 →
-        // 整篇解析为空("模型明明返回了合法 JSON 却报 parse empty"的嫌疑路径)。
-        fun String.jsonish(): String = buildString(length) {
-            for (ch in this@jsonish) when (ch) {
-                '｛' -> append('{'); '｝' -> append('}')
-                '“', '”', '＂' -> append('"')
-                '，' -> append(','); '：' -> append(':')
-                in '０'..'９' -> append('0' + (ch.code - '０'.code))
-                else -> append(ch)
-            }
-        }
-        val dateByName = mutableMapOf<String, String>()
-        try {
-            val obj = com.google.gson.JsonParser.parseString(
-                // v1.3.8: 原为 Regex("""\{.*}""")——裸 '}' 在 Android 的 java.util.regex
-                // 上编译即抛 PatternSyntaxException(真机实测:PatternSyntaxException
-                // near index 5),模型返回的合法 JSON 被整段丢弃 → "联网搜到了却没返回"。
-                // 改用配平大括号抠取(见 data/JsonExtraction.kt)。
-                com.shiyin.music.data.firstBalancedJsonObject(respContent.jsonish()) ?: ""
-            ).asJsonObject
-            obj.getAsJsonArray("albums")?.forEach { el ->
-                val o = el?.asJsonObject ?: return@forEach
-                val n = o.get("name")?.asString ?: return@forEach
-                val d = o.get("date")?.asString ?: return@forEach
-                // 接受 YYYY / YYYY-MM / YYYY-MM-DD,不足位补 01——模型对老专辑常只知
-                // 年份,原实现只认完整日期,把这些条目整条丢弃(无结果的第二根因)。
-                val m = Regex("""^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?""").find(d.trim())
-                if (m != null) {
-                    val y = m.groupValues[1]
-                    val mo = m.groupValues[2].ifEmpty { "01" }
-                    val da = m.groupValues[3].ifEmpty { "01" }
-                    dateByName[norm(n)] = "$y-$mo-$da"
-                }
-            }
-        } catch (e: Exception) {
-            // 诊断留痕:把异常类型+消息打出来——下次 parse empty 能直接看到
-            // 是 JSON 非法、结构跑偏还是字段类型不对,不用再猜。
-            android.util.Log.w("Agent", "albumDates[$artistName] parse threw: ${e.javaClass.simpleName}: ${e.message}")
-        }
-        // 诊断留痕:解析一条都没拿到时把模型原始返回打进 logcat——
-        // 下次"未能确认任何专辑时间"可直接看是模型没搜到、格式跑偏还是被截断。
-        if (dateByName.isEmpty()) {
+        // 3. 同一份生产解析器负责全角 JSON、年/月短日期与本地名称匹配；
+        // 解析失败不吞掉整个请求，逐项报告没查到的专辑。
+        val parsedDates = com.shiyin.music.data.ai.AlbumDateResponse.parse(respContent, needDating)
+        if (parsedDates.datesByAlbumKey.isEmpty()) {
             // 前 24 字符的码点——全角/不可见字符在 logcat 里看不出来,码点藏不住。
             val head = respContent.take(24).map { "%04X".format(it.code) }.joinToString(" ")
             android.util.Log.w("Agent", "albumDates[$artistName] parse empty, head=[$head] raw=${respContent.take(600)}")
@@ -8329,8 +8318,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val dated = alreadyDated.toMutableList() // (专辑, 日期)
         val undated = mutableListOf<Triple<String, Long, String>>()
         for (a in needDating) {
-            val hit = dateByName[a.third.let(::norm)]
-                ?: dateByName.entries.firstOrNull { it.key.contains(norm(a.third)) || norm(a.third).contains(it.key) }?.value
+            val hit = parsedDates.datesByAlbumKey[a.first]
             if (hit != null) {
                 dated.add(a to hit)
                 // v1.3.15: AI 这条路**不**作废手动顺序(invalidateArtistOrder=false)——
@@ -8345,6 +8333,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val ordered = dated.sortedByDescending { it.second }.map { it.first } + undated
         saveArtistAlbumOrder(artistName, ordered.map { it.first })
+        if (undated.isEmpty()) progress("已按时间排序，共 ${dated.size} 张")
+        else progress("已排序 ${dated.size} 张，${undated.size} 张未确认日期、保持在后面：${undated.joinToString("、") { it.third }}")
         progress("")
         dated.size
     }
@@ -10275,8 +10265,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (tab != Tab.Library && prevTab == null) prevTab = tab
         if (tab != Tab.Library) pendingLibraryReveal = true
         artistKey = name; tab = Tab.Library
-        settingsOpen = false; artistMerge = false; albumKey = null; plId = null
         artistAlbumListOpen = false
+        settingsOpen = false; artistMerge = false; albumKey = null; plId = null
     }
 
     fun openAlbum(key: String) {
@@ -10315,7 +10305,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── v1.1/v1.7 navigation from player & row menus ───────────────────────
     private fun closeOverlays() {
-        playerOpen = false; closeLyricsInstant()
+        // 2026-12-06 报障①：关播放页必须走 PlayerMiniOverlay 的 closePlayerNow 收尾
+        // （slide 复位 / anchorsFrozen 解锁 / 飞行标志清零）。直接置 false 会留下
+        // "已展开"的 slide，下一次从迷你栏进来首帧就是完成态（虚影）。
+        val ritual = playerCloseRitual
+        if (playerOpen && ritual != null) ritual() else playerOpen = false
+        closeLyricsInstant()
         pMenuView = null; qSheetOpen = false; qEdit = false; trackMenuFor = null
     }
 
