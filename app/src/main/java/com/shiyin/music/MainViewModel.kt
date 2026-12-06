@@ -1597,7 +1597,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 跳过 → 没有飞行、播放页硬切消失。这里把顶层原地"重记"一次：起点锚点换成
         // 播放页这一份，open() 仍会按规则 1 拒绝压栈，但宿主会把 shown 重置回点击前
         // 状态并重新武装 Flight —— 同一条已验收的进入动画，源换成播放页。
-        if (openedDetail?.flightKey == flightKey) {
+        val reentryStackTop = openedDetail?.flightKey == flightKey
+        // 返回目标不能被改写成"歌手页自己"：现有打开逻辑会把 onClick 传进来的 behind
+        // 记成 detailBehind，而重进时 behind 正是栈顶这一层 —— 那样返回升位同一层，
+        // 第二次返回会把歌手页再开回来（探针 S4B 实测）。重进保留旧栈的“来时那一层”
+        // （第一次进入时记下的专辑页/根页），只把起点锚点换成播放页这一份。
+        if (reentryStackTop) {
             val old = detailNavState.value?.openedEntry ?: return
             detailNav.replaceTopOrigin(
                 com.shiyin.music.ui.detail.state.DetailController.Entry(old.ref, originKey = flightKey),
@@ -1618,7 +1623,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val keepArtistAlbumList = type == com.shiyin.music.ui.DetailType.Album &&
             behind?.type == com.shiyin.music.ui.DetailType.Artist && artistAlbumListOpen
         if (!keepArtistAlbumList) artistAlbumListOpen = false
-        detailBehind = behind
+        // 重进：behind 传的是栈顶自己，不能覆盖旧栈的返回目标。
+        if (!reentryStackTop) detailBehind = behind
         // 只有"叠在已打开详情之上"才留源层；其余入口一律置 null，避免上一轮的源层残留。
         detailStackBelow = if (stacking) behind else null
         detailPromoteBehind = false
