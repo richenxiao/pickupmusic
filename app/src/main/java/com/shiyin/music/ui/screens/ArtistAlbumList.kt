@@ -414,7 +414,11 @@ private fun AlbumRow(
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
                         val key = "artist-album-${album.key}"
-                        val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 13.5f)
+                        val a = com.shiyin.music.ui.TextAnchor(
+                            b.left, b.top, b.width, b.height, 13.5f,
+                            // 落地帧按真实卡片样式绘制（退出方向的终点是这张卡片）。
+                            style = body(13.5f, FontWeight.Bold, c.text),
+                        )
                         if (vm.srcTitleAnchors[key] != a) vm.srcTitleAnchors[key] = a
                     },
             )

@@ -348,7 +348,10 @@ fun AgentScreen(vm: MainViewModel) {
     }
     LaunchedEffect(outputItemCount) {
         val lastUserIndex = vm.agentMessages.indexOfLast { it.role == "user" }
-        if (lastUserIndex == outputItemCount - 1) {
+        // 空会话（从侧边栏首次进入/会话被清空）时 lastUserIndex 与 outputItemCount-1
+        // 同为 -1，相等判据会把 -1 当合法下标传给 animateScrollToItem →
+        // "Index should be non-negative" 直接闪退（2026-12-06 模拟器实测）。
+        if (lastUserIndex >= 0 && lastUserIndex == outputItemCount - 1) {
             followOutput = true
             // 新提问先置顶，给回复留出生长空间；不在前几个字时瞬间跳到底。
             listState.animateScrollToItem(lastUserIndex)
@@ -368,7 +371,7 @@ fun AgentScreen(vm: MainViewModel) {
                 androidx.compose.runtime.withFrameNanos { }
                 scrollToOutputBottom()
                 finalScrollDone = true
-            } else if (!finalContentReady) {
+            } else if (!finalContentReady && outputItemCount > 0) {
                 listState.animateScrollToItem(outputItemCount - 1, scrollOffset = Int.MAX_VALUE)
             }
         }

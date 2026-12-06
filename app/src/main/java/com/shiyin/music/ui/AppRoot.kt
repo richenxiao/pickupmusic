@@ -6250,6 +6250,10 @@ private fun DetailOverlayHost(
                     // 交给详情端歌手名自己画（artistFly 通道：前缀透明 + 尾部按 tailAlpha
                     // 淡入淡出），于是长歌手名不再等落地才卡一下变 `…`。
                     prefixLen = artistPrefixLen,
+                    // 退出落地帧画在卡片歌手名上：用源端真实样式（Medium 11sp），
+                    // 否则落地那一帧字重从 Medium 跳到 SemiBold 回退值，撤层时抖一下。
+                    sourceWeight = srcArtistAnchor.style?.fontWeight
+                        ?: androidx.compose.ui.text.font.FontWeight.SemiBold,
                 )
             }
         }
@@ -6588,32 +6592,38 @@ private fun TextFlyer(
             "n=$n/${text.length} segs=${segs.size} lines=${term.lineCount} fs=$fontSizeNow",
     )
     // ── 6. 绘制 ──────────────────────────────────────────────────────────
-    // 落地帧一律用与真实标题**同字符串、同样式、同宽约束**的纯文本绘制：
-    // 前缀与尾部一起画（此时尾部 alpha 已≈1），前缀与真实标题逐像素一致。
-    // 绝不能在这里再切 span：跨 span 会拆 shaping run，推进量按整像素取整，前缀/尾部
-    // 相对真实标题偏 1px（2026-11-16 交接帧实测前缀最大通道差 54）。截断时尾部多画一遍
-    // 也不可见——终点端真实标题同一位置、同一颜色重复绘制。
+    // 落地帧一律用与真实终点**同字符串、同样式、同宽约束**的纯文本绘制：
+    // 前缀与尾部一起画（此时尾部 alpha 已≈1），与真实文字逐像素一致。
+    // 绝不能在这里再切 span：跨 span 会拆 shaping run，推进量按整像素取整，
+    // 相对真实文字偏 1px（2026-11-16 交接帧实测前缀最大通道差 54）。
+    // 退出方向的终点是**卡片**（src），不是详情大标题（tgt）——2026-12-06 前这里是
+    // 「偏移仍用 tgt.x/y + 卡片省略文本」，最后一帧把文字从卡片行首瞬移到大标题位置
+    // 再撤层，正是用户报的"专辑页退回首页落地后又抽动一下"。
     val landed = if (entering) p >= 1f - 1e-4f else p <= 1e-4f
     if (landed) {
-        val landedText = if (entering || !truncated) text else text.take(n) + "…"
-        val wDp = with(density) {
-            (if (entering) tgt.availWidthPx else src.availWidthPx).toDp()
+        val land = if (entering) tgt else src
+        val landStyle = if (entering) {
+            termStyle.copy(color = color)
+        } else {
+            src.style?.copy(color = color)
+                ?: com.shiyin.music.ui.components.body(src.fontSizeSp, sourceWeight, color)
         }
+        val wDp = with(density) { land.availWidthPx.toDp() }
         Box(
             Modifier
                 .offset {
                     androidx.compose.ui.unit.IntOffset(
-                        (tgt.x - origin.x).roundToInt(),
-                        (tgt.y - origin.y).roundToInt(),
+                        (land.x - origin.x).roundToInt(),
+                        (land.y - origin.y).roundToInt(),
                     )
                 }
                 .then(if (wDp.value > 0f) Modifier.width(wDp) else Modifier)
         ) {
             androidx.compose.material3.Text(
-                androidx.compose.ui.text.AnnotatedString(landedText),
-                style = if (entering) termStyle.copy(color = color) else cardStyle.copy(color = color),
-                softWrap = entering,
-                maxLines = if (entering) tgt.maxLines else 1,
+                androidx.compose.ui.text.AnnotatedString(text),
+                style = landStyle,
+                softWrap = true,
+                maxLines = land.maxLines,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }

@@ -123,9 +123,14 @@ private fun HomeAlbumEntry(
         .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         // 起点锚点按 flightKey 归档、无条件登记：点击帧即可取到（见 srcTitleAnchors）。
         // 未裁剪矩形（见 rectInRootUnclipped）：滚出视野后 boundsInRoot() 会塌成零矩形。
+        // style 传真实 TextStyle（Figtree SemiBold 12.5sp）：退出方向的落地帧用它，
+        // 落地那一帧才和卡片真实标题同字重/同字族，不会在撤飞行体时抖一下。
         .onGloballyPositioned { coords ->
             val b = coords.rectInRootUnclipped()
-            val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 12.5f)
+            val a = com.shiyin.music.ui.TextAnchor(
+                b.left, b.top, b.width, b.height, 12.5f,
+                style = body(12.5f, FontWeight.SemiBold, c.text),
+            )
             if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
         }
     val artistMod = Modifier
@@ -354,6 +359,7 @@ fun HomeScreen(vm: MainViewModel, sharedScope: androidx.compose.animation.Shared
                                                 val b = coords.rectInRootUnclipped()
                                                 val a = com.shiyin.music.ui.TextAnchor(
                                                     b.left, b.top, b.width, b.height, 12.5f,
+                                                    style = body(12.5f, FontWeight.ExtraBold, c.text),
                                                 )
                                                 val k = cut.flightKey!!
                                                 if (vm.srcTitleAnchors[k] != a) vm.srcTitleAnchors[k] = a

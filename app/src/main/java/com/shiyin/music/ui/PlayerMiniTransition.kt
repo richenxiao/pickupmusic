@@ -639,9 +639,13 @@ fun PlayerMiniOverlay(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // 点封面走详情手写飞行：sheet 淡出期间让飞行体接管，避免
-                    // "播放页淡出 + 另一份飞行封面" 同帧叠成提前落成的虚影。
-                    alpha = if (sheetOnFlightClock) 0f else sheetFade
+                    // 播放页→专辑详情：sheet 容器与内容按统一时钟 1 - sub(0, EnterBgDurF)
+                    // 淡出，与专辑页奶油底同一条曲线、同色互补（不透明奶油合成始终成立）——
+                    // 这是 2026-11-15 根治"整段闪白"的做法，窗口留到封面落定才销毁
+                    // （见下方 LaunchedEffect(sheetOnFlightClock)）。2026-12-05 曾在这条
+                    // 入口加过 alpha=0 想消除双份画面，但 e504c36c 重写后播放页已不参与
+                    // 详情飞行，该值只把播放页整层打没、又让出底层 tab 页 ⇒ 用户再报闪白，撤掉。
+                    alpha = sheetFade
                     AnimProbe.record(
                         "player:overlay",
                         mapOf(
