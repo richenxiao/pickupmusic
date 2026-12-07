@@ -150,6 +150,19 @@ object AnimProbe {
     /** 菜单仍按目标页瞬切，不回显旧页：证明前后页交接检测器能抓旧缺陷。 */
     const val INJ_MENU_INSTANT = 1 shl 16
 
+    /**
+     * 2026-12-07 取证用：强制详情侧把飞行封面当作"**无内嵌封面**"（占位分支）。
+     * 模拟器上没有真实的未知艺术家专辑（全部走 iTunes 兜底），要靠它复现
+     * 「占位封面飞行被上下拉伸」的坏/好两条路径。只影响飞行层，不影响数据。
+     */
+    const val INJ_NO_COVER_SAMPLE = 1 shl 17
+
+    /**
+     * 2026-12-07 检测器自检：把占位飞行体边长退回**矩形高度**（旧实现口径）。
+     * 非方形中间帧下应被 NCS 判出"首字/边长比例偏离 0.36"。默认不注入。
+     */
+    const val INJ_PLACEHOLDER_HEIGHT = 1 shl 18
+
     fun has(mask: Int): Boolean = injection and mask != 0
 }
 

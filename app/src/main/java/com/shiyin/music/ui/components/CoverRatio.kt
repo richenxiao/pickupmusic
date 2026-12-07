@@ -48,4 +48,19 @@ object CoverRatio {
         if (ratio == null) return null
         return ratio.coerceIn(MIN_RATIO, MAX_RATIO)
     }
+
+    /**
+     * 飞行体「无位图占位」的方形边长（像素）。
+     *
+     * 为什么需要（2026-12-07「未知艺术家封面转场纵向拉伸」）：占位封面在两端都是
+     * **方形槽 + 居中首字**（字号 = 边×0.36）；飞行中间帧矩形的宽高各自独立插值
+     * （播放页起点实测 624×554，宽高比 1.126）。旧实现把**高度**当边长，纯色块直接
+     * 铺满矩形 + 首字按高度缩放 ⇒ 首字被压、底色被拉。
+     *
+     * 口径：占位当作"边长 = max(宽,高) 的方形封面"，居中对齐矩形中心，由外层圆角
+     * 裁剪露出 —— 与 `ContentScale.Crop` 同一套"只裁不拉"。两端矩形为方形时
+     * side == 宽 == 高，与旧实现逐像素一致。
+     */
+    fun placeholderSquare(rectW: Float, rectH: Float): Float =
+        maxOf(rectW, rectH).coerceAtLeast(1f)
 }

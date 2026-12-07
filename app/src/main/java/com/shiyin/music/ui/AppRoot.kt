@@ -4326,6 +4326,14 @@ private fun DetailOverlayHost(
                     com.shiyin.music.ui.components.ArtCache.load(context, track, 1024)
                 }
         }
+        // 2026-12-07 取证注入：按"无内嵌封面"处理（模拟器没有真实的未知艺术家专辑）。
+        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_NO_COVER_SAMPLE)) {
+            manualBmp = null
+        }
+        // 检测器自检位：把占位边长退回旧口径（矩形高度），非方形帧应被判红。
+        if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_PLACEHOLDER_HEIGHT)) {
+            manualBmp = null
+        }
         com.shiyin.music.ui.Diag.d(
             "FlyDebug",
             "manualEffect track=${track?.id} bmp=${manualBmp?.width}x${manualBmp?.height} srcRect=${vm.playerCoverRectScreen}",
@@ -5159,7 +5167,10 @@ private fun DetailOverlayHost(
     // 封面不飞（进入时详情封面还被隐藏，只剩文字在动），退场时详情大占位封面留在屏上
     // 慢慢淡出，用户看到"残留/鬼影"。这里把"确认没有封面"也当作一种封面内容：
     // 飞行体按同一套生成封面（纯色底 + 专辑首字，0.36 比例）绘制，两端照常隐藏。
-    val flyNoArt = flyCoverTrack != null && flyArt == null && flyArtState?.resolved == true
+    val flyNoArt = flyCoverTrack != null && flyArt == null && flyArtState?.resolved == true &&
+        // 2026-12-07 取证注入：在没有真实无封面专辑的设备上复现占位飞行。
+        !com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_NO_COVER_SAMPLE) &&
+        !com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_PLACEHOLDER_HEIGHT)
     val flyPlaceholder: Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color>? =
         if (current.type == com.shiyin.music.ui.DetailType.Album && flyNoArt && flyCoverTrack != null) {
             com.shiyin.music.ui.components.coverPalette(flyCoverTrack.paletteIndex)
@@ -5885,11 +5896,25 @@ private fun DetailOverlayHost(
                                 ),
                             )
                         } else if (manualPlan.drawPlaceholder && manualPlaceholder != null) {
-                            val side = (b - t).coerceAtLeast(1f)
+                            // 与统一飞行层同一口径（2026-12-07「未知艺术家封面拉伸」）：
+                            // 占位是方形的 CoverArt，两端 1:1 但中间帧矩形宽高独立插值
+                            // （播放页起点 624×554）。旧实现用**高度**当边长 ⇒ 首字被压、
+                            // 底色被拉。修法：side = max(宽,高) 的方形封面居中对齐矩形中心，
+                            // 外层 clipPath 裁掉溢出；两端方形时与旧实现逐像素一致。
+                            val side = if (com.shiyin.music.ui.AnimProbe.has(
+                                    com.shiyin.music.ui.AnimProbe.INJ_PLACEHOLDER_HEIGHT,
+                                )
+                            ) (b - t).coerceAtLeast(1f)
+                            else com.shiyin.music.ui.components.CoverRatio
+                                .placeholderSquare(r - l, b - t)
+                            val mcx = (l + r) / 2f
+                            val mcy = (t + b) / 2f
                             drawRect(
                                 manualPlaceholder.first,
-                                topLeft = androidx.compose.ui.geometry.Offset(l, t),
-                                size = androidx.compose.ui.geometry.Size(r - l, b - t),
+                                topLeft = androidx.compose.ui.geometry.Offset(
+                                    mcx - side / 2f, mcy - side / 2f,
+                                ),
+                                size = androidx.compose.ui.geometry.Size(side, side),
                             )
                             if (manualLetter.isNotEmpty()) {
                                 val layout = flyerMeasurer.measure(
@@ -5903,15 +5928,21 @@ private fun DetailOverlayHost(
                                 drawText(
                                     layout,
                                     topLeft = androidx.compose.ui.geometry.Offset(
-                                        (l + r) / 2f - layout.size.width / 2f,
-                                        (t + b) / 2f - layout.size.height / 2f,
+                                        mcx - layout.size.width / 2f,
+                                        mcy - layout.size.height / 2f,
                                     ),
                                 )
                             }
-                            com.shiyin.music.ui.AnimProbe.record(
-                                "manual:placeholder",
-                                mapOf("palette" to (manualTrack?.paletteIndex?.toFloat() ?: -1f)),
-                            )
+                            if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                com.shiyin.music.ui.AnimProbe.record(
+                                    "manual:placeholder",
+                                    mapOf(
+                                        "palette" to (manualTrack?.paletteIndex?.toFloat() ?: -1f),
+                                        "w" to (r - l), "h" to (b - t),
+                                        "side" to side,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -6021,16 +6052,32 @@ private fun DetailOverlayHost(
                                 }
                             }
                         } else if (flyPlaceholder != null) {
-                            // 生成封面（专辑无位图）：纯色底 + 专辑首字，字号按矩形高度
-                            // 等比 0.36 —— 与列表卡片（CoverArt fontSize = size*0.36）和
-                            // 详情页占位（同一比例）在起终点逐像素一致，落地不跳。
-                            val sidePx = (gb - gt).coerceAtLeast(1f)
+                            // 生成封面（专辑无位图）：纯色底 + 专辑首字，字号按**方形边**的
+                            // 0.36 —— 与列表卡片（CoverArt fontSize = size*0.36）和详情页
+                            // 占位（同一比例）在起终点逐像素一致，落地不跳。
+                            //
+                            // 2026-12-07 用户报障「未知艺术家封面转场纵向拉伸」：
+                            // 两端是 1:1 槽位，但中间帧矩形的宽高各自独立插值（播放页
+                            // 起点就是 624×554），旧实现把**高度**当边长：字号随高度走、
+                            // 纯色块直接铺满非方形矩形 ⇒ 首字与底色被非等比拉长。
+                            // 修法与位图分支的 ContentScale.Crop 同一口径：把占位当作
+                            // **side×side 的方形封面**（side = max(宽,高)），居中对齐矩形
+                            // 中心，由外层 clipPath 裁掉溢出部分。两端方形时与旧实现
+                            // 逐像素一致。
+                            val sidePx = if (com.shiyin.music.ui.AnimProbe.has(
+                                    com.shiyin.music.ui.AnimProbe.INJ_PLACEHOLDER_HEIGHT,
+                                )
+                            ) (gb - gt).coerceAtLeast(1f)
+                            else com.shiyin.music.ui.components.CoverRatio
+                                .placeholderSquare(gr - gl, gb - gt)
+                            val pcx = (gl + gr) / 2f
+                            val pcy = (gt + gb) / 2f
                             drawRect(
                                 color = flyPlaceholder.first,
-                                topLeft = androidx.compose.ui.geometry.Offset(gl, gt),
-                                size = androidx.compose.ui.geometry.Size(
-                                    (gr - gl).coerceAtLeast(0f), sidePx,
+                                topLeft = androidx.compose.ui.geometry.Offset(
+                                    pcx - sidePx / 2f, pcy - sidePx / 2f,
                                 ),
+                                size = androidx.compose.ui.geometry.Size(sidePx, sidePx),
                             )
                             if (flyPlaceholderLetter.isNotEmpty()) {
                                 val res = flyerMeasurer.measure(
@@ -6044,15 +6091,19 @@ private fun DetailOverlayHost(
                                 drawText(
                                     res,
                                     topLeft = androidx.compose.ui.geometry.Offset(
-                                        (gl + gr) / 2f - res.size.width / 2f,
-                                        (gt + gb) / 2f - res.size.height / 2f,
+                                        pcx - res.size.width / 2f,
+                                        pcy - res.size.height / 2f,
                                     ),
                                 )
                             }
                             if (com.shiyin.music.ui.AnimProbe.enabled) {
                                 com.shiyin.music.ui.AnimProbe.record(
                                     "flight:placeholder",
-                                    mapOf("side" to sidePx, "letter" to flyPlaceholderLetter.length.toFloat()),
+                                    mapOf(
+                                        "side" to sidePx,
+                                        "w" to (gr - gl), "h" to (gb - gt),
+                                        "letter" to flyPlaceholderLetter.length.toFloat(),
+                                    ),
                                 )
                             }
                         } else {
