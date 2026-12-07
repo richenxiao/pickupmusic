@@ -267,10 +267,9 @@ private fun BackupSectionCard(
             enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
             exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(100)),
         ) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
-                Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
-            }
+            // 2026-12-07 用户："隔断标题和内容区域的细线条太不好看了" —— 去掉这条
+            // 贯穿卡片宽度的分隔线，标题区与展开内容靠内边距呼吸即可。
+            Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
         }
     }
 }
