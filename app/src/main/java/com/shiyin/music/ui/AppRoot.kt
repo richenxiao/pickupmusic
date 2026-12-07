@@ -1535,9 +1535,15 @@ private fun MiniPlayer(
                 slots.forEachIndexed { slotIndex, pageTrack ->
                     if (pageTrack == null) return@forEachIndexed
                     val pageBaseX = (slotIndex - 1) * pageW
-                    // 中间槽必须跟随当前曲目；只按槽位保留会把上一首的 lastArt
-                    // 留在迷你栏，直到另一个刷新事件碰巧触发。邻槽只负责预加载。
-                    key(slotIndex, if (slotIndex == 1) pageTrack.id else 0L) {
+                    // 2026-12-07 用户报障：迷你栏封面的**翻面过渡**丢失了。
+                    // 根因：eb6f2b30 把这里的 key 从"只含槽位"改成"槽位 + 曲目 id"，
+                    // 换歌即重建 CoverArt 实例 → remember 里的 lastArt（上一张封面）被
+                    // 清空 → CoverTransition.FLIP 的 `lastArt != null && 专辑已变` 永不成立，
+                    // 退化成直换。恢复 v1.3.10 的既定语义：封面槽 key **只含槽位**，
+                    // 实例常驻、lastArt 保留，跨专辑才有东西可翻。
+                    // （v1.3.10 注释里的另一条理由同样重要：实例重建会让新曲封面未就绪时
+                    //  落到"首字占位"，表现为 原封面→首字→新封面 的闪烁。）
+                    key(slotIndex) {
                         Box(
                             Modifier
                                 .align(Alignment.CenterStart)
@@ -4520,13 +4526,24 @@ private fun DetailOverlayHost(
         // 飞回首页位置"）；提升回来的专辑退出时残留为 null ⇒ 封面整段不飞、只有
         // 字飞（V2-4）。现查：本层登记过起点矩形才武装封面飞行，没有就不飞封面
         // （页面淡出已足够交代）。
-        flySrc = (vm.flightSrcRects[closing.flightKey] ?: vm.flightEntryRects[closing.flightKey])
-            ?.let { r ->
-                val o = hostOriginRoot
-                androidx.compose.ui.geometry.Rect(
-                    r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
-                )
-            }
+        // 2026-12-07 报障：提升返回（歌手页→专辑页把专辑抬回前台）**不飞封面** ——
+        // 这一层退场后露出的就是专辑页自己的封面；再叠一张从歌手写真矩形起飞的飞行体，
+        // 用户看到的就是"专辑封面以大尺寸闪一下再缩回"。0x0 的文件里这段此前只靠
+        // detailPromoteBehind 拦手动层，统一飞行层没拦。歌手名（文字飞行）不受影响。
+        flySrc = if (vm.detailPromoteBehind) null else
+            (vm.flightSrcRects[closing.flightKey] ?: vm.flightEntryRects[closing.flightKey])
+                ?.let { r ->
+                    val o = hostOriginRoot
+                    androidx.compose.ui.geometry.Rect(
+                        r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
+                    )
+                }
+        // 提升返回的方向不需要任何"目标封面"：清掉上一程（专辑→歌手）留下的写真矩形，
+        // 否则统一飞行层会拿它当落点（实测 dst=0,0,720,640，正是歌手写真区）。
+        if (vm.detailPromoteBehind) {
+            tgtCover = null
+            flyDst = null
+        }
         vm.flightExitFrom = flyDst
         vm.flightExitTo = flySrc
         detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
@@ -5676,14 +5693,21 @@ private fun DetailOverlayHost(
                         // Staggered 不跑，返回键只能由这个 alpha 驱动（0.18d，与普通退出同口径）。
                         // 否则它会满不透明地停在被露出来的歌手页上直到页面撤掉。
                         backAlphaFn = promotingBackAlphaFn,
-                        onCoverAnchor = {
-                            tgtCover = it
-                            // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
-                            // 用它当落点会让飞行体在起飞帧跳到错误位置（E4 实测跳 323px）。
-                            val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
-                            if (open != null) flyDst = androidx.compose.ui.geometry.Rect(
-                                it.left - o.x, it.top - o.y, it.right - o.x, it.bottom - o.y,
-                            )
+                        onCoverAnchor = { rect ->
+                            // 2026-12-07 报障：只有"正在被打开的那一页"才能把自己的封面矩形
+                            // 写成飞行落点。退场（open==null，含歌手页→专辑的提升返回）时
+                            // 页面仍在组合、锚点照常回调，写进来就会把**别的页**的矩形
+                            // （实测是歌手页写真 0,0,720,640）当成专辑封面落点 → 飞行层把
+                            // 封面画成偏大且纵向拉伸的矩形。落点只认进入方向。
+                            if (open != null) {
+                                tgtCover = rect
+                                // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
+                                // 用它当落点会让飞行体在起飞帧跳到错误位置（E4 实测跳 323px）。
+                                val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
+                                flyDst = androidx.compose.ui.geometry.Rect(
+                                    rect.left - o.x, rect.top - o.y, rect.right - o.x, rect.bottom - o.y,
+                                )
+                            }
                         },
                         onTitleAnchor = { tgtTitle = it },
                         onArtistAnchor = { tgtArtist = it },
@@ -5703,12 +5727,14 @@ private fun DetailOverlayHost(
                         titleFly = titleFlyState,
                         scrolling = vm.detailScrolling,
                         coverHidden = detailCoverHiddenNow,
-                        onCoverAnchor = {
-                            tgtCover = it
-                            val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
-                            flyDst = androidx.compose.ui.geometry.Rect(
-                                it.left - o.x, it.top - o.y, it.right - o.x, it.bottom - o.y,
-                            )
+                        onCoverAnchor = { rect ->
+                            if (open != null) {
+                                tgtCover = rect
+                                val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
+                                flyDst = androidx.compose.ui.geometry.Rect(
+                                    rect.left - o.x, rect.top - o.y, rect.right - o.x, rect.bottom - o.y,
+                                )
+                            }
                         },
                         pageActive = pageActive,
                         onTitleAnchor = { tgtTitle = it },
@@ -5759,14 +5785,18 @@ private fun DetailOverlayHost(
                         // 渐变（否则有封面飞行时，飞行期间写真底部是纯亮色、落地帧渐变才第一
                         // 次出现，用户报"落地后一帧才完成"）。两处必须同源、同帧。
                         scrimAlphaFn = heroScrimFn,
-                        onCoverAnchor = {
-                            tgtCover = it
-                            // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
-                            // 用它当落点会让飞行体在起飞帧跳到错误位置（E4 实测跳 323px）。
-                            val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
-                            if (open != null) flyDst = androidx.compose.ui.geometry.Rect(
-                                it.left - o.x, it.top - o.y, it.right - o.x, it.bottom - o.y,
-                            )
+                        onCoverAnchor = { rect ->
+                            // 同专辑页：退场时（含歌手页提升返回）本页仍会回调锚点，
+                            // 不能把它写成飞行落点，否则会把歌手写真矩形当成封面落点。
+                            if (open != null) {
+                                tgtCover = rect
+                                // 只在详情仍在前台时更新落点：退出过程中详情页会重排/滚动，
+                                // 用它当落点会让飞行体在起飞帧跳到错误位置（E4 实测跳 323px）。
+                                val o = hostOriginScreen ?: androidx.compose.ui.geometry.Offset.Zero
+                                flyDst = androidx.compose.ui.geometry.Rect(
+                                    rect.left - o.x, rect.top - o.y, rect.right - o.x, rect.bottom - o.y,
+                                )
+                            }
                         },
                         onTitleAnchor = { tgtTitle = it },
                         onBack = { vm.requestCloseDetail() },
@@ -5817,6 +5847,14 @@ private fun DetailOverlayHost(
                 }
             ) {
                 Canvas(Modifier.fillMaxSize()) {
+                    // 2026-12-07 探针：这层（播放页封面交接）在**任何**帧里画过没有。
+                    // 退场时它还活着 = 状态的写入方又不认真学习。
+                    if (com.shiyin.music.ui.AnimProbe.enabled) {
+                        com.shiyin.music.ui.AnimProbe.record(
+                            "manual:draw",
+                            mapOf("active" to 1f, "rev" to (if (manualReversed) 1f else 0f)),
+                        )
+                    }
                     val fromRect = if (manualReversed) tgt else srcRect
                     val toRect = if (manualReversed) srcRect else tgt
                     val l = fromRect.left + (toRect.left - fromRect.left) * p - origin.x

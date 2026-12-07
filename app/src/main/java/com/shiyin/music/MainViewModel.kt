@@ -1564,6 +1564,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 播放页内容是否滚在顶部（下拉退出闸门：只有顶部时向下拖才收起，见 AppRoot 手势）。 */
     @Volatile var playerScrollAtTop: Boolean = true
 
+    /**
+     * 2026-12-07 报障：专辑封面在"歌手页→返回专辑"时以偏大尺寸闪一下。
+     *
+     * 根因：playerCoverTrackId/playerCoverRectScreen 是"播放页封面 → 详情封面"这**一次**
+     * 交接的输入，写入后从来没人清。之后任何一次提升返回（歌手页→专辑），AppRoot 里
+     * 那层手写播放页飞行层仍会读到这两个字段 → 误飞一张大封面。
+     * 交接完成/被接管/关闭时统一清空这条链路，它只对当下那一次转场有意义。
+     */
+    private fun finishPlayerCoverHandoff() {
+        playerCoverTrackId = null
+        playerCoverRectScreen = null
+        playerReturnToExistingDetail = false
+        playerReverseScrollTop = false
+        detailCoverHiddenByPlayer = false
+    }
+
     private fun openDetailInternal(
         type: com.shiyin.music.ui.DetailType,
         id: String,
@@ -1667,6 +1683,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailNav.setTab(tab)
         detailNav.open(ref, originKey = flightKey)
         openedDetail = ref
+        // 进入目标页后，播放页封面交接的输入已经兑现（手写层接管或目标页已当台）。
+        // 下一次"歌手页→专辑"提升返回绝不能再读到它（否则误飞一张大封面）。
+        finishPlayerCoverHandoff()
     }
 
     /**
@@ -1707,6 +1726,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             playerCoverHidden = false
             playerSheetFade = 1f
             playerSheetFaded = false
+            // 反向飞回"已开着的专辑"这条路不用手写飞行层，清掉一次通报用的旧矩形，
+            // 防止后续提升返回读到它。
+            playerCoverRectScreen = null
             return
         }
         if (detailBusy) {
