@@ -220,8 +220,23 @@ class DetailController(
         val st = s.stack
         if (st.isEmpty()) return false
         val popped = st.last()
+        // 2026-12-09 任务 E：同一实体（type+id）可能因入口不同被相邻压了两层
+        // （例如歌手页 A 从专辑进入后，又从播放页点同一个歌手名进来：flightKey
+        // 变成 player-artist-A）。只弹一层会把底下同实体的那层“升位”上来，
+        // 画面看起来没动 —— 用户看到的就是“歌手页要按两次返回才退出”。
+        // 一次返回必须离开当前这一页：把相邻的同实体层一并收起。
+        // 不相邻的重复（A→B→A）不受影响，仍保留历史。
+        var remaining = st.dropLast(1)
+        while (remaining.isNotEmpty()) {
+            val top = remaining.last()
+            if (top.ref.type == popped.ref.type && top.ref.id == popped.ref.id) {
+                remaining = remaining.dropLast(1)
+            } else {
+                break
+            }
+        }
         s = s.copy(
-            stacks = s.stacks + (s.tab to st.dropLast(1)),
+            stacks = s.stacks + (s.tab to remaining),
             transition = Transition.Exiting,
             exitingKey = popped.ref.flightKey,
             exitFadeOnly = !hasOrigin,

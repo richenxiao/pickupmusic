@@ -1959,6 +1959,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 栈里那一份 ⇒ 第二次返回就落到"关闭全部"。这里把下层写回单槽再走升位，
         // 动画路径（退出层飞走、下层原地抬回前台）保持不变。
         val below = detailNavState.value?.opened
+        val closingRef = openedDetail
         if (below != null) {
             traceNav("promoteBelow=${below.flightKey.take(24)}")
             // 栈里记的是该层**初次打开**时的引用（restoreScroll 恒为 false）。
@@ -1970,6 +1971,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             detailReturnTo = null
             promoteBehind()
             return
+        }
+        // 栈已空：若旧单槽指向的正是“刚退出的那一页”（同 type+id），它是同页重复层
+        // 留下的旧返回目的地，不能再抬回来 —— 否则第一次返回看起来没反应（任务 E）。
+        // 栈里还有别的页时不会走到这里；页内下钻的 detailBehind（专辑→歌手）实体不同，保留。
+        if (closingRef != null && detailBehind != null &&
+            detailBehind!!.type == closingRef.type && detailBehind!!.id == closingRef.id
+        ) {
+            detailBehind = null
+            detailReturnTo = null
         }
         if (detailBehind != null) {
             promoteBehind()
@@ -10382,6 +10392,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 播放页入口：有封面矩形 = 从播放页来的。
             // 其它入口（曲目菜单等）没有可见源，仍直显。
             if (coverRect != null) {
+                // 已经在同一位歌手的页面：播放页收起即可，不能再压一层同页。
+                // 否则“歌手页→播放页→点同一歌手名”会相邻压两层，返回要按两次（任务 E）。
+                val current = openedDetail
+                if (current != null &&
+                    current.type == com.shiyin.music.ui.DetailType.Artist &&
+                    current.id == name
+                ) {
+                    pendingArtistNameSrc = null
+                    return
+                }
                 playerCoverRectScreen = coverRect
                 playerCoverTrackId = id
                 // R3：播放页是在哪一页展开的，就把那一页留在栈底 —— 关掉歌手页回到它
