@@ -50,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -235,6 +236,11 @@ private fun BackupSectionCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    /** 仅测量用锚点（回归测试量「标题栏→首个日期」间距），业务无意义。 */
+    headerTag: String? = null,
+    /** 同 [headerTag]：内容区（展开后的列表容器）锚点。 */
+    contentTag: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalOrganic.current
@@ -249,8 +255,11 @@ private fun BackupSectionCard(
             .border(1.dp, c.divider, shape),
     ) {
         Row(
+            // 2026-12-08 用户："压缩标题下方多余空白" —— 标题行只取内容自然高度
+            // （原来 heightIn(min=64dp) 会把 44dp 的标题行抬到 64dp，卡片里白白多出 20dp）。
             Modifier.fillMaxWidth().clickableNoRipple(onClick = onToggle)
-                .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .then(if (headerTag != null) Modifier.testTag(headerTag) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -275,7 +284,11 @@ private fun BackupSectionCard(
         ) {
             // 2026-12-07 用户："隔断标题和内容区域的细线条太不好看了" —— 去掉这条
             // 贯穿卡片宽度的分隔线，标题区与展开内容靠内边距呼吸即可。
-            Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
+            Column(
+                Modifier.fillMaxWidth().padding(contentPadding)
+                    .then(if (contentTag != null) Modifier.testTag(contentTag) else Modifier),
+                content = content,
+            )
         }
     }
 }
@@ -286,6 +299,93 @@ private fun backupStamp(name: String): Pair<String, String> {
         ?: return name.removeSuffix(".zip") to ""
     val (y, mo, d, h, mi) = listOf(1, 2, 3, 4, 5).map { m.groupValues[it] }
     return "${y}年${mo.trimStart('0')}月${d.trimStart('0')}日" to "$h:$mi"
+}
+
+/**
+ * 「本地快照 / 云端备份」历史列表的**统一排版**（2026-12-08 按用户给的预览定稿）。
+ *
+ * 用户逐条要求（勿自行发挥）：
+ * - 按「年月日」分组；日期是**纯文字**加粗副标题（12.5sp、暖深棕 [a700]），
+ *   不加胶囊/铭牌底色、不显示「几次备份」计数、不加左侧引导线；
+ * - 记录与日期副标题**完全左对齐**（不缩进）；
+ * - 行内只有「时间 · 体积」+「最新」标签 + 右侧「恢复」；
+ * - 标题栏到第一个日期 10dp，日期到首条 10dp，组与组之间 10dp；
+ * - **单条行高固定 36dp**：右侧「恢复」不用 TextButton —— Material 的最小触控尺寸
+ *   会把它撑到 48dp，再叠 spacing 就显得松散；这里用 clickable 的 Text。
+ * - 同日多条之间 1px 细线，**每组最后一条不画**。
+ *
+ * 一次会话里踩过的坑：上一版把行高设 44dp（想要"标准触控高度"），结果比改前更松；
+ * 这里行高就是 36dp，任何后续调整都要先量语义树/像素，不要凭手感。
+ */
+private data class BackupHistoryItem(
+    /** 原始文件名：仅作「最新」判定与调试，不直接显示。 */
+    val stamp: String,
+    /** 2026年12月6日 */
+    val date: String,
+    /** 19:27 */
+    val time: String,
+    /** 8.5 MB */
+    val sizeText: String,
+    val onRestore: () -> Unit,
+)
+
+@Composable
+private fun BackupHistoryList(
+    items: List<BackupHistoryItem>,
+    enabled: Boolean,
+) {
+    val c = LocalOrganic.current
+    // 调用方已按时间倒序传入 → groupBy 保持原序，「最新」= 第一条。
+    val latest = items.firstOrNull()?.stamp
+    val groups = items.groupBy { it.date }
+    Column(Modifier.fillMaxWidth()) {
+        groups.entries.forEachIndexed { gIdx, (date, rows) ->
+            // 组与组之间 10dp；第一个日期紧贴内容上沿（该卡片的 contentPadding 已给 10dp）。
+            if (gIdx > 0) Spacer(Modifier.height(10.dp))
+            Text(
+                date,
+                style = body(12.5f, FontWeight.Bold, c.a700),
+                // BKH.date<N>：给行高/间距回归测试量「日期副标题底边」用。
+                modifier = Modifier.padding(bottom = 10.dp).testTag("bkh.date$gIdx"),
+            )
+            rows.forEachIndexed { rIdx, row ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .height(36.dp)
+                        .testTag("bkh.row$gIdx.$rIdx")
+                        .clickable(enabled = enabled, onClick = row.onRestore),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${row.time} · ${row.sizeText}",
+                        style = body(13.5f, FontWeight.SemiBold, c.text),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (row.stamp == latest) {
+                        Box(
+                            Modifier.padding(start = 6.dp)
+                                .clip(RoundedCornerShape(6.dp)).background(c.accent)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) { Text("最新", style = body(9.5f, FontWeight.Bold, Color.White)) }
+                    }
+                    // 恢复：不用 TextButton（其最小触控高度 48dp 会把行撑高）。
+                    Box(
+                        Modifier.padding(start = 10.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = enabled, onClick = row.onRestore)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text("恢复", style = body(12.5f, FontWeight.Bold, c.accent))
+                    }
+                }
+                // 同日多条之间的细分隔线；每组最后一条不画。
+                if (rIdx < rows.lastIndex) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -570,6 +670,10 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
             title = "云端备份",
             expanded = historyExpanded,
             onToggle = { historyExpanded = !historyExpanded },
+            // 用户要求：标题栏到第一个日期副标题统一 10dp。
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+            headerTag = "bkh.header.cloud",
+            contentTag = "bkh.content.cloud",
             trailing = {
                 Box(
                     Modifier.size(34.dp).clip(CircleShape).clickable(enabled = !vm.cloudBusy) { vm.cloudRefresh() },
@@ -583,42 +687,24 @@ private fun CloudBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                     style = body(12.5f, FontWeight.Normal, c.n600),
                 )
             } else {
-                val sorted = vm.cloudFiles.sortedByDescending { it.name }
-                for ((idx, f) in sorted.withIndex()) {
-                    val (date, time) = backupStamp(f.name)
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable(enabled = !vm.cloudBusy) { vm.cloudRequestRestore(f.name) }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val timeText = if (time.isBlank()) "" else "$time · "
-                                Text(
-                                    "$date $timeText${"%.1f".format(f.size / 1024.0 / 1024.0)} MB",
-                                    style = body(13.5f, FontWeight.SemiBold, c.text),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                                if (idx == 0) {
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(6.dp)).background(c.accent)
-                                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                                    ) { Text("最新", style = body(9.5f, FontWeight.Bold, Color.White)) }
-                                }
-                            }
-                        }
-                        Text("恢复", style = body(12.5f, FontWeight.Bold, c.accent))
-                    }
-                    if (idx < sorted.lastIndex) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
-                    }
-                }
+                BackupHistoryList(
+                    items = vm.cloudFiles.sortedByDescending { it.name }.map { f ->
+                        val (date, time) = backupStamp(f.name)
+                        BackupHistoryItem(
+                            stamp = f.name,
+                            date = date,
+                            time = time,
+                            sizeText = "%.1f".format(f.size / 1024.0 / 1024.0) + " MB",
+                            onRestore = { vm.cloudRequestRestore(f.name) },
+                        )
+                    },
+                    enabled = !vm.cloudBusy,
+                )
             }
         }
 
-        Box(Modifier.height(114.dp))
+        // 与本地备份页一致：去掉纯装饰性的页尾大留白。
+        Spacer(Modifier.height(16.dp))
     }
 
     // 含密钥的上传必须让用户在最后一个动作上再次确认；「不包含」只改本次云端选择。
@@ -1728,6 +1814,9 @@ private fun LocalBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
             title = "本地快照",
             expanded = snapshotsExpanded,
             onToggle = { snapshotsExpanded = !snapshotsExpanded },
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+            headerTag = "bkh.header.local",
+            contentTag = "bkh.content.local",
         ) {
             if (snaps.isEmpty()) {
                 Text(
@@ -1735,11 +1824,15 @@ private fun LocalBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                     style = body(12.5f, FontWeight.Normal, c.n600),
                 )
             } else {
-                for ((idx, f) in snaps.withIndex()) {
-                    val (date, time) = backupStamp(f.name)
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable {
+                BackupHistoryList(
+                    items = snaps.map { f ->
+                        val (date, time) = backupStamp(f.name)
+                        BackupHistoryItem(
+                            stamp = f.name,
+                            date = date,
+                            time = time,
+                            sizeText = "%.1f".format(f.length() / 1024.0 / 1024.0) + " MB",
+                            onRestore = {
                                 scope.launch {
                                     try {
                                         pendingPreview = vm.previewBackup(f.readBytes())
@@ -1748,25 +1841,11 @@ private fun LocalBackupScreen(vm: MainViewModel, scrollStates: MutableMap<String
                                         backupMsg = "快照读取失败：${e.message}"
                                     }
                                 }
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            val timeText = if (time.isBlank()) "" else " $time"
-                            Text(
-                                "$date$timeText · ${"%.1f".format(f.length() / 1024.0 / 1024.0)} MB",
-                                style = body(13.5f, FontWeight.SemiBold, c.text),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text("恢复", style = body(12.5f, FontWeight.Bold, c.accent))
-                    }
-                    if (idx < snaps.lastIndex) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
-                    }
-                }
+                            },
+                        )
+                    },
+                    enabled = true,
+                )
             }
         }
 
