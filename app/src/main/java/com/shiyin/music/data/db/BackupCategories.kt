@@ -17,8 +17,30 @@ enum class BackupGroup(val title: String) {
 }
 
 enum class BackupCategory(val id: String, val group: BackupGroup, val label: String) {
-    /** 用户手工整理的一切（固定项/曲序/迁移/修正/歌单/回收站/别名/忽略文件夹）。 */
-    EDITS("edits", BackupGroup.LIBRARY, "整理与修正"),
+    /**
+     * 专辑/单曲的信息修正（专辑名·歌手·封面·类型、单曲改名、单曲迁专辑、整轨拆分）。
+     *
+     * 2026-12-08 用户："管理和修正太过模糊，我需要你分成具体的" —— 原来这 **一项**
+     * 同时管着曲目信息修正、歌手合并、歌单、曲序、忽略文件夹、回收站六类资产，用户
+     * 无法只带歌单不带回收站。现已拆成 EDITS / ARTISTS / PLAYLISTS / ORDERS /
+     * FOLDERS / TRASH 六项；`edits` 这个 id 保留给"曲目信息修正"，旧备份包兼容。
+     */
+    EDITS("edits", BackupGroup.LIBRARY, "曲目信息修正"),
+
+    /** 歌手合并、别名与曲目-歌手归属（合并过的歌手不能靠重扫找回）。 */
+    ARTISTS("artists", BackupGroup.LIBRARY, "歌手合并与别名"),
+
+    /** 歌单本体与成员（含内置「我的喜欢」）—— 用户整理最久的资产。 */
+    PLAYLISTS("playlists", BackupGroup.LIBRARY, "歌单"),
+
+    /** 专辑内手动曲序与歌手页专辑排序。 */
+    ORDERS("orders", BackupGroup.LIBRARY, "曲序与排序"),
+
+    /** 用户配置的"不扫描的文件夹"。 */
+    FOLDERS("folders", BackupGroup.LIBRARY, "忽略的文件夹"),
+
+    /** 回收站里已删除曲目的记录。 */
+    TRASH("trash", BackupGroup.LIBRARY, "回收站"),
 
     /** 播放次数与播放记录、Token 用量——纯统计，可选。 */
     STATS("stats", BackupGroup.LIBRARY, "播放统计"),

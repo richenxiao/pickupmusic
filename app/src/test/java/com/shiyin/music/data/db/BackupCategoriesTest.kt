@@ -56,6 +56,8 @@ class BackupCategoriesTest {
         playCounts = listOf(PlayCountEntity(mediaId = 1, count = 7)),
         newAlbums = listOf(NewAlbumEntity(albumId = 1, firstSeenAt = 0)),
         artistAliases = listOf(ArtistAliasEntity(fromName = "甲 feat. 乙", toName = "甲")),
+        albumSplit = listOf(AlbumSplitEntity(sourceMediaId = 1, sourcePath = "/x/a.flac")),
+        splitTrack = listOf(SplitTrackEntity(sourceMediaId = 1, ordinal = 1, title = "第一段")),
         settings = mapOf("gapless" to "b:1", "deepseek_api_key" to "s:sk-x", "webdav_password" to "s:pw"),
     )
 
@@ -64,13 +66,22 @@ class BackupCategoriesTest {
 
     /** 只留一个分类时，该分类该有的字段必须还在、且其它分类的字段必须清空。 */
     @Test
-    fun editsOnlyKeepsLibraryEdits() {
+    fun editsOnlyKeepsTrackInfoEdits() {
+        // 2026-12-08 拆分后：EDITS 只负责"曲目信息修正"（字段修正/迁专辑/拆分）。
         val d = BackupManager.applyCategories(full(), setOf(BackupCategory.EDITS.id))
-        assertTrue(d.playlists.isNotEmpty())
-        assertTrue(d.trashedTracks!!.isNotEmpty())
-        assertTrue(d.artistAliases!!.isNotEmpty())
-        assertTrue(d.albumOrders.isNotEmpty())
-        // 其它分类清空
+        assertTrue(d.albumInfoOverride.isNotEmpty())
+        assertTrue(d.trackInfoOverride.isNotEmpty())
+        assertTrue(d.trackAlbumMove.isNotEmpty())
+        assertTrue(d.albumSplit.isNotEmpty())
+        assertTrue(d.splitTrack.isNotEmpty())
+        // 其余五类（歌手/歌单/曲序/文件夹/回收站）不再跟着走
+        assertTrue(d.artists.isEmpty())
+        assertTrue(off(d.artistAliases))
+        assertTrue(d.playlists.isEmpty())
+        assertTrue(d.albumOrders.isEmpty())
+        assertTrue(d.ignoredFolders.isEmpty())
+        assertTrue(off(d.trashedTracks))
+        // 其它大分类清空
         assertTrue(d.manualLyrics.isEmpty())
         assertTrue(off(d.lyricsTranslation))
         assertTrue(d.readingOverride.isEmpty())

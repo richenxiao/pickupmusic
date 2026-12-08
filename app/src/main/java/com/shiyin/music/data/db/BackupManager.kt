@@ -79,22 +79,27 @@ internal class BackupManager(
         val normalSettings = d.settings.filterKeys { it !in secretKeys }
         val secretSettings = d.settings.filterKeys { it in secretKeys }
         return d.copy(
-            // 曲库整理
+            // 曲目信息修正（专辑/单曲字段修正、迁专辑、整轨拆分）
             albumOverride = if (on(BackupCategory.EDITS.id)) d.albumOverride else emptyList(),
             albumInfoOverride = if (on(BackupCategory.EDITS.id)) d.albumInfoOverride else emptyList(),
             trackInfoOverride = if (on(BackupCategory.EDITS.id)) d.trackInfoOverride else emptyList(),
             trackAlbumMove = if (on(BackupCategory.EDITS.id)) d.trackAlbumMove else emptyList(),
-            artists = if (on(BackupCategory.EDITS.id)) d.artists else emptyList(),
-            songArtist = if (on(BackupCategory.EDITS.id)) d.songArtist else emptyList(),
-            albumOrders = if (on(BackupCategory.EDITS.id)) d.albumOrders else emptyList(),
-            artistAlbumOrders = if (on(BackupCategory.EDITS.id)) d.artistAlbumOrders else emptyList(),
-            ignoredFolders = if (on(BackupCategory.EDITS.id)) d.ignoredFolders else emptyList(),
-            playlists = if (on(BackupCategory.EDITS.id)) d.playlists else emptyList(),
-            playlistTracks = if (on(BackupCategory.EDITS.id)) d.playlistTracks else emptyList(),
             albumSplit = if (on(BackupCategory.EDITS.id)) d.albumSplit else emptyList(),
             splitTrack = if (on(BackupCategory.EDITS.id)) d.splitTrack else emptyList(),
-            trashedTracks = if (on(BackupCategory.EDITS.id)) d.trashedTracks else null,
-            artistAliases = if (on(BackupCategory.EDITS.id)) d.artistAliases else null,
+            // 歌手合并与别名
+            artists = if (on(BackupCategory.ARTISTS.id)) d.artists else emptyList(),
+            songArtist = if (on(BackupCategory.ARTISTS.id)) d.songArtist else emptyList(),
+            artistAliases = if (on(BackupCategory.ARTISTS.id)) d.artistAliases else null,
+            // 歌单
+            playlists = if (on(BackupCategory.PLAYLISTS.id)) d.playlists else emptyList(),
+            playlistTracks = if (on(BackupCategory.PLAYLISTS.id)) d.playlistTracks else emptyList(),
+            // 曲序与排序
+            albumOrders = if (on(BackupCategory.ORDERS.id)) d.albumOrders else emptyList(),
+            artistAlbumOrders = if (on(BackupCategory.ORDERS.id)) d.artistAlbumOrders else emptyList(),
+            // 忽略的文件夹
+            ignoredFolders = if (on(BackupCategory.FOLDERS.id)) d.ignoredFolders else emptyList(),
+            // 回收站
+            trashedTracks = if (on(BackupCategory.TRASH.id)) d.trashedTracks else null,
             // 统计
             playEvents = if (on(BackupCategory.STATS.id)) d.playEvents else emptyList(),
             playCounts = if (on(BackupCategory.STATS.id)) d.playCounts else null,
