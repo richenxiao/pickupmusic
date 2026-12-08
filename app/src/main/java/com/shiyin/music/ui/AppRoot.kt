@@ -5782,7 +5782,10 @@ private fun DetailOverlayHost(
                         // 播放页入口：手写飞行落定前隐藏写真，落定后显示。
                         // 列表入口（音乐库/歌手页卡片）走统一飞行层：一武装就藏写真，
                         // 与专辑封面同一条判据，避免起点/终点同时可见。
-                        coverHidden = (current.manualCover &&
+                        // 2026-12-09 任务 B：目标页静态封面只在**手写飞行层真的起跑后**才隐藏。
+                        // 旧实现从点击帧就藏（manualCover && 未落地），而手动层要等位图/目标锚点
+                        // 才武装 —— 中间那段专辑页只剩奶油底，用户看到"一进过渡就闪一下米白"。
+                        coverHidden = (current.manualCover && manualActive &&
                             manualLandedRef?.flightKey != current.flightKey) ||
                             detailCoverHiddenNow,
                         // 歌手名飞行的尾部通道：与专辑/歌单标题同一套（V1-4）。
