@@ -182,12 +182,12 @@ private fun BackupCategorySelector(
             val items = com.shiyin.music.data.db.BackupCategory.entries.filter { it.group == group }
             if (items.isEmpty()) continue
             val groupBytes = items.filter { it.id in selected }.sumOf { sizes[it.id] ?: 0L }
-            // 2026-12-08 用户："他们之间隔得太远" —— 分组标题紧贴第一行（4dp），
-            // 组与组之间 14dp；行内改为固定 44dp 行高 + 左右 16dp（与 App 内其他
-            // 可点行同一节奏），不再每行 4dp+30dp 的松排。
+            // 2026-12-08 用户："他们之间隔得太远" —— 分类行本身 30dp（开关的自然高度，
+            // 行内不再额外加 4dp 上下边距），组标题紧贴首行（2dp），组与组之间 12dp。
+            // 原先每行 4+30+4=38dp，展开后整页被拉得很散。
             Row(
                 Modifier.fillMaxWidth()
-                    .padding(top = if (firstGroup) 0.dp else 14.dp, bottom = 4.dp),
+                    .padding(top = if (firstGroup) 2.dp else 12.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 firstGroup = false
@@ -203,7 +203,7 @@ private fun BackupCategorySelector(
             for (cat in items) {
                 val on = cat.id in selected
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 30.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(cat.label, style = body(13.5f, FontWeight.Normal, c.text), modifier = Modifier.weight(1f))
@@ -222,7 +222,7 @@ private fun BackupCategorySelector(
         Text(
             "合计 " + fmtBytes(total),
             style = body(12f, FontWeight.SemiBold, if (com.shiyin.music.data.db.BackupCategory.SECRETS.id in selected) c.a700 else c.n600),
-            modifier = Modifier.padding(top = 10.dp),
+            modifier = Modifier.padding(top = 8.dp),
         )
     }
 }
