@@ -6170,6 +6170,44 @@ private fun DetailOverlayHost(
                                     val bmpAspect = bmp.width.toFloat() / bmp.height.toFloat()
                                     val cropW: Int
                                     val cropH: Int
+                                    val fit = current.type == com.shiyin.music.ui.DetailType.Album &&
+                                        !com.shiyin.music.ui.components.CoverRatio
+                                            .shouldCropInSquare(bmpAspect)
+                                    if (fit) {
+                                        // 与详情页静态封面同一口径：非方形图 Fit + 固定黑/白留边，
+                                        // 不再 Crop 成槽位比例（否则飞行中图被裁、落地又完整，观感是“拉伸”）。
+                                        val bar = if (c.isDark)
+                                            androidx.compose.ui.graphics.Color.Black
+                                        else androidx.compose.ui.graphics.Color.White
+                                        drawRect(
+                                            color = bar,
+                                            topLeft = androidx.compose.ui.geometry.Offset(tl, tt),
+                                            size = androidx.compose.ui.geometry.Size(slotW, slotH),
+                                        )
+                                        val sc = minOf(slotW / bmp.width, slotH / bmp.height)
+                                        val dw = bmp.width * sc
+                                        val dh = bmp.height * sc
+                                        drawImage(
+                                            image = bmp,
+                                            srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                                            srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                            dstOffset = androidx.compose.ui.unit.IntOffset(
+                                                (tl + (slotW - dw) / 2f).roundToInt(),
+                                                (tt + (slotH - dh) / 2f).roundToInt(),
+                                            ),
+                                            dstSize = androidx.compose.ui.unit.IntSize(
+                                                dw.roundToInt().coerceAtLeast(1),
+                                                dh.roundToInt().coerceAtLeast(1),
+                                            ),
+                                        )
+                                        if (com.shiyin.music.ui.AnimProbe.enabled) {
+                                            com.shiyin.music.ui.AnimProbe.record(
+                                                "flight:img",
+                                                mapOf("kind" to 2f, "w" to dw, "h" to dh, "l" to tl, "t" to tt),
+                                            )
+                                        }
+                                        continue
+                                    }
                                     if (bmpAspect > slotAspect) {
                                         cropH = bmp.height
                                         cropW = (bmp.height * slotAspect).roundToInt().coerceAtLeast(1)
