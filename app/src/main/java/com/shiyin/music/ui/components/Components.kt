@@ -1019,7 +1019,15 @@ fun rememberCandidateArt(artUrl: String?, sizeDp: Dp, onRemoteLoadFailed: (() ->
         (exactCached ?: artUrl?.takeIf { it.isNotBlank() }?.let(ArtCache::peekCandidateAnySize))
             ?.asImageBitmap()
     }
-    val state = produceState<ImageBitmap?>(cached, artUrl, px) {
+    // 2026-12-09（任务 C）：key(artUrl, px) 让 state 在 key 变化时**当场**重建（初值=cached），
+    // 而不是等 produceState 的 effect 下一帧才把旧页位图换掉（会闪一帧上一位歌手的写真）。
+    val state = androidx.compose.runtime.key(artUrl, px) {
+        produceState<ImageBitmap?>(cached, artUrl, px) {
+        // 2026-12-09（任务 C）：produceState 内部的 state 是 remember{} 且 **不随 keys 重建**，
+        // artUrl 从 A 换成 B 时，value 仍握着 A 的位图；若 B 精确命中缓存会直接 return，
+        // 于是 B 页永远显示 A 的写真（A 歌手页 → 播放页 → 跳 B 歌手页，名字/歌单刷新、写真不变）。
+        // 每次 key 变化先把 value 同步为本次 key 的缓存值（可能为 null，随后的加载会补上）。
+        value = cached
         // 只有精确桶命中才能跳过加载；跨尺寸候选先垫首帧，仍要细化到当前尺寸。
         if (exactCached != null) return@produceState
         val bmp = artUrl?.let { ArtCache.loadCandidateBitmap(context, it, px) }
@@ -1032,6 +1040,7 @@ fun rememberCandidateArt(artUrl: String?, sizeDp: Dp, onRemoteLoadFailed: (() ->
             }
             value = cached
         }
+    }
     }
     return state.value
 }
