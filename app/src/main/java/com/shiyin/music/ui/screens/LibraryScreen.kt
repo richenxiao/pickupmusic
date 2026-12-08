@@ -3652,6 +3652,12 @@ internal fun ArtistDetail(
                             val dx = if (titleExpandedCenterX > 0f)
                                 (screenW / 2f - titleExpandedCenterX) * p else 0f
                             val dy = (titleCollapsedCenterY - titleExpandedCenterY) * p
+                            // 2026-12-09（任务 D①）：名字在折叠态由 graphicsLayer 的 scale 缩到 16sp，
+                            // 但锚点此前只平移、不缩放 —— 飞行体按展开字号画，落地才被缩成小字，
+                            // 用户看到"先飞大再缩小"。锚点同步缩放后，折叠态进入/退出都按真实字高飞。
+                            val anchorScale = 1f + (titleScale - 1f) * p
+                            val anchorCx = b.left + dx + b.width / 2f
+                            val anchorCy = b.top + dy + b.height / 2f
                             // 2026-11-15：歌手名飞行锚点按「实体+角色」登记（artist|<名>|hero），
                             // 进入/退出共用这一条；颜色/字重/行高都是这一端真实值，飞行体
                             // 按它排版一次并在 p=1 与稳态逐像素重合。
@@ -3659,14 +3665,16 @@ internal fun ArtistDetail(
                                 name, com.shiyin.music.ui.ArtistRole.Hero,
                                 com.shiyin.music.ui.ArtistNameAnchor(
                                     rect = androidx.compose.ui.geometry.Rect(
-                                        b.left + dx, b.top + dy,
-                                        b.left + dx + b.width, b.top + dy + b.height,
+                                        anchorCx - b.width * anchorScale / 2f,
+                                        anchorCy - b.height * anchorScale / 2f,
+                                        anchorCx + b.width * anchorScale / 2f,
+                                        anchorCy + b.height * anchorScale / 2f,
                                     ),
-                                    fontSizeSp = expandedFontSize,
+                                    fontSizeSp = expandedFontSize * anchorScale,
                                     color = artistTitleBaseColor.value,
                                     weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                                    lineHeightSp = artistTitleLineHeightSp,
-                                    maxLines = 3,
+                                    lineHeightSp = artistTitleLineHeightSp * anchorScale,
+                                    maxLines = if (p > 0.5f) 1 else 3,
                                     availWidthPx = artistTitleAvailW,
                                     style = artistHeroStyle.value,
                                 ),
@@ -3674,9 +3682,12 @@ internal fun ArtistDetail(
                             )
                             overlay.onTitleAnchor(
                                 com.shiyin.music.ui.TextAnchor(
-                                    b.left + dx, b.top + dy, b.width, b.height, expandedFontSize,
-                                    lineHeightSp = artistTitleLineHeightSp,
-                                    maxLines = 3,
+                                    anchorCx - b.width * anchorScale / 2f,
+                                    anchorCy - b.height * anchorScale / 2f,
+                                    b.width * anchorScale, b.height * anchorScale,
+                                    expandedFontSize * anchorScale,
+                                    lineHeightSp = artistTitleLineHeightSp * anchorScale,
+                                    maxLines = if (p > 0.5f) 1 else 3,
                                     availWidthPx = artistTitleAvailW,
                                     style = artistHeroStyle.value,
                                 )
