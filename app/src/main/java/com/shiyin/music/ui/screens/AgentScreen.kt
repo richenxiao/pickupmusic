@@ -97,6 +97,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -2180,6 +2181,12 @@ private const val GREETING_ALPHA_RAMP = 4
 private val GREETING_PAUSE_STRONG = setOf("。", "！", "？", "…", "!", "?", "\n")
 private val GREETING_PAUSE_WEAK = setOf("，", "、", "；", "：", ",", ";", ":")
 
+/**
+ * 行尾"悬挂"的全角标点：这些字符的墨迹只占右半格，排版步进却是整格。
+ * 居中时按半格计算，视觉上才是正的（等价于负外边距）。半角标点〔假名颜文字常用〕不在此列。
+ */
+private val GREETING_TRAILING_PUNCT = setOf('。', '，', '、', '；', '：', '！', '？')
+
 /** 标点停顿:弱标点约 4 倍字速(换气),强标点/换行约 7 倍(一句说完)。 */
 private fun greetingPauseAfter(grapheme: String): Long = when (grapheme) {
     in GREETING_PAUSE_STRONG -> 320L
@@ -2250,20 +2257,50 @@ private fun TypewriterGreeting(
                 } ?: GREETING_SIZES.last()
             }
             val style = probe.copy(fontSize = size.sp, lineHeight = 34.sp)
-            val widestPx = remember(lines, size, availPx) {
-                lines.maxOf { measurer.measure(AnnotatedString(it), style = style).size.width }
+            // 2026-12-08 用户："最后一行末尾的中文标点（全角问号、句号）占了一整个字符的宽度，
+            // 导致文字视觉上偏左" —— 全角标点的字形只占右半格（左侧是留白），按步进宽居中
+            // 会让整行墨迹左偏。这里改为**按墨迹居中**：行尾全角标点只按半格参与居中，
+            // 相当于给尾部标点一个负外边距，让它悬出半个字宽。
+            val fullLayouts = remember(lines, style) {
+                lines.map { measurer.measure(AnnotatedString(it), style = style) }
             }
-            Text(
-                text = shownText,
-                style = style,
-                textAlign = TextAlign.Center,
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
+            val widestPx = fullLayouts.maxOf { it.size.width }
+            val lineHPx = fullLayouts.first().size.height.toFloat()
+            val columnWDp = with(LocalDensity.current) { widestPx.toDp() }
+            val visibleParts = shownText.split("\n")
+            // 已打出的前缀单独量一遍；与整行文本相同时复用整行的测量结果。
+            val visibleLayouts = visibleParts.mapIndexed { i, text ->
+                if (i < fullLayouts.size && text == lines[i]) fullLayouts[i]
+                else measurer.measure(AnnotatedString(text), style = style)
+            }
+            val density = LocalDensity.current
+            val punctShift = remember(style, density) {
+                // 全角标点步进 = 1em，墨迹却挤在左半格 → 右半格是白。把它按"半格宽"
+                // 参与居中（用户说的"压缩一半"），等效整行右移 1/4 em。
+                with(density) { style.fontSize.toPx() } / 4f
+            }
+            val canvasH = with(density) { (visibleLayouts.size * lineHPx).toDp() }
+            Canvas(
+                Modifier
+                    .width(columnWDp)
+                    .height(canvasH)
                     .clearAndSetSemantics {
                         contentDescription = lines.joinToString(" ")
                     },
-            )
+            ) {
+                val canvasW = this.size.width
+                visibleLayouts.forEachIndexed { i, layout ->
+                    // 以**整行**的末字判断（不是已播放前缀）：打字过程中该行位置就按最终
+                    // 版式定金，标点打出来时不会再突然跳一格。
+                    val target = lines.getOrNull(i).orEmpty()
+                    val hasTrailingPunct = target.isNotEmpty() &&
+                        target.last() in GREETING_TRAILING_PUNCT
+                    val lineW = layout.size.width.toFloat()
+                    // 无标点：整行居中；有标点：按"标点只占半格"居中（墨迹真正的居中）。
+                    val x = (canvasW - lineW) / 2f + if (hasTrailingPunct) punctShift else 0f
+                    drawText(layout, topLeft = Offset(x, i * lineHPx))
+                }
+            }
         }
     }
 }
