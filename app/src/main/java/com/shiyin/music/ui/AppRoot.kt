@@ -333,7 +333,7 @@ fun AppRoot(vm: MainViewModel) {
             val gestureBox = Modifier
                 .fillMaxSize()
                 .then(
-                    if (vm.agentOpen || vm.playerOpen) Modifier
+                    if (vm.agentOpen) Modifier
                     else Modifier.padding(bottom = with(LocalDensity.current) { bottomChromeHeightPx.toDp() }),
                 )
                 .then(
@@ -587,9 +587,8 @@ fun AppRoot(vm: MainViewModel) {
                 }
             }
             }
-            // 2026-12-09 D②：播放页放在**页面舞台之外**的根层 —— 舞台始终保留
-            // navigationBarsPadding（视口不随 playerOpen 变化，歌手页不会自己滚回顶部），
-            // 播放页则仍用满整窗、不受导航栏内边距影响。
+            // 2026-12-09 D②：播放页是**根级 sibling**（不在带 navigationBarsPadding 的舞台里），
+            // 满整窗绘制；舞台的视口/底栏占位不随 playerOpen 变化，展开/收起时歌手页不再抖。
             Box(Modifier.fillMaxSize().zIndex(20f)) {
                 if (vm.playerOpen) {
                     PlayerMiniOverlay(vm, playerMiniTransition)
