@@ -4519,6 +4519,34 @@ private fun DetailOverlayHost(
         }
     }
 
+    // 2026-12-09 报障（用户截图：专辑页歌手名是灰的，正常应为橙色，偶发、随时能碰到）：
+    // 歌手名颜色只有一个来源 —— 0..1 的共享进度，灰 = 进度停在 0。上面两条修复都要求
+    // 「宿主进入过一次落定态」，但只要下面两件事之一发生，进度就会永久停在 0，且没有任何
+    // 动画会把它拉回来：
+    //   ① 宿主在颜色动画途中离场（切 tab / 退后台）—— Animatable 随宿主一起丢弃，回来
+    //      后 remember 重新从 0 开始；而这一层的 Flight 早已跑完，进入分支里
+    //      snapshotFlow { Flight.key == 目标 && Flight.t > 0 }.first{} 永远等不到，
+    //      相位卡在 Entering，落定兜底（要求 Idle）不执行。
+    //   ② openDetailInternal 把 VM 进度归 0，本地 Animatable 却已是 1 —— animateTo(1f)
+    //      变成空操作、snapshotFlow 不再发值，VM 就一直是 0。
+    // 这里加一条**与相位无关的看门狗**：这一层真的起飞了就不做任何事；若 2s 内始终没有
+    // 它的飞行在跑，说明没有任何颜色过渡可播，直接把进度落到终态并把 VM 一起对齐
+    // （snapTo 到已经是 1 的值不会发快照，必须显式写一次 VM）。
+    LaunchedEffect(open?.flightKey, vm.detailPromoteBehind) {
+        val o = open ?: return@LaunchedEffect
+        val key = o.flightKey
+        val started = kotlinx.coroutines.withTimeoutOrNull(2000L) {
+            androidx.compose.runtime.snapshotFlow {
+                (com.shiyin.music.ui.Flight.running && com.shiyin.music.ui.Flight.key == key) ||
+                    phase == com.shiyin.music.ui.OverlayPhase.Exiting
+            }.first { it }
+        }
+        if (started == null) {
+            colorProgress.snapTo(1f)
+            vm.detailArtistColorProgress = 1f
+        }
+    }
+
     // 同步退出：open 变 null 的那一帧就切到 Exiting 并藏详情文字。
     // 走 LaunchedEffect 的话本帧仍是"进入完成态"（真实标题 alpha=1、背景全亮），
     // 下一帧才变 —— 观感是退出第一帧内容闪一下再消失（X1/X2）。
