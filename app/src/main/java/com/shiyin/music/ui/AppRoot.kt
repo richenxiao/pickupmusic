@@ -304,6 +304,7 @@ fun AppRoot(vm: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .navigationBarsPadding()
                 // 不加 imePadding——它会随键盘把整个 Column(含 MiniPlayer/BottomNav)顶起,
                 // "搜索页弹键盘顶飞底部导航栏"的根源。键盘盖住底部导航即可;要避让键盘的
                 // 界面各自处理:AgentScreen 根 Column 自带 imePadding,播放 sheet 内容在
@@ -363,14 +364,7 @@ fun AppRoot(vm: MainViewModel) {
                 // 2026-12-09 D②：导航栏内边距挂在**页面舞台**上，而不是随 playerOpen 开关。
                 // 旧写法打开播放页时把这条 padding 撤掉 ⇒ 页面视口突然变高、短歌手页的
                 // LazyColumn 被 clamp 回顶部，名字自己从顶部居中掉回中间（用户截图 3）。
-                // 2026-12-09 D②：打开播放页时 gestureBox 会撤掉底栏占位（让播放页用满屏），
-                // 页面舞台必须把这段高度补回来，否则短歌手页视口突然变高、LazyColumn 被
-                // clamp 回顶部，名字自己从顶部居中掉回中间。播放页在舞台之外，不受影响。
-                val stageChromeDp = with(LocalDensity.current) { bottomChromeHeightPx.toDp() }
-                androidx.compose.animation.SharedTransitionLayout(
-                    Modifier.fillMaxSize().navigationBarsPadding()
-                        .then(if (vm.playerOpen) Modifier.padding(bottom = stageChromeDp) else Modifier),
-                ) {
+                androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
                     val sharedScope = this
                     Box(Modifier.fillMaxSize()) {
                     // 播放页的轻微压暗只作用于 tab 舞台；详情与它的共享飞行层
@@ -545,18 +539,6 @@ fun AppRoot(vm: MainViewModel) {
                 }       // ← SharedTransitionLayout
                 // 页面仍在原 tab 舞台内，只有播放页与飞行层跨出底栏占位。
 
-                    // 播放页与它的共享元素使用完整根窗口约束，但仍在 SharedTransitionLayout
-                    // 内。详情飞行层的 renderInSharedTransitionScopeOverlay 与它同一
-                    // overlay 坐标/层级，才能恢复旧版"播放页在上、飞行体再高一层"的交接。
-                    Box(Modifier.matchParentSize()) {
-                        if (vm.playerOpen) {
-                            PlayerMiniOverlay(vm, playerMiniTransition)
-                            ToastHost(vm)
-                        }
-                        if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
-                            PlayerMiniTransitionOverlay(vm, playerMiniTransition)
-                        }
-                    }
             }
             val cur = vm.trackById(vm.player.currentId)
             // v1.3.0: Agent 页是独立对话界面,不显示底部导航栏和 MiniPlayer。
@@ -566,7 +548,6 @@ fun AppRoot(vm: MainViewModel) {
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .navigationBarsPadding()
                         .onSizeChanged { bottomChromeHeightPx = it.height }
                         .graphicsLayer {
                             // playerOpen=false 是关闭的终点，不再读取可能滞留的 slide 进度。
@@ -606,6 +587,18 @@ fun AppRoot(vm: MainViewModel) {
                 }
             }
             }
+            // 2026-12-09 D②：播放页放在**页面舞台之外**的根层 —— 舞台始终保留
+            // navigationBarsPadding（视口不随 playerOpen 变化，歌手页不会自己滚回顶部），
+            // 播放页则仍用满整窗、不受导航栏内边距影响。
+            Box(Modifier.fillMaxSize().zIndex(20f)) {
+                if (vm.playerOpen) {
+                    PlayerMiniOverlay(vm, playerMiniTransition)
+                    ToastHost(vm)
+                }
+                if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
+                    PlayerMiniTransitionOverlay(vm, playerMiniTransition)
+                }
+            }
         }
 
         // v4.3: Spotify-style push drawer — the main content above is pushed
@@ -620,6 +613,7 @@ fun AppRoot(vm: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .then(if (vm.playerOpen) Modifier else Modifier.navigationBarsPadding())
                     .graphicsLayer { alpha = sidebarProgress.value * 0.35f }
                     .background(Color.Black)
                     .clickable(enabled = vm.sidebarOpen) { vm.sidebarOpen = false },

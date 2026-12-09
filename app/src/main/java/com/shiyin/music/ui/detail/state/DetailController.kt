@@ -158,6 +158,20 @@ class DetailController(
         s = s.copy(stacks = s.stacks + (s.tab to st.dropLast(1) + entry))
     }
 
+    /**
+     * 同一实体的**原地换实例**（2026-12-09 D② 飞行修复）：播放页点同一个歌手名时，
+     * 目标页已在栈顶，但 flightKey 从 album-artist-X 换成 player-artist-X。
+     * 保留层数/滚动，只把顶层 Entry 换成新 ref，让宿主按新 flightKey 重播进入飞行
+     * ——而不是压出第二个同实体层（E 的两次返回）或硬切（无飞行）。
+     */
+    fun replaceTopEntry(entry: Entry) {
+        val st = s.stack
+        if (st.isEmpty()) return
+        val top = st.last()
+        if (top.ref.type != entry.ref.type || top.ref.id != entry.ref.id) return
+        s = s.copy(stacks = s.stacks + (s.tab to st.dropLast(1) + entry))
+    }
+
     /** 原地重进后补一笔 Entering（不增层）：宿主据此把 shown 重置并按新起点重播。 */
     fun markEntering() {
         s = s.copy(transition = Transition.Entering, exitingKey = null, exitFadeOnly = false)

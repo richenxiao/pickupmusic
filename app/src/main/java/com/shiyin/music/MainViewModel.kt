@@ -1614,6 +1614,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 播放页这一份，open() 仍会按规则 1 拒绝压栈，但宿主会把 shown 重置回点击前
         // 状态并重新武装 Flight —— 同一条已验收的进入动画，源换成播放页。
         val reentryStackTop = openedDetail?.flightKey == flightKey
+        // 同一实体、不同 flightKey（播放页点同一个歌手名）：保留栈层，换顶层实例，
+        // 并按新起点重播进入飞行 —— 用户明确要求"每次点名字都要有飞行动画"。
+        val sameEntityReentry = !reentryStackTop && openedDetail != null &&
+            openedDetail!!.type == type && openedDetail!!.id == id
         // 返回目标不能被改写成"歌手页自己"：现有打开逻辑会把 onClick 传进来的 behind
         // 记成 detailBehind，而重进时 behind 正是栈顶这一层 —— 那样返回升位同一层，
         // 第二次返回会把歌手页再开回来（探针 S4B 实测）。重进保留旧栈的“来时那一层”
@@ -1640,9 +1644,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             behind?.type == com.shiyin.music.ui.DetailType.Artist && artistAlbumListOpen
         if (!keepArtistAlbumList) artistAlbumListOpen = false
         // 重进：behind 传的是栈顶自己，不能覆盖旧栈的返回目标。
-        if (!reentryStackTop) detailBehind = behind
+        if (!reentryStackTop && !sameEntityReentry) detailBehind = behind
         // 只有"叠在已打开详情之上"才留源层；其余入口一律置 null，避免上一轮的源层残留。
-        detailStackBelow = if (stacking) behind else null
+        // 同实体重进时 behind 就是这层自己，不能把自己当源层画在下面。
+        detailStackBelow = if (stacking && !sameEntityReentry) behind else null
         detailPromoteBehind = false
         detailFastScrim = fastScrim
         // 上一次「播放页点封面」的手写飞行可能把详情封面藏起来了；新开详情一律复位，
@@ -1681,6 +1686,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 不是 sourceTab —— "歌手页→专辑"这条入口写死 sourceTab=Library，从首页进来时
         // 会把层记到音乐库的空栈里，返回时弹错栈、随后落回旧单槽字段导致第二次返回全关。
         detailNav.setTab(tab)
+        if (sameEntityReentry) {
+            // 不压新层：把栈顶换成新实例（flightKey 指向播放页入口），宿主按新 key 起飞行。
+            detailNav.replaceTopEntry(
+                com.shiyin.music.ui.detail.state.DetailController.Entry(ref, originKey = flightKey),
+            )
+            detailReentryTick++
+            openedDetail = ref
+            finishPlayerCoverHandoff()
+            return
+        }
         detailNav.open(ref, originKey = flightKey)
         openedDetail = ref
         // 2026-12-09 回归修复：不能在这里清 playerCoverTrackId/playerCoverRectScreen ——
@@ -10392,16 +10407,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 播放页入口：有封面矩形 = 从播放页来的。
             // 其它入口（曲目菜单等）没有可见源，仍直显。
             if (coverRect != null) {
-                // 已经在同一位歌手的页面：播放页收起即可，不能再压一层同页。
-                // 否则“歌手页→播放页→点同一歌手名”会相邻压两层，返回要按两次（任务 E）。
-                val current = openedDetail
-                if (current != null &&
-                    current.type == com.shiyin.music.ui.DetailType.Artist &&
-                    current.id == name
-                ) {
-                    pendingArtistNameSrc = null
-                    return
-                }
                 playerCoverRectScreen = coverRect
                 playerCoverTrackId = id
                 // R3：播放页是在哪一页展开的，就把那一页留在栈底 —— 关掉歌手页回到它
