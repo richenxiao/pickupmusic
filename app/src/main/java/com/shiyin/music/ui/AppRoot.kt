@@ -4476,6 +4476,9 @@ private fun DetailOverlayHost(
             } else {
                 manualLandedRef = shown
             }
+            // 交接输入已兑现（飞行落定/回退完成），清掉一次行程的源曲目+源矩形，
+            // 防止之后的"歌手页→专辑"提升返回误读（2026-12-07 的原始目的）。
+            vm.finishPlayerCoverHandoff()
             // §8：点歌名入口——封面落定后再滚动到当前曲目并脉冲。
             vm.playerFocusTrackId?.let {
                 vm.hlId = it

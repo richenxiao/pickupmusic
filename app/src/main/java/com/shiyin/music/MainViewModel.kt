@@ -1572,7 +1572,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 那层手写播放页飞行层仍会读到这两个字段 → 误飞一张大封面。
      * 交接完成/被接管/关闭时统一清空这条链路，它只对当下那一次转场有意义。
      */
-    private fun finishPlayerCoverHandoff() {
+    internal fun finishPlayerCoverHandoff() {
         playerCoverTrackId = null
         playerCoverRectScreen = null
         playerReturnToExistingDetail = false
@@ -1683,9 +1683,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailNav.setTab(tab)
         detailNav.open(ref, originKey = flightKey)
         openedDetail = ref
-        // 进入目标页后，播放页封面交接的输入已经兑现（手写层接管或目标页已当台）。
-        // 下一次"歌手页→专辑"提升返回绝不能再读到它（否则误飞一张大封面）。
-        finishPlayerCoverHandoff()
+        // 2026-12-09 回归修复：不能在这里清 playerCoverTrackId/playerCoverRectScreen ——
+        // 手写封面飞行层（manualEffect）此时还没组合、要靠这两个输入武装；清早了就退化成
+        // 无飞行/直接淡出，也就是用户看到的"一进过渡闪白"。改为飞行落定后清（AppRoot）。
     }
 
     /**

@@ -700,7 +700,11 @@ fun PlayerMiniOverlay(
                         drawContent()
                     }
                 }
-                .background(LocalOrganic.current.bg),
+                // 2026-12-09 B 回归修复：播放页→专辑的交接期间，sheet 的奶油底**不能**跟着
+                // alpha 淡出 —— 奶油是半透明合成，会把下面的专辑/飞行封面洗成一层白雾
+                // （逐帧取色：封面从 (254,0,251) 被洗到 (251,48,245)/(250,95,238)）。
+                // 交接期把底色改成透明，只让 sheet 内容淡出；专辑页自己的奶油底负责不透明。
+                .background(if (sheetOnFlightClock) androidx.compose.ui.graphics.Color.Transparent else LocalOrganic.current.bg),
         ) {
             PlayerScreen(vm, transition)
             if (vm.lyricsOn) {
