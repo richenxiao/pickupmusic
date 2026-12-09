@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -722,9 +723,13 @@ fun PlayerScreen(
                         label = "glow",
                     )
                     // thumb 右缘与填充右缘齐平（CenterEnd of 同一份 fillMaxWidth(shownPct)）。
+                    // 2026-12-09：进度在 0 时 fillMaxWidth(0) 让这层宽 0，而 thumb 的
+                    // playerChrome 离屏 layer 以本层尺寸为准 ⇒ 圆球只剩右半（用户截图）。
+                    // 给一个 thumb 直径的最小宽度，layer 完整包住圆球，进度 0 也画全圆。
                     Box(
                         Modifier
                             .fillMaxWidth(shownPct)
+                            .widthIn(min = 15.dp)
                             .requiredHeight(15.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {

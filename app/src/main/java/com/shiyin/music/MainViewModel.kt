@@ -77,6 +77,17 @@ data class LoadedLyrics(
         }
 }
 
+/**
+ * 2026-12-09 D②：同一位歌手、页面已折叠在顶部时，从播放页点名字只做**名字飞行**。
+ * 不压栈、不重播整页进入动画、不动页面其他元素。
+ */
+data class NameOnlyFlight(
+    val tick: Int,
+    val text: String,
+    val src: com.shiyin.music.ui.ArtistNameAnchor,
+    val dst: com.shiyin.music.ui.ArtistNameAnchor,
+)
+
 sealed class TrashOp(val ids: List<Long>) {
     class Trash(ids: List<Long>) : TrashOp(ids)
     class Restore(ids: List<Long>) : TrashOp(ids)
@@ -1229,6 +1240,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 重置并重播已验收的进入飞行（见 AppRoot 同步进入块）。
      */
     var detailReentryTick by mutableIntStateOf(0)
+    /** 名字-only 飞行请求（见 [NameOnlyFlight]）；UI 消费后置 null。 */
+    var nameOnlyFlight by mutableStateOf<NameOnlyFlight?>(null)
+    private var nameOnlyFlightSeq = 0
     fun requestPlayerExit() {
         playerExitRequest?.invoke() ?: run { playerOpen = false; sleepMenu = false }
     }
@@ -1600,6 +1614,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 详情层栈：目标页叠在**已打开的详情**之上时放行 —— 源页要保持组合并保持可见，
         // 不能像以前那样先把它撤掉。判据是"要保留的源层"与当前打开的详情是同一个，
         // 不是随便什么都能叠（否则两个详情会同时当前台）。
+        // 2026-12-09 D②：同一歌手页已在顶部折叠，从播放页点名字 ⇒ 只飞名字。
+        val sameArtistOnScreen = openedDetail?.let { it.type == type && it.id == id } == true
+        if (sameArtistOnScreen && flightKey.startsWith("player-artist-")) {
+            val src = pendingArtistNameSrc?.second
+            val dst = artistNameAnchor(id, com.shiyin.music.ui.ArtistRole.Hero)
+            if (src != null && dst != null) {
+                nameOnlyFlight = NameOnlyFlight(++nameOnlyFlightSeq, id, src, dst)
+                pendingArtistNameSrc = null
+                return
+            }
+        }
         val stacking = behind != null && openedDetail?.flightKey == behind.flightKey
         if (detailBusy || (openedDetail != null && !stacking)) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal REJECT busy=$detailBusy opened=$openedDetail type=$type id=$id")
