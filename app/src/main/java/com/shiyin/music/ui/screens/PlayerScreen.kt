@@ -47,7 +47,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -722,19 +721,31 @@ fun PlayerScreen(
                         tween(180),
                         label = "glow",
                     )
-                    // thumb 右缘与填充右缘齐平（CenterEnd of 同一份 fillMaxWidth(shownPct)）。
-                    // 2026-12-09：进度在 0 时 fillMaxWidth(0) 让这层宽 0，而 thumb 的
-                    // playerChrome 离屏 layer 以本层尺寸为准 ⇒ 圆球只剩右半（用户截图）。
-                    // 给一个 thumb 直径的最小宽度，layer 完整包住圆球，进度 0 也画全圆。
-                    Box(
-                        Modifier
-                            .fillMaxWidth(shownPct)
-                            .widthIn(min = 15.dp)
-                            .requiredHeight(15.dp),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
+                    // 2026-12-09（第2轮）：thumb 的**位置由布局直接算**，不再靠一层
+                    // fillMaxWidth(shownPct) 的容器去"托住"它。
+                    // 上一轮试图用 widthIn(min=15.dp) 兜进度 0：容器宽 0 时子约束仍被
+                    // 父级 0 宽压回去，圆球中心正好落在轨道左缘，被 15dp 高包装上的
+                    // playerChrome 离屏层从左裁掉一半 ⇒ 过渡中始终是半圆，落地才补全
+                    // （用户第二次报障）。现在：中心 = 轨道宽 × 进度，再夹到
+                    // [半径, 宽-半径] 内 —— 任何进度（含 0 与 100%）圆球都完整落在
+                    // 轨道可见区内，与容器宽度是否为 0 无关，转场期间同样成立。
+                    Box(Modifier.fillMaxWidth().requiredHeight(15.dp)) {
                         Box(
-                            Modifier.requiredSize(thumbSize),
+                            Modifier
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(
+                                        constraints.copy(minWidth = 0, minHeight = 0),
+                                    )
+                                    val trackW = constraints.maxWidth
+                                    val cx = trackW * shownPct
+                                    val maxX = (trackW - placeable.width).coerceAtLeast(0)
+                                    val x = (cx - placeable.width / 2f)
+                                        .roundToInt().coerceIn(0, maxX)
+                                    layout(trackW, placeable.height) {
+                                        placeable.placeRelative(x, 0)
+                                    }
+                                }
+                                .requiredSize(thumbSize),
                             contentAlignment = Alignment.Center,
                         ) {
                             // 光晕(先画=底层)
