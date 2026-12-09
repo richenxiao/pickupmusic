@@ -3723,7 +3723,16 @@ internal fun ArtistDetail(
                     .graphicsLayer {
                         // 有尾部层（titleFly）时标题本体不能整块隐藏：前缀由飞行体画，
                         // 尾部就靠这里画（与 AlbumDetail 的 titleAlphaNow 同一判据）。
+                        //
+                        // 2026-12-09（第2轮）：名字-only 飞行（播放页→已折叠/已展开的本歌手页）
+                        // 期间，落点这份真实歌手名必须**空着**。它是"过渡元素"的终点，
+                        // 只有飞行体真正落地那一帧才允许出现；此前它一直按 alpha=1 画着，
+                        // 用户看到"还没落地落点已经有名字了"（两张截图：折叠态顶栏居中、
+                        // 展开态写真左下）。飞行体在 p=1 那一帧仍在画，下一帧 VM 清空
+                        // nameOnlyFlight，这里同帧恢复 —— 无缝交接，不会闪空。
+                        val nameFlightGhost = vm.nameOnlyFlight
                         alpha = (if (overlay?.titleHidden == true && artistTitleFly == null) 0f else 1f) *
+                            (if (nameFlightGhost != null) 0f else 1f) *
                             overlay.contentAlphaDraw()
                         val p = collapseProgress
                         val tx = if (titleExpandedCenterX > 0f) (screenW / 2f - titleExpandedCenterX) * p else 0f
