@@ -304,7 +304,6 @@ fun AppRoot(vm: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .then(if (vm.playerOpen) Modifier else Modifier.navigationBarsPadding())
                 // 不加 imePadding——它会随键盘把整个 Column(含 MiniPlayer/BottomNav)顶起,
                 // "搜索页弹键盘顶飞底部导航栏"的根源。键盘盖住底部导航即可;要避让键盘的
                 // 界面各自处理:AgentScreen 根 Column 自带 imePadding,播放 sheet 内容在
@@ -361,7 +360,17 @@ fun AppRoot(vm: MainViewModel) {
                     else Modifier
                 )
             Box(gestureBox) {
-                androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
+                // 2026-12-09 D②：导航栏内边距挂在**页面舞台**上，而不是随 playerOpen 开关。
+                // 旧写法打开播放页时把这条 padding 撤掉 ⇒ 页面视口突然变高、短歌手页的
+                // LazyColumn 被 clamp 回顶部，名字自己从顶部居中掉回中间（用户截图 3）。
+                // 2026-12-09 D②：打开播放页时 gestureBox 会撤掉底栏占位（让播放页用满屏），
+                // 页面舞台必须把这段高度补回来，否则短歌手页视口突然变高、LazyColumn 被
+                // clamp 回顶部，名字自己从顶部居中掉回中间。播放页在舞台之外，不受影响。
+                val stageChromeDp = with(LocalDensity.current) { bottomChromeHeightPx.toDp() }
+                androidx.compose.animation.SharedTransitionLayout(
+                    Modifier.fillMaxSize().navigationBarsPadding()
+                        .then(if (vm.playerOpen) Modifier.padding(bottom = stageChromeDp) else Modifier),
+                ) {
                     val sharedScope = this
                     Box(Modifier.fillMaxSize()) {
                     // 播放页的轻微压暗只作用于 tab 舞台；详情与它的共享飞行层
@@ -557,6 +566,7 @@ fun AppRoot(vm: MainViewModel) {
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .onSizeChanged { bottomChromeHeightPx = it.height }
                         .graphicsLayer {
                             // playerOpen=false 是关闭的终点，不再读取可能滞留的 slide 进度。

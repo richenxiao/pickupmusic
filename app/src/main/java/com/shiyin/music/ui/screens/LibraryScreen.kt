@@ -3004,6 +3004,28 @@ internal fun ArtistDetail(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(
         savedUi.firstVisibleIndex, savedUi.firstVisibleOffset,
     )
+    // 2026-12-09 D②：打开播放页会把歌手页的 LazyColumn 滚回顶部（名字从顶部居中被拉回
+    // 展开位），用户看到"没有任何操作，页面自己动了"。播放页打开期间持续记住最后一次
+    // **关闭态**的滚动位置，关闭播放页时恢复。
+    var savedScrollIndex by remember(name) { mutableIntStateOf(savedUi.firstVisibleIndex) }
+    var savedScrollOffset by remember(name) { mutableIntStateOf(savedUi.firstVisibleOffset) }
+    androidx.compose.runtime.LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collect { (i, o) ->
+            if (!vm.playerOpen) {
+                savedScrollIndex = i
+                savedScrollOffset = o
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(vm.playerOpen) {
+        if (!vm.playerOpen && (listState.firstVisibleItemIndex != savedScrollIndex ||
+                listState.firstVisibleItemScrollOffset != savedScrollOffset)
+        ) {
+            listState.scrollToItem(savedScrollIndex, savedScrollOffset)
+        }
+    }
     // 离开组合(下钻专辑/完整退出)立即写回快照——写回是恢复的充分条件,清理由
     // RootBackHandler 在"完整退出"时统一做,两层职责分开。
     // v1.3.3b bug 修:完整退出歌手页后快照仍被写回——退出路径(RootBackHandler/顶栏
@@ -3220,17 +3242,21 @@ internal fun ArtistDetail(
             // 退出时写真内容跟着整页 alpha 淡出：源列表头像（无写真时是首字母圆）
             // 与详情写真不是同一张图，硬交接会在落点闪一下；淡出变成交叉过渡。
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = overlay.contentAlphaDraw() }) {
-                // 首字/渐变始终垫底：写真源返回透明或坏图时也不会出现整块空白。
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.75f))),
-                    ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        name.firstOrNull()?.toString() ?: "♪",
-                        style = body(96f, FontWeight.Normal, c.text.copy(alpha = .16f)),
-                    )
+                // 2026-12-09 D②：只有**没有真实写真**时才画生成封面（渐变+首字）。
+                // 旧实现把它始终垫在写真下面：滚动折叠时写真按 collapse 淡出，底下这张
+                // 生成封面就露出来了（用户截图：自己选的写真与「首字方块」重叠）。
+                if (avatarBmp == null) {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0.75f))),
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            name.firstOrNull()?.toString() ?: "♪",
+                            style = body(96f, FontWeight.Normal, c.text.copy(alpha = .16f)),
+                        )
+                    }
                 }
                 if (avatarBmp != null) {
                     // 折叠时写真随内容上推**完整淡出**（原来只降到 0.7，滚动中写真会从
