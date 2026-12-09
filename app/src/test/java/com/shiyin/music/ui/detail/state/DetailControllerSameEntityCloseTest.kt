@@ -60,6 +60,20 @@ class DetailControllerSameEntityCloseTest {
     }
 
     @Test
+    fun replaceTopEntryKeepsSingleLayerAndSwitchesFlightKey() {
+        val c = DetailController(Tab.Library)
+        assertTrue(c.open(artistFromAlbum)); c.onFlightSettled()
+        c.replaceTopEntry(
+            DetailController.Entry(artistFromPlayer, originKey = "player-artist-X"),
+        )
+        c.onFlightSettled()
+        // 同实体原地换实例：层数仍为 1，flightKey 指到播放页入口，起点锚点也换了。
+        assertEquals(1, c.state.stack.size)
+        assertEquals("player-artist-X", c.state.opened?.flightKey)
+        assertEquals("player-artist-X", c.state.stack.last().originKey)
+    }
+
+    @Test
     fun differentEntitiesAreNotCollapsed() {
         val c = DetailController(Tab.Library)
         assertTrue(c.open(albumA)); c.onFlightSettled()
