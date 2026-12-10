@@ -769,11 +769,19 @@ class PlayerToAlbumStartFlashTest {
             val blocks = findBlocks(b, 0xFFFF00FF.toInt(), 60, 400)
                 .filter { minOf(it.w, it.h) >= 60 }
             val desc = blocks.joinToString(" | ") { "(%.0f,%.0f %dx%d)".format(it.cx, it.cy, it.w, it.h) }
-            if (i % 4 == 0) println("BLOCKS RB f=%02d n=%d %s".format(i, blocks.size, desc))
+            if (i % 2 == 0) println("BLOCKS RB f=%02d n=%d %s".format(i, blocks.size, desc))
+            if (i % 4 == 0) {
+                val st = stat(i, b)
+                println("STARTFLASH RBEXIT cream f=%02d %.3f".format(i, st.creamR))
+            }
             if (i < 4) return@forEachIndexed // 起飞前的静止态
             val mid = blocks.any { minOf(it.w, it.h).toFloat() in 150f..440f }
             if (mid) midFrames++
             blocks.forEach { maxW = maxOf(maxW, minOf(it.w, it.h).toFloat()) }
+        }
+        // 操作栏（⋮ 随机 ▶）时间线：退出段任何时刻都必须可见（用户：落地后闪一下）。
+        rec.series("artist:btn").forEach { r ->
+            println("BTN f=%02d alpha=%.2f".format(r.frame, r.values["alpha"] ?: -1f))
         }
         println("STARTFLASH RB midFrames=$midFrames maxCover=${"%.0f".format(maxW)} clickedAt=8")
         assertTrue(

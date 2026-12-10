@@ -387,13 +387,17 @@ private fun AlbumRow(
             56.dp,
             RoundedCornerShape(6.dp),
             fontSize = 20,
-            modifier = Modifier.shadowSm(RoundedCornerShape(6.dp))
+            modifier = Modifier
                 .graphicsLayer {
                     val key = "artist-album-${album.key}"
                     if (vm.detailCoverHiddenKey == key ||
                         (vm.detailFlightKey == key && vm.detailManualFlyerKey == key)
                     ) alpha = 0f
                 }
+                // 2026-12-10 用户复报⑥：封面起飞后源位底部残留一个黑色圆角框。
+                // shadowSm 是独立绘制节点，挂在 alpha 层**外面**时内容藏了、阴影还在。
+                // 必须在 graphicsLayer 之后（里面）—— 与歌手页专辑卡同一条教训。
+                .shadowSm(RoundedCornerShape(6.dp))
                 .onGloballyPositioned { coords ->
                     val b = coords.boundsInRoot()
                     val key = "artist-album-${album.key}"
