@@ -207,6 +207,9 @@ class ArtistImageResolver(private val dao: ShiyinDao) {
     suspend fun setOverride(name: String, url: String) =
         override.set(name, url, System.currentTimeMillis())
 
+    /** 当前手选写真 URL（null = 没有手选，走自动源）。 */
+    suspend fun getOverride(name: String): String? = override.get(name)
+
     /** 清除手选，回退到自动源。 */
     suspend fun clearOverride(name: String) = override.clear(name)
 

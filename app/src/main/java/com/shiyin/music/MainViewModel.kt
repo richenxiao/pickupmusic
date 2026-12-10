@@ -272,6 +272,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     var pinnedLibItems by mutableStateOf<List<String>>(emptyList()); private set
     /**
+     * 2026-12: 歌手写真**纵向框选偏移**（歌手名 → 0f~1f；0=顶部 0.5=居中 1=底部）。
+     * 由「选择写真 → 框选」写入（DataStore 持久化，随设置备份走），歌手页大写真与
+     * AppRoot 飞行层共用 `LibraryScreen.kt` 的 `artistImageSrcRect` 这一套裁切口径。
+     */
+    var artistImageBias by mutableStateOf<Map<String, Float>>(emptyMap()); private set
+    fun artistImageBiasOf(name: String): Float =
+        artistImageBias[name] ?: artistImageBias[resolveArtist(name)] ?: 0.5f
+    /**
      * v1.5.0 伴唱按钮的视觉状态。按定稿口述的「无底色 → 动画过渡到底色 →
      * 完成后变六边形」。**分离引擎尚未接入**，现在只会 Idle <-> Loading；Active 由引擎回写。
      */
@@ -2907,6 +2915,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 lrcshareApiKey = s.lrcshareApiKey
                 disabledImageSources = s.disabledImageSources
         pinnedLibItems = s.pinnedLibItems
+                // 2026-12: 歌手写真纵向框选偏移（歌手名 → 0f~1f）同步进状态，UI 直接读。
+                artistImageBias = s.artistImageBias
                 customImageSources = s.customImageSources
                 com.shiyin.music.data.image.ImageSourceConfig.fanartApiKey = s.fanartApiKey
                 com.shiyin.music.data.image.ImageSourceConfig.lastfmApiKey = s.lastfmApiKey
@@ -3122,6 +3132,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setArtistImageOverride(name: String, url: String) {
         viewModelScope.launch {
             artistImageResolver.setOverride(name, url)
+            val img = artistImageResolver.resolve(name, personOnly = false)
+            artistImages = artistImages + (name to (img?.url ?: ""))
+        }
+    }
+
+    /**
+     * 2026-12: 「选择写真 → 框选」保存纵向偏移。
+     * [preferOverrideUrl] = 框选页里被预览的那张图。它必须成为该歌手的 override：
+     * 否则偏移落在自动源缓存上，源一换图偏移就错位（见 `SettingsStore.setArtistImageBias` 注释）。
+     * 调用方传的还是与[url]相同的那张就不必再写 override。
+     */
+    fun setArtistImageBias(name: String, bias: Float, preferOverrideUrl: String?) {
+        viewModelScope.launch {
+            val v = bias.coerceIn(0f, 1f)
+            withContext(Dispatchers.IO) { settingsStore.setArtistImageBias(name, v) }
+            val cur = artistImageResolver.getOverride(name)
+            if (!preferOverrideUrl.isNullOrBlank() && cur == null &&
+                preferOverrideUrl == artistImage(name)
+            ) {
+                // 只在"用户框选的正是当前显示的那张、且尚未手选过"时升级为 override ——
+                // 不凭空把别的图写进 override，也不覆盖既有的手选写真。
+                artistImageResolver.setOverride(name, preferOverrideUrl)
+                val img = artistImageResolver.resolve(name, personOnly = false)
+                artistImages = artistImages + (name to (img?.url ?: ""))
+            }
+        }
+    }
+
+    /** 2026-12: 「恢复自动」——清手选写真 + 复位纵向偏移（二者一起回默认）。 */
+    fun clearArtistImageAndBias(name: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { settingsStore.clearArtistImageBias(name) }
+            artistImageResolver.clearOverride(name)
             val img = artistImageResolver.resolve(name, personOnly = false)
             artistImages = artistImages + (name to (img?.url ?: ""))
         }

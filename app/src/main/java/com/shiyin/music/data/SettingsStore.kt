@@ -64,6 +64,16 @@ class SettingsStore(private val context: Context) {
     // 进公开仓库),空串 = 未配置 ⇒ 该源整源不可用(见 LyricsFetcher.activeSources)。
     private val keyLrcShareApiKey = stringPreferencesKey("lrcshare_api_key")
     private val keyDisabledImageSources = stringSetPreferencesKey("disabled_image_sources")
+    /**
+     * 歌手写真的**纵向框选偏移**（0f=顶部对齐，0.5f=居中，1f=底部对齐；缺省=居中）。
+     * 2026-12 新增：写真人物偏上时被状态栏/挖孔遮脸，用户在「选择写真 → 框选」里上下拖动调整。
+     * 编码：U+0001 分隔的 `name<U+0011>bias` 串（歌手名/数值里不可能出现这两个控制符）。
+     * 不并进 Settings 大对象的读写方法：UI 直接经 VM 的 `artistImageBiasOf` 读，
+     * 这条 flow 只负责把最新映射同步进 VM。
+     */
+    private val keyArtistImageBias = stringPreferencesKey("artist_image_bias")
+    /** [keyArtistImageBias] 的分隔符码点（单元分隔符，歌手名/数值里不可能出现）。 */
+    private val BIAS_SEP_CODE = 1
 /** v1.5.0 右滑固定：被用户固定的音乐库条目 key（"pl:p3" / "album:<key>" / "artist:<name>" / "song:<id>"）。 */
 private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     /**
@@ -173,6 +183,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
         /** 2026-10-24: LrcShare 自己的 API Key（使用者申请，空 = 未配置 ⇒ 该源不可用）。 */
         val lrcshareApiKey: String,
         val disabledImageSources: Set<String>,
+        /** 2026-12: 歌手写真纵向框选偏移（歌手名 → 0f~1f，缺省=0.5 居中）。 */
+        val artistImageBias: Map<String, Float>,
         /** v1.5.0 右滑固定：被固定的音乐库条目 key，**有序**（index 0 = 最近固定）。 */
         val pinnedLibItems: List<String>,
         val customImageSources: List<com.shiyin.music.data.image.CustomImageSourceDef>,
@@ -255,6 +267,7 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
             lastfmApiKey = p[keyLastfmApiKey] ?: "",
             lrcshareApiKey = p[keyLrcShareApiKey] ?: "",
             disabledImageSources = p[keyDisabledImageSources] ?: emptySet(),
+            artistImageBias = decodeArtistImageBias(p[keyArtistImageBias]),
             pinnedLibItems = readPinnedOrder(p),
             customImageSources = com.shiyin.music.data.image.CustomImageSourceCodec.decode(p[keyCustomImageSources] ?: ""),
             furiganaDefaultOn = p[keyFuriganaDefaultOn] ?: true,
@@ -351,6 +364,61 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
         val ordered = PinnedOrder.decode(p[keyPinnedOrder])
         if (ordered.isNotEmpty()) return ordered
         return (p[keyPinnedLibItems] ?: emptySet()).toList()
+    }
+
+    /**
+     * 2026-12: 歌手写真纵向偏移（按歌手名覆盖，缺省=0.5 居中）。
+     * 写入顺手把该歌手**手选写真**升级为 override —— 歌手页大写真走
+     * `ArtistImageResolver.resolve`，自动源的 URL 只存在 cache 里；若偏移只存了、图还是自动缓存，
+     * 时间一长自动源换了图，偏移会落到另一张图上。与「选择写真」其它入口（本地文件/专辑封面/
+     * 链接）同一范式：被用户框选过的写真就是用户资产。
+     */
+    suspend fun setArtistImageBias(name: String, bias: Float) {
+        val v = bias.coerceIn(0f, 1f)
+        context.dataStore.edit { p ->
+            val m = decodeArtistImageBias(p[keyArtistImageBias]).toMutableMap()
+            m[name] = v
+            p[keyArtistImageBias] = encodeArtistImageBias(m)
+        }
+    }
+
+    /**
+     * 「恢复自动」：清掉该歌手的纵向偏移（回到居中）。**不**在这里清写真 override——
+     * 清写真是 `ArtistImageResolver.clearOverride` 的职责，调用方两件事一起做。
+     */
+    suspend fun clearArtistImageBias(name: String) {
+        context.dataStore.edit { p ->
+            val m = decodeArtistImageBias(p[keyArtistImageBias]).toMutableMap()
+            if (m.remove(name) != null) p[keyArtistImageBias] = encodeArtistImageBias(m)
+        }
+    }
+
+    private fun encodeArtistImageBias(m: Map<String, Float>): String {
+        val sep = BIAS_SEP_CODE.toChar().toString()
+        val pair = charArrayOf((BIAS_SEP_CODE + 16).toChar()) // U+0011：name 与数值之间
+        return m.filter { (k, v) -> k.isNotEmpty() && v in 0f..1f }
+            .entries.joinToString(sep) { (k, v) -> "$k$pair${formatBias(v)}" }
+    }
+
+    private fun formatBias(v: Float): String {
+        val rounded = Math.round(v.coerceIn(0f, 1f) * 1000f) / 1000f
+        return rounded.toString()
+    }
+
+    private fun decodeArtistImageBias(s: String?): Map<String, Float> {
+        if (s.isNullOrEmpty()) return emptyMap()
+        val sep = BIAS_SEP_CODE.toChar().toString()
+        val pair = (BIAS_SEP_CODE + 16).toChar()
+        val out = LinkedHashMap<String, Float>()
+        for (part in s.split(sep)) {
+            if (part.isEmpty()) continue
+            val i = part.indexOf(pair)
+            if (i <= 0) continue
+            val name = part.substring(0, i)
+            val v = part.substring(i + 1).toFloatOrNull() ?: continue
+            if (v in 0f..1f) out[name] = v
+        }
+        return out
     }
 
     /** v1.3.2: 保存全部自定义写真源(JSON,见 CustomImageSourceCodec)。 */

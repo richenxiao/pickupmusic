@@ -6022,10 +6022,34 @@ private fun DetailOverlayHost(
                     }
                     clipPath(path) {
                         if (manualPlan.drawBitmap && bmp != null) {
+                            // 2026-12 纵向框选：歌手写真入口按 `artistImageSrcRect`
+                            // （与歌手页静止写真同一函数）取源窗口；bias 随进度从播放页端
+                            // （居中 Crop）过渡到歌手页端，起飞/落地与两端逐像素一致。
+                            // 其它类型（专辑等）维持原口径：整图铺满裁剪矩形。
+                            val isArtistManual =
+                                current.type == com.shiyin.music.ui.DetailType.Artist
+                            val wins = if (isArtistManual) {
+                                val rectAspect = (r - l) / (b - t).coerceAtLeast(1f)
+                                val biasHere = vm.artistImageBiasOf(current.id)
+                                val pb = if (manualReversed) 1f - p else p
+                                com.shiyin.music.ui.screens.artistImageSrcRect(
+                                    bmp.width, bmp.height, rectAspect,
+                                    0.5f + (biasHere - 0.5f) * pb,
+                                )
+                            } else {
+                                androidx.compose.ui.geometry.Rect(
+                                    0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(),
+                                )
+                            }
                             drawImage(
                                 image = bmp.asImageBitmap(),
-                                srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                srcOffset = androidx.compose.ui.unit.IntOffset(
+                                    wins.left.toInt(), wins.top.toInt(),
+                                ),
+                                srcSize = androidx.compose.ui.unit.IntSize(
+                                    wins.width.toInt().coerceAtLeast(1),
+                                    wins.height.toInt().coerceAtLeast(1),
+                                ),
                                 dstOffset = androidx.compose.ui.unit.IntOffset(
                                     l.roundToInt(), t.roundToInt(),
                                 ),
@@ -6256,37 +6280,44 @@ private fun DetailOverlayHost(
                                 // 歌手写真：**等比填充** —— 只放大不拉伸。旧实现在 56×56 →
                                 // 360×310 之间做非等比拉伸（脸被压扁），用户："飞行过程中的
                                 // 缩放效果不可接受"。这块与专辑是两套需求，不要合并。
+                                // 2026-12 纵向框选：源窗口按 `artistImageSrcRect`（与本页静止
+                                // 写真同一函数）取；bias 随进度从另一端（列表/播放页，都是居中
+                                // Crop）过渡到本页的值 —— 起飞/落地帧与两端逐像素一致，中途只有
+                                // 图内缓慢的纵向漂移。
                                 val bmp = flyTiles[0].first
-                                val sc = maxOf(
-                                    (fr - fl) / bmp.width,
-                                    (fb - ft) / bmp.height,
+                                val rectAspect = (fr - fl) / (fb - ft).coerceAtLeast(1f)
+                                val biasHere = vm.artistImageBiasOf(current.id)
+                                val biasAt = 0.5f + (biasHere - 0.5f) * qq
+                                val wins = com.shiyin.music.ui.screens.artistImageSrcRect(
+                                    bmp.width, bmp.height, rectAspect, biasAt,
                                 )
-                                val dstW = bmp.width * sc
-                                val dstH = bmp.height * sc
-                                val cx = (fl + fr) / 2f
-                                val cy = (ft + fb) / 2f
                                 if (com.shiyin.music.ui.AnimProbe.enabled) {
                                     com.shiyin.music.ui.AnimProbe.record(
                                         "flight:img",
                                         mapOf(
                                             "kind" to 0f,
-                                            "w" to dstW, "h" to dstH,
-                                            "l" to (cx - dstW / 2f), "t" to (cy - dstH / 2f),
-                                            "winL" to fl, "winT" to ft, "winR" to fr, "winB" to fb,
+                                            "w" to (fr - fl), "h" to (fb - ft),
+                                            "l" to fl, "t" to ft,
+                                            "bias" to biasAt,
+                                            "srcTop" to wins.top,
                                         ),
                                     )
                                 }
                                 drawImage(
                                     image = bmp,
-                                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                                    srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                                    srcOffset = androidx.compose.ui.unit.IntOffset(
+                                        wins.left.toInt(), wins.top.toInt(),
+                                    ),
+                                    srcSize = androidx.compose.ui.unit.IntSize(
+                                        wins.width.toInt().coerceAtLeast(1),
+                                        wins.height.toInt().coerceAtLeast(1),
+                                    ),
                                     dstOffset = androidx.compose.ui.unit.IntOffset(
-                                        (cx - dstW / 2f).roundToInt(),
-                                        (cy - dstH / 2f).roundToInt(),
+                                        fl.roundToInt(), ft.roundToInt(),
                                     ),
                                     dstSize = androidx.compose.ui.unit.IntSize(
-                                        dstW.roundToInt().coerceAtLeast(1),
-                                        dstH.roundToInt().coerceAtLeast(1),
+                                        (fr - fl).roundToInt().coerceAtLeast(1),
+                                        (fb - ft).roundToInt().coerceAtLeast(1),
                                     ),
                                 )
                             } else {

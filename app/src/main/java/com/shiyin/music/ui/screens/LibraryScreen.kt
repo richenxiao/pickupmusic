@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -90,6 +91,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -234,6 +237,69 @@ private val screenPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.d
 /** v1.2.0 #6: 歌手页折叠头尺寸——hero 写真背景层高 / 定格顶栏高。 */
 private val artistHeroH = 320.dp
 private val artistBarH = 52.dp
+
+/**
+ * 2026-12: 歌手写真**源矩形**（位图像素坐标）——「等比铺满 + 纵向偏移」裁切口径。
+ *
+ * 歌手页静态写真、AppRoot 飞行层、框选页三者共用：[vcrop] 给出一个拜 UIKit `contentOffset`
+ * 灵感的偏移量（0 = 顶部对齐，0.5 = 居中，1 = 底部对齐），然后按**等比**取源矩形：
+ *  · [targetAspect] > 位图宽高比（如横向写真铺进 4:5 的栏位）：按高度取满，横向居中，
+ *    上下没有可挪的余量 ⇒ bias 不生效（与原 Crop 行为一致）。
+ *  · 否则按宽度取满，纵向余量 = 位图高度 - 宽度/目标宽高比，bias 决定落在哪一段。
+ * 数值写 float（不取整），三个调用点各自取整，避免"静态/飞行/预览"之间出现 1px 级别差。
+ */
+internal fun artistImageSrcRect(
+    imgW: Int,
+    imgH: Int,
+    targetAspect: Float,
+    bias: Float,
+): androidx.compose.ui.geometry.Rect {
+    if (imgW <= 0 || imgH <= 0 || targetAspect <= 0f) {
+        return androidx.compose.ui.geometry.Rect(0f, 0f, imgW.toFloat(), imgH.toFloat())
+    }
+    val bmpAspect = imgW.toFloat() / imgH.toFloat()
+    return if (bmpAspect > targetAspect) {
+        val srcW = imgH * targetAspect
+        val x = (imgW - srcW) * 0.5f
+        androidx.compose.ui.geometry.Rect(x, 0f, x + srcW, imgH.toFloat())
+    } else {
+        val srcH = imgW / targetAspect
+        val y = (imgH - srcH) * bias.coerceIn(0f, 1f)
+        androidx.compose.ui.geometry.Rect(0f, y, imgW.toFloat(), y + srcH)
+    }
+}
+
+/**
+ * 2026-12: 歌手写真纵向框选灰度（0f~1f）。
+ * [viewAspect] = 歌手页写真栏位（[artistHeroH] × 屏宽）的宽高比。
+ * 图比栏位更宽（横向写真）时纵向没有余量 —— 此时框选无意义，直接给 0.5（居中）。
+ */
+internal fun artistImageBiasMax(imgW: Int, imgH: Int, viewAspect: Float): Float {
+    if (imgW <= 0 || imgH <= 0 || viewAspect <= 0f) return 0.5f
+    return if (imgW.toFloat() / imgH.toFloat() > viewAspect) 0.5f else 1f
+}
+
+/** [artistImageSrcRect] 的 Modifier 版绘制端（框选页 / 选择写真预览共用）。 */
+internal fun Modifier.drawArtistImage(
+    bmp: androidx.compose.ui.graphics.ImageBitmap,
+    bias: Float,
+): Modifier = drawWithContent {
+    val targetAspect = if (size.height > 0f) size.width / size.height else 1f
+    val r = artistImageSrcRect(bmp.width, bmp.height, targetAspect, bias)
+    drawImage(
+        image = bmp,
+        srcOffset = androidx.compose.ui.unit.IntOffset(r.left.toInt(), r.top.toInt()),
+        srcSize = androidx.compose.ui.unit.IntSize(
+            r.width.toInt().coerceAtLeast(1),
+            r.height.toInt().coerceAtLeast(1),
+        ),
+        dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
+        dstSize = androidx.compose.ui.unit.IntSize(
+            size.width.toInt().coerceAtLeast(1),
+            size.height.toInt().coerceAtLeast(1),
+        ),
+    )
+}
 
 /**
  * v1.2.0 #7: 音乐库 fast-scroll 滑动条。
@@ -756,6 +822,21 @@ internal fun ArtistAvatarContent(vm: MainViewModel, name: String, fallbackInitia
     )
     if (bmp != null) AvatarCropImage(bmp)
     else Text(fallbackInitial, fontFamily = Caprasimo, style = body(fontSize, FontWeight.Normal, fallbackFg).copy(fontFamily = Caprasimo))
+}
+
+/** 2026-12: 歌手页大写真——[artistImageSrcRect] 的绘制端（与旧 Image(Crop) 同口径 + 纵向偏移）。 */
+@Composable
+private fun ArtistHeroPhoto(
+    bmp: androidx.compose.ui.graphics.ImageBitmap,
+    bias: Float,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    Box(modifier.drawArtistImage(bmp, bias).then(
+        if (contentDescription != null) {
+            Modifier.semantics { this.contentDescription = contentDescription }
+        } else Modifier
+    ))
 }
 
 /** v1.3.5: 圆框头像统一裁剪——宽图取上部(脸在上),方/竖图居中;fillMaxSize 绘制。 */
@@ -3262,7 +3343,13 @@ internal fun ArtistDetail(
                 if (avatarBmp != null) {
                     // 折叠时写真随内容上推**完整淡出**（原来只降到 0.7，滚动中写真会从
                     // 列表行缝里透出来，看着像两层堆在一起）。淡出后由顶栏底色接管。
-                    Image(bitmap = avatarBmp, contentDescription = name, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = (1f - collapseProgress).coerceIn(0f, 1f) }, contentScale = ContentScale.Crop)
+                    // 2026-12: 用户框选过的写真按 [artistImageSrcRect]（等比铺满 + 纵向偏移）
+                    // 裁切；未框选（偏移=0.5）时与 ContentScale.Crop 逐像素一致，行为不变。
+                    ArtistHeroPhoto(
+                        bmp = avatarBmp,
+                        bias = vm.artistImageBiasOf(name),
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = (1f - collapseProgress).coerceIn(0f, 1f) },
+                    )
                 }
                 Box(Modifier.fillMaxSize().drawBehind {
                     val sa = overlay.scrimAlphaDraw()
@@ -3939,6 +4026,8 @@ internal fun AlbumCoverPickerContent(
 private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
     val c = LocalOrganic.current
     val candidates = vm.artistImageCandidates
+    // 2026-12: 「框选」子页面开关（纵向位置裁剪）。与选择写真弹窗互斥显示。
+    var cropOpen by remember(name) { mutableStateOf(false) }
     // v1.2.0 #6: 选本地文件作写真(拷到 app 内部存储持久化)
     val localPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
@@ -4008,14 +4097,158 @@ private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
             DialogActionsRow(
                 listOf(
                     DialogAction("取消") { vm.artistPhotoPickerFor = null },
+                    // 2026-12: 纵向框选入口（最右侧次操作，与主操作「恢复自动」并用同排）。
+                    DialogAction("框选") {
+                        if (vm.artistImage(name).isNotBlank()) cropOpen = true
+                        else vm.showToast("先选一张写真再框选", null)
+                    },
                     DialogAction("恢复自动", emphasized = true) {
-                        vm.clearArtistImageOverride(name)
+                        vm.clearArtistImageAndBias(name)
                         vm.artistPhotoPickerFor = null
                     },
                 )
             )
         },
     )
+    // 2026-12: 上下框选页（全屏 Dialog）。确认/取消只回选择写真弹窗，不关它。
+    val cropUrl = vm.artistImage(name)
+    if (cropOpen && cropUrl.isNotBlank()) {
+        ArtistPhotoCropDialog(
+            imageUrl = cropUrl,
+            initialBias = vm.artistImageBiasOf(name),
+            onDismiss = { cropOpen = false },
+            onConfirm = { bias ->
+                vm.setArtistImageBias(name, bias, preferOverrideUrl = cropUrl)
+                cropOpen = false
+            },
+        )
+    }
+}
+
+// ── artist photo crop dialog（上下框选 · 纵向位置裁剪）────────────────────────
+// 2026-12 新增：「选择写真」底部「框选」打开。极简界面——只有整图 + 与歌手页写真
+// 完全同宽高比的亮框（框外半透明深色遮罩）+ 底部「取消/确认」。上下拖动移动框选窗口，
+// 严格限制在图片实际上下边界内；确认后保存 verticalBias（0f=顶部 0.5=居中 1f=底部）。
+@Composable
+private fun ArtistPhotoCropDialog(
+    imageUrl: String,
+    initialBias: Float,
+    onDismiss: () -> Unit,
+    onConfirm: (Float) -> Unit,
+) {
+    val c = LocalOrganic.current
+    // 与歌手页同一取图链路（同一 URL → 首帧同步内存缓存命中，打开即成图）。
+    val bmp = rememberCandidateArt(imageUrl.ifBlank { null }, 720.dp)
+    val screenW = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    // 框与歌手页写真栏位的宽高比完全一致（见 [artistImageSrcRect]）。
+    val viewAspect = if (screenW > 0f) screenW / with(LocalDensity.current) { artistHeroH.toPx() } else 1f
+    var bias by remember(initialBias) { mutableFloatStateOf(initialBias.coerceIn(0f, 1f)) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (bmp == null) {
+                        // 图还没解码出来（极短窗口）：不显示任何文字，只有底色。
+                        Box(Modifier.fillMaxSize())
+                    } else {
+                        ArtistPhotoCropContent(
+                            bmp = bmp,
+                            bias = bias,
+                            viewAspect = viewAspect,
+                            onChange = { d -> bias = (bias + d).coerceIn(0f, artistImageBiasMax(bmp.width, bmp.height, viewAspect)) },
+                        )
+                    }
+                }
+                // 底部操作栏：仅「取消」「确认」，与弹窗暖色调按钮一致。
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.TextButton(onClick = onDismiss) {
+                        Text("取消", style = body(14f, FontWeight.Normal, Color.White.copy(alpha = 0.8f)))
+                    }
+                    androidx.compose.material3.TextButton(onClick = { onConfirm(bias) }) {
+                        Text("确认", style = body(14f, FontWeight.Bold, c.accent))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 整图 + 框选窗口的绘制与拖动。布局：整图按 contain 铺满可用区域；框窗口 = 图片宽 ×
+ * (图片宽 / viewAspect)，高与歌手页写真栏位同宽高比，纵向按 [bias] 在图片内移动。
+ * 拖动换算：窗口在屏幕上的可移动像素量 ≠ bias 的 0~1 —— 按实际余量归一，拖到底恰好贴边。
+ */
+@Composable
+private fun ArtistPhotoCropContent(
+    bmp: androidx.compose.ui.graphics.ImageBitmap,
+    bias: Float,
+    viewAspect: Float,
+    onChange: (Float) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        val availW = constraints.maxWidth.toFloat()
+        val availH = constraints.maxHeight.toFloat()
+        if (availW <= 0f || availH <= 0f || bmp.width <= 0 || bmp.height <= 0) return@BoxWithConstraints
+        // 整图 contain 尺寸。
+        val imgAspect = bmp.width.toFloat() / bmp.height.toFloat()
+        val imgW = minOf(availW, availH * imgAspect)
+        val imgH = imgW / imgAspect
+        // 框窗口尺寸：宽 = 图片宽；高按歌手页写真栏位宽高比。
+        val winW = imgW
+        val winH = winW / viewAspect
+        val maxShift = (imgH - winH).coerceAtLeast(0f)
+        val shift = maxShift * bias.coerceIn(0f, 1f)
+        Box(
+            Modifier
+                .size(with(LocalDensity.current) { imgW.toDp() }, with(LocalDensity.current) { imgH.toDp() })
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = {},
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            // 上移 = 框窗口向图顶走 = bias 减小。
+                            if (maxShift > 0f) onChange(-dragAmount.y / maxShift)
+                        },
+                    )
+                },
+        ) {
+            // 整图（框外压暗由遮罩层负责）。
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                drawImage(
+                    image = bmp,
+                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                    srcSize = androidx.compose.ui.unit.IntSize(bmp.width, bmp.height),
+                    dstOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                    dstSize = androidx.compose.ui.unit.IntSize(
+                        size.width.toInt().coerceAtLeast(1),
+                        size.height.toInt().coerceAtLeast(1),
+                    ),
+                )
+                // 框外半透明深色遮罩：四块矩形拼成。
+                val winTop = shift
+                val winBottom = shift + winH
+                val dark = Color.Black.copy(alpha = 0.62f)
+                if (winTop > 0f) drawRect(dark, topLeft = Offset(0f, 0f), size = androidx.compose.ui.geometry.Size(size.width, winTop))
+                if (winBottom < size.height) drawRect(dark, topLeft = Offset(0f, winBottom), size = androidx.compose.ui.geometry.Size(size.width, size.height - winBottom))
+                drawRect(
+                    color = Color.White.copy(alpha = 0.85f),
+                    topLeft = Offset(0f, winTop),
+                    size = androidx.compose.ui.geometry.Size(size.width, winH),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                )
+            }
+        }
+    }
 }
 
 // ── artist merge dialog（参考专辑编辑 AlertDialog 样式；完成键恒显，无选择时置灰）─
