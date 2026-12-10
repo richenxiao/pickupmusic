@@ -3515,7 +3515,13 @@ internal fun ArtistDetail(
                 // 返回键用**自己的**退出 alpha：它在共享 overlay 里，不随整页 0.9d 淡出，
                 // 否则歌手页已经让位、它还浮在下一层页面上（用户 2026-11-18）。
                 .graphicsLayer {
-                    alpha = overlay.backAlphaDraw()
+                    // 2026-12-10 用户截图（两颗返回键重叠）：本节点在共享 overlay（z=10）
+                    // 里，不吃父页容器的 -0.3w×专辑列表进度位移 —— 列表子页滑上来后它
+                    // 原地不动、和子页自己的返回键叠在一起。这里按同一进度让位：淡出
+                    // （子页有它自己的返回键）+ 在 overlay 模式下跟随父页一起左移。
+                    val listP = albumListProgress.floatValue
+                    alpha = overlay.backAlphaDraw() * (1f - listP).coerceIn(0f, 1f)
+                    if (overlay != null) translationX = -0.3f * size.width * listP
                     if (com.shiyin.music.ui.AnimProbe.enabled) {
                         com.shiyin.music.ui.AnimProbe.record(
                             "artist:back",
@@ -3731,9 +3737,13 @@ internal fun ArtistDetail(
                         // 展开态写真左下）。飞行体在 p=1 那一帧仍在画，下一帧 VM 清空
                         // nameOnlyFlight，这里同帧恢复 —— 无缝交接，不会闪空。
                         val nameFlightGhost = vm.nameOnlyFlight
+                        // 专辑列表子页展开时让位（2026-12-10 用户截图：两个 Dirty Moss
+                        // 重叠 —— 标题在共享 overlay 里，不吃父页容器的 -0.3w 位移）。
+                        val listP = albumListProgress.floatValue
                         alpha = (if (overlay?.titleHidden == true && artistTitleFly == null) 0f else 1f) *
                             (if (nameFlightGhost != null) 0f else 1f) *
-                            overlay.contentAlphaDraw()
+                            overlay.contentAlphaDraw() *
+                            (1f - listP).coerceIn(0f, 1f)
                         val p = collapseProgress
                         val tx = if (titleExpandedCenterX > 0f) (screenW / 2f - titleExpandedCenterX) * p else 0f
                         val ty = (titleCollapsedCenterY - titleExpandedCenterY) * p
@@ -3755,7 +3765,8 @@ internal fun ArtistDetail(
                         // v1.2.1: titleExpandedCenterX 未测量(≤0,首帧/onGloballyPositioned 未触发)时
                         // 不平移——否则 translationX=screenW/2*p 会把标题左边缘推到屏幕中线,
                         // 右半截被外层 clipToBounds 裁切(短名如 HOYO-Mix 末尾 x 丢失即此因)。
-                        translationX = tx
+                        // overlay 模式再叠加专辑列表进度位移（与父页容器同一条曲线）。
+                        translationX = if (overlay != null) tx - 0.3f * size.width * listP else tx
                         // animation.core 的 Float lerp 是 internal 不可访问,手写等价插值: 1+(target-1)*p
                         val s = 1f + (titleScale - 1f) * p
                         scaleX = s

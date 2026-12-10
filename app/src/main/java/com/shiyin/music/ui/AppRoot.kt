@@ -4645,23 +4645,25 @@ private fun DetailOverlayHost(
         // 飞回首页位置"）；提升回来的专辑退出时残留为 null ⇒ 封面整段不飞、只有
         // 字飞（V2-4）。现查：本层登记过起点矩形才武装封面飞行，没有就不飞封面
         // （页面淡出已足够交代）。
-        // 2026-12-07 报障：提升返回（歌手页→专辑页把专辑抬回前台）**不飞封面** ——
-        // 这一层退场后露出的就是专辑页自己的封面；再叠一张从歌手写真矩形起飞的飞行体，
-        // 用户看到的就是"专辑封面以大尺寸闪一下再缩回"。0x0 的文件里这段此前只靠
-        // detailPromoteBehind 拦手动层，统一飞行层没拦。歌手名（文字飞行）不受影响。
-        flySrc = if (vm.detailPromoteBehind) null else
-            (vm.flightSrcRects[closing.flightKey] ?: vm.flightEntryRects[closing.flightKey])
-                ?.let { r ->
-                    val o = hostOriginRoot
-                    androidx.compose.ui.geometry.Rect(
-                        r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
-                    )
-                }
-        // 提升返回的方向不需要任何"目标封面"：清掉上一程（专辑→歌手）留下的写真矩形，
-        // 否则统一飞行层会拿它当落点（实测 dst=0,0,720,640，正是歌手写真区）。
+        // 2026-12-10 用户要求：歌手页→专辑的**提升返回**封面也要落回歌手页的专辑卡
+        // （此前只飞名字）。起点 = 专辑页封面最后一次实测矩形（tgtCover/flyDst，
+        // 专辑页在前台时由 onCoverAnchor 写入）；终点 = 歌手页专辑卡常驻登记的矩形。
+        // 2026-12-07 的旧病灶仍要防：写真矩形 0,0,720,640 曾泄漏成起点 → 封面整屏
+        // 闪一下。封面宽不可能接近整屏（实测 480 vs 720），按此丢弃可疑矩形。
+        flySrc = (vm.flightSrcRects[closing.flightKey] ?: vm.flightEntryRects[closing.flightKey])
+            ?.let { r ->
+                val o = hostOriginRoot
+                androidx.compose.ui.geometry.Rect(
+                    r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
+                )
+            }
         if (vm.detailPromoteBehind) {
-            tgtCover = null
-            flyDst = null
+            val dst = flyDst
+            if (dst == null || dst.width >= rootView.width * 0.9f) {
+                tgtCover = null
+                flyDst = null
+                flySrc = null
+            }
         }
         vm.flightExitFrom = flyDst
         vm.flightExitTo = flySrc

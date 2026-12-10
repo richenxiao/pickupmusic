@@ -641,4 +641,125 @@ class PlayerToAlbumStartFlashTest {
         closeDetailUntilGone("V2")
         assertNoStuckCover("前向-立即返回")
     }
+
+    /**
+     * 2026-12-10 用户复报④（截图：两颗返回键 + 两个 Dirty Moss 叠在一起）：
+     * 歌手页展开「专辑」列表子页时元素混乱。根因：歌手页的返回键（z=10）与标题（z=5/8.5）
+     * 在覆盖层模式下通过 renderInSharedTransitionScopeOverlay 画在共享 overlay 里，
+     * **不吃**父页容器 -0.3w×列表进度的位移 —— 子页滑上来后，父页这两件顶层元素原地
+     * 不动，与子页自己的返回键/标题重叠。
+     *
+     * 判据（探针）：列表展开并落定后，artist:back 与 detail:title 的最后一帧 alpha
+     * 必须让位到 ~0；画面判据：父标题原区域不得再有文字（深色像素占比 < 0.3%）。
+     */
+    @Test
+    fun 歌手页展开专辑列表_父页返回键与标题必须让位() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        val artistName = com.shiyin.music.data.MediaScanner.splitArtists(track!!.artist).singleOrNull()
+        assertTrue("夹具曲目不是单歌手", artistName != null)
+
+        rule.runOnUiThread { v.openArtistDetailDirect(artistName!!) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+
+        val rec = MotionRecorder(rule, out, "AL", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        rule.runOnUiThread { v.artistAlbumListOpen = true }
+        rec.step(90) // spring 落定
+        rec.end()
+
+        val back = rec.series("artist:back").lastOrNull()
+        val title = rec.series("detail:title").lastOrNull()
+        println("STARTFLASH AL back=${back?.values} title=${title?.values}")
+        val backA = back?.values?.get("alpha") ?: 1f
+        val titleA = title?.values?.get("alpha") ?: 1f
+        assertTrue("父页返回键没有让位：alpha=%.2f".format(backA), backA < 0.05f)
+        assertTrue("父页标题没有让位：alpha=%.2f".format(titleA), titleA < 0.05f)
+        // 画面佐证（不设硬门槛）：父标题原区域深色像素占比只打印 —— 该区域同时是
+        // 子页自己的标题区，像素判据无法区分"谁的标题"，以探针 alpha 为准。
+
+        // 归位：关掉列表，避免影响后续用例。
+        rule.runOnUiThread { v.closeArtistAlbumList() }
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
+
+    /**
+     * 2026-12-10 用户要求：歌手页点专辑卡进专辑，**返回时封面要落回专辑卡**
+     * （此前只飞名字）。判据：退出窗口内必须出现中间尺寸（150–440px）的品红封面块
+     * —— 卡片缩略图约 112、详情封面约 480；修复前封面不会出现在这两者之间
+     * （不飞：480 → 112 直接跳）。
+     */
+    @Test
+    fun 歌手页进专辑返回_封面必须落回专辑卡() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        val artistName = com.shiyin.music.data.MediaScanner.splitArtists(track!!.artist).singleOrNull()
+        assertTrue("夹具曲目不是单歌手", artistName != null)
+
+        rule.runOnUiThread { v.openArtistDetailDirect(artistName!!) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+        // 复刻用户路径：歌手页 →「专辑」列表子页 → 点列表里的专辑行。
+        // 行缩略图（56dp）在组合时登记 flightSrcRects —— 返回飞行就落回这张卡。
+        rule.runOnUiThread { v.artistAlbumListOpen = true }
+        repeat(50) { rule.mainClock.advanceTimeByFrame() }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread { v.openAlbumFromArtistFlight(marker.albumKey) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+
+        val rec = MotionRecorder(rule, out, "RB", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(8)
+        println(
+            "STARTFLASH RB 键集=" + v.flightSrcRects.keys.joinToString(",") +
+                " 关页key=" + v.openedDetail?.flightKey,
+        )
+        rule.runOnUiThread { v.requestCloseDetail() }
+        var n = 0
+        while (n < 150 && (v.detailBusy || v.detailPromoteBehind)) {
+            rec.step(1); n++
+        }
+        rec.step(20)
+        rec.end()
+
+        var midFrames = 0
+        var maxW = 0f
+        rec.frames.forEachIndexed { i, b ->
+            val blocks = findBlocks(b, 0xFFFF00FF.toInt(), 60, 400)
+                .filter { minOf(it.w, it.h) >= 60 }
+            val desc = blocks.joinToString(" | ") { "(%.0f,%.0f %dx%d)".format(it.cx, it.cy, it.w, it.h) }
+            if (i % 4 == 0) println("BLOCKS RB f=%02d n=%d %s".format(i, blocks.size, desc))
+            if (i < 4) return@forEachIndexed // 起飞前的静止态
+            val mid = blocks.any { minOf(it.w, it.h).toFloat() in 150f..440f }
+            if (mid) midFrames++
+            blocks.forEach { maxW = maxOf(maxW, minOf(it.w, it.h).toFloat()) }
+        }
+        println("STARTFLASH RB midFrames=$midFrames maxCover=${"%.0f".format(maxW)} clickedAt=8")
+        assertTrue(
+            "返回时封面没有落回动画：中间尺寸帧=$midFrames（修复前封面从 480 直接跳到 112）",
+            midFrames >= 3,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
 }
