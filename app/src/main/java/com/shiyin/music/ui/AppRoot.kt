@@ -4222,7 +4222,7 @@ private fun DetailOverlayHost(
         // 2026-12-10 用户拍板：歌手页 ↔ 专辑**只飞封面，不飞名字**。元素开关统一由
         // DetailFlightPolicy 判定（进入/退出同源，不再各自散写）。专辑页真实标题
         // 与普通页面一样随布局直接出现。
-        val fliesTitle = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(open.flightKey)
+        val fliesTitle = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(open.flightKey, exiting = false)
         // 详情端两行字**从第一次组合就**进入"由飞行层承载"状态：隐藏真实标题的
         // 前缀、由飞行体画它。原先这条在 LaunchedEffect(open) 里置位，点击帧的
         // 真实标题还是 alpha=1（实测第 6 帧 alpha=1、第 7 帧才 0）—— 观感就是
@@ -4675,7 +4675,7 @@ private fun DetailOverlayHost(
         vm.flightExitFrom = flyDst
         vm.flightExitTo = flySrc
         // 元素开关统一由 DetailFlightPolicy 判定（与进入同源）。
-        val fliesTitle = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(closing.flightKey)
+        val fliesTitle = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(closing.flightKey, exiting = true)
         // 不飞标题的退出一律从起飞帧就隐藏真实标题：否则淡出期间两层页面的文字
         // 交叉叠着淡（用户复报⑥："退出过程中专辑的名字会闪"）。
         detailSideTextHidden = com.shiyin.music.ui.DetailFlightPolicy.hideDetailTitleOnExit(
@@ -4900,7 +4900,7 @@ private fun DetailOverlayHost(
             // 而源行真实名字按策略保持可见 —— 同一串字被画两遍（FlyDebug 实测：
             // EXITFLAGS showTitleFlyer=false 之后 0.14s 起 TEXTFLYER entering=false
             // 连续组合十余帧）。策略必须与组合期同源，这里一并过闸。
-            val fliesTitleExit = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(exitingRef.flightKey)
+            val fliesTitleExit = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(exitingRef.flightKey, exiting = true)
             if (fliesTitleExit && vm.titleAnchorOf(exitingRef.flightKey) != null &&
                 tgtTitle?.let { it.width > 0f && it.height > 0f } == true
             ) showTitleFlyer = true

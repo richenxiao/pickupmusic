@@ -3157,7 +3157,14 @@ internal fun ArtistDetail(
             if (overlay == null) showAllAlbums = false else vm.closeArtistAlbumList()
         }
     }
-    val albumListProgress = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // 初始值按**真实开合状态**给（不是恒 0）：提升换手（歌手页→专辑退场、专辑栏开着）
+    // 时新实例首帧就得是 1 —— 恒 0 的话那几帧里下面三处「专辑栏打开期间不许上 overlay」
+    // 的门控全部失效，hoisted 的歌手名/操作栏会盖在专辑栏上闪出来（用户：
+    // "歌手页的名字和操作按钮还是会在落地后漏出来"）。接线后 listProgress 的
+    // LaunchedEffect 会立刻再推一次同值，无跳变。
+    val albumListProgress = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableFloatStateOf(if (albumListVisible) 1f else 0f)
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         BoxWithConstraints(
             Modifier.fillMaxSize()
