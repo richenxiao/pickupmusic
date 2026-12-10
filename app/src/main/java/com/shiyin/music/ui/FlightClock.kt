@@ -100,7 +100,10 @@ object Flight {
      * 从 LEAD_F 播到 1。**按帧时间差推进**，不用 Animatable 的时间线：
      * Animatable 在起播后第一帧给的 playTime 是 0（值原地不动），实测让所有元素
      * 白等一帧（D2 点击到起飞多 1 帧、D3 文字/封面都晚一帧）。逐帧累加没有这一帧。
-     * [scale] = 系统动画缩放（MotionDurationScale 的等价物），0 时立刻落定。
+     * [scale] = 系统动画缩放（MotionDurationScale 的等价物）：它是"时长倍数"，
+     * 10 = 慢 10 倍，所以每帧推进量要**除以**它（2026-12-10 修正：旧实现乘以它，
+     * 系统里所有 Compose 动画慢 10 倍时飞行反而快 10 倍 —— 封面 3 帧就落位，
+     * 观感是"封面瞬间蹦到目标页"）。0 时立刻落定。
      */
     suspend fun play(flightKey: String?, exiting: Boolean, scale: Float = 1f) {
         arm(flightKey, exiting)
@@ -110,6 +113,7 @@ object Flight {
             runningState = false
             return
         }
+        val slow = scale.coerceAtLeast(0.01f)
         var last = -1L
         while (rawT < 1f) {
             val now = androidx.compose.runtime.withFrameNanos { it }
@@ -120,7 +124,7 @@ object Flight {
             // 起播首帧的帧间隔按 60Hz 推定（与 LEAD_F 同一假设）。
             if (last < 0) last = now - (FRAME_MS * 1_000_000f).toLong()
             if (now > last) {
-                rawT = (rawT + (now - last) / 1_000_000f * scale / Motion.FlightMs)
+                rawT = (rawT + (now - last) / 1_000_000f / slow / Motion.FlightMs)
                     .coerceIn(0f, 1f)
             }
             last = now
@@ -133,6 +137,27 @@ object Flight {
         key = null
         rawT = 1f
         runningState = false
+    }
+
+    /**
+     * [play] 的**纯函数**内核：同样的加帧/推进规则，不发帧、不写 Compose 状态。
+     * JVM 单测（FlightDurationTest）用它锁住"scale 是时长倍数（越大越慢）"的语义 ——
+     * 2026-12-10 旧实现写反（乘以 scale ⇒ 10× 时快 10 倍）导致封面 3 帧落位。
+     */
+    internal class FlightProgress(scale: Float) {
+        private val slow = if (scale <= 0f) 0f else scale.coerceAtLeast(0.01f)
+        var rawT: Float = if (slow == 0f) 1f else LEAD_F
+            private set
+
+        /** 推进一帧（[frameNanos] = 帧间隔纳秒）；返回是否仍未落定。 */
+        fun advance(frameNanos: Long): Boolean {
+            if (slow == 0f || rawT >= 1f) {
+                rawT = 1f
+                return false
+            }
+            rawT = (rawT + frameNanos / 1_000_000f / slow / Motion.FlightMs).coerceIn(0f, 1f)
+            return rawT < 1f
+        }
     }
 
     /** 统一时钟驱动的 bounds 动画规格（给需要条件分支的调用点直接用）。 */
