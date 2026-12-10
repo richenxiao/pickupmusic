@@ -395,7 +395,7 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
 
     private fun encodeArtistImageBias(m: Map<String, Float>): String {
         val sep = BIAS_SEP_CODE.toChar().toString()
-        val pair = charArrayOf((BIAS_SEP_CODE + 16).toChar()) // U+0011：name 与数值之间
+        val pair = (BIAS_SEP_CODE + 16).toChar() // U+0011：name 与数值之间
         return m.filter { (k, v) -> k.isNotEmpty() && v in 0f..1f }
             .entries.joinToString(sep) { (k, v) -> "$k$pair${formatBias(v)}" }
     }

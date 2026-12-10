@@ -3043,6 +3043,17 @@ internal fun ArtistDetail(
 ) {
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
+    // 2026-12-10 定位"退出落地后歌手名/操作栏漏出"：记录每次歌手页**实例**的诞生，
+    // 配合 EXITFLAGS/PROMOTE 日志可判断落地换手是否发生了重建、参数是否异常。
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.shiyin.music.ui.Diag.d(
+            "FlyDebug",
+            "ArtistDetail COMPOSE name=$name overlay=${overlay != null} " +
+                "pageActive=${overlay?.pageActive} hoist=${overlay?.hoist} " +
+                "restore=$restoreSnapshot listOpen=${vm.artistAlbumListOpen} " +
+                "snap=${vm.artistUiState(name)?.let { "${it.firstVisibleIndex}/${it.firstVisibleOffset}" }}",
+        )
+    }
     val artistTracks = vm.artistsMap()[name]
     if (artistTracks == null) {
         androidx.compose.runtime.LaunchedEffect(name) {
@@ -3097,6 +3108,21 @@ internal fun ArtistDetail(
             if (!vm.playerOpen) {
                 savedScrollIndex = i
                 savedScrollOffset = o
+                // 2026-12-10 定位（FlyDebug：退出落地换手时歌手页被销毁重建）：新实例
+                // 在组合期读 vm.artistUiState(name) 恢复滚动，而快照此前只在页面
+                // onDispose 时写 —— 销毁（读在前）与写回（dispose 在后）同帧赛跑，
+                // 新实例常读到旧快照（0/0）⇒ 先以"顶部展开态"画一帧：大歌手名和
+                // 操作栏以展开位漏在正在恢复滚动的列表上。这里让当前页滚动时就持续
+                // 写快照，落地重建读到的永远是离开时那一眼。
+                if (overlay != null) {
+                    vm.saveArtistUiState(
+                        name,
+                        com.shiyin.music.ui.ArtistUiState(
+                            showAllAlbums, songCap,
+                            listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -4110,7 +4136,8 @@ private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
             )
         },
     )
-    // 2026-12: 上下框选页（全屏 Dialog）。确认/取消只回选择写真弹窗，不关它。
+    // 2026-12: 上下框选页（全屏 Dialog）。取消只回选择写真弹窗；确认保存后
+    // 连选择写真弹窗一起关掉，直接回到歌手页看效果（用户："方便看更改情况"）。
     val cropUrl = vm.artistImage(name)
     if (cropOpen && cropUrl.isNotBlank()) {
         ArtistPhotoCropDialog(
@@ -4120,6 +4147,7 @@ private fun ArtistPhotoPickerDialog(vm: MainViewModel, name: String) {
             onConfirm = { bias ->
                 vm.setArtistImageBias(name, bias, preferOverrideUrl = cropUrl)
                 cropOpen = false
+                vm.artistPhotoPickerFor = null
             },
         )
     }
@@ -4142,7 +4170,9 @@ private fun ArtistPhotoCropDialog(
     val screenW = with(LocalDensity.current) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     // 框与歌手页写真栏位的宽高比完全一致（见 [artistImageSrcRect]）。
     val viewAspect = if (screenW > 0f) screenW / with(LocalDensity.current) { artistHeroH.toPx() } else 1f
-    var bias by remember(initialBias) { mutableFloatStateOf(initialBias.coerceIn(0f, 1f)) }
+    var bias by remember { mutableFloatStateOf(initialBias.coerceIn(0f, 1f)) }
+    // 用户本次是否动过——动过之后图解码完成也不重置，防止把已拖好的位置弹回。
+    var userMoved by remember { mutableStateOf(false) }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(
@@ -4157,11 +4187,19 @@ private fun ArtistPhotoCropDialog(
                         // 图还没解码出来（极短窗口）：不显示任何文字，只有底色。
                         Box(Modifier.fillMaxSize())
                     } else {
+                        // 图就绪：只有用户还没动过时才按已保存偏移重算一次（remember 只认
+                        // 图像尺寸/栏位比，不认后来才刷新的 DataStore 值）。
+                        androidx.compose.runtime.LaunchedEffect(bmp) {
+                            if (!userMoved) bias = initialBias.coerceIn(0f, 1f)
+                        }
                         ArtistPhotoCropContent(
                             bmp = bmp,
                             bias = bias,
                             viewAspect = viewAspect,
-                            onChange = { d -> bias = (bias + d).coerceIn(0f, artistImageBiasMax(bmp.width, bmp.height, viewAspect)) },
+                            onChange = { d ->
+                                userMoved = true
+                                bias = (bias + d).coerceIn(0f, artistImageBiasMax(bmp.width, bmp.height, viewAspect))
+                            },
                         )
                     }
                 }
@@ -4208,7 +4246,10 @@ private fun ArtistPhotoCropContent(
         val winH = winW / viewAspect
         val maxShift = (imgH - winH).coerceAtLeast(0f)
         val shift = maxShift * bias.coerceIn(0f, 1f)
-        Box(
+        // 交互口径（2026-12 用户："向上拉结果范围往下跑"）：**图固定、亮框随手走**。
+        // 手指上移（dy<0）= 框往上 = bias 减小；框的移动范围被夹死在
+        // [0, imgH-winH]，本来就出不了图片边界，不会出现"拖出图片"。
+        BoxWithConstraints(
             Modifier
                 .size(with(LocalDensity.current) { imgW.toDp() }, with(LocalDensity.current) { imgH.toDp() })
                 .pointerInput(Unit) {
@@ -4216,13 +4257,11 @@ private fun ArtistPhotoCropContent(
                         onDragStart = {},
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            // 上移 = 框窗口向图顶走 = bias 减小。
-                            if (maxShift > 0f) onChange(-dragAmount.y / maxShift)
+                            if (maxShift > 0f) onChange(dragAmount.y / maxShift)
                         },
                     )
                 },
         ) {
-            // 整图（框外压暗由遮罩层负责）。
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 drawImage(
                     image = bmp,
@@ -4234,7 +4273,7 @@ private fun ArtistPhotoCropContent(
                         size.height.toInt().coerceAtLeast(1),
                     ),
                 )
-                // 框外半透明深色遮罩：四块矩形拼成。
+                // 框外半透明深色遮罩：上下两块矩形拼成。
                 val winTop = shift
                 val winBottom = shift + winH
                 val dark = Color.Black.copy(alpha = 0.62f)
