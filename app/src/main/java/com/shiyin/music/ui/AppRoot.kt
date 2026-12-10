@@ -4438,12 +4438,24 @@ private fun DetailOverlayHost(
             vm.playerReverseScrollTop = false
             vm.playerCoverHidden = true
             vm.detailCoverHiddenByPlayer = false
+            playerCoverFlight?.active = false
             vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
         }
         manualBmp = bmp
         manualActive = true
         manualStart = false
+        // 2026-12-10 用户复报：专辑页开着时展开播放页、再点封面回专辑，仍闪一下奶白。
+        // 这条反向分支之前没有共享飞行状态：sheet 封面与详情封面在同一帧被同时藏掉，
+        // 而飞行体只在 sheet **下面**的宿主层画 ⇒ 中间几帧封面位只剩 sheet 奶油底
+        // （逐帧实测 cover 占比 0.018、cream 0.951）。这里与正向同一口径交给播放页层。
+        playerCoverFlight?.bmp = bmp
+        playerCoverFlight?.tgt = tgt
+        playerCoverFlight?.e0 = 0f
+        playerCoverFlight?.active = true
+        // 先让共享层组合画出 p=0 的第一帧（与 sheet 封面逐像素重叠），下一帧才藏封面。
+        // 同一个状态写入里同时"藏封面"会早一帧：sheet 封面是绘制期读旗标（立即消失），
+        // 共享层需要一次重组才出现 ⇒ 中间仍空一帧（逐帧实测 f8 cream=0.951）。
         androidx.compose.runtime.withFrameNanos { }
         vm.playerCoverHidden = true
         vm.detailCoverHiddenByPlayer = true

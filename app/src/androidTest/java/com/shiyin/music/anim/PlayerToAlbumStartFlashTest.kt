@@ -264,4 +264,75 @@ class PlayerToAlbumStartFlashTest {
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
     }
+
+    /**
+     * 用户复报路径：先打开专辑页（如点专辑里的歌播放）→ 展开播放页 → 再点封面进专辑页。
+     * 这时专辑详情**已经开着**，点封面走"反向飞回已开详情"分支（playerReturnToExistingDetail）。
+     * 这条分支之前没改：飞行体仍画在详情宿主里（位于播放页之下），sheet 封面先藏，
+     * 飞行体被 sheet 盖住 —— 封面位会空一帧奶白。
+     */
+    @Test
+    fun 播放页反向飞回已开专辑_过渡一开始封面位不得空() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        track!!
+
+        // 1) 音乐库 → 专辑页（保持打开），播放其中一首并展开播放页。
+        rule.runOnUiThread {
+            v.libChip = "albums"; v.tab = com.shiyin.music.Tab.Library
+            v.openLibraryAlbumDetail(
+                marker.albumKey,
+                com.shiyin.music.ui.libFlightKey("album:${marker.albumKey}"),
+            )
+        }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread { v.play(track.id); v.playerOpen = true }
+        val rec = MotionRecorder(rule, out, "RV", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        var w = 0
+        while (w < 300 && v.playerCoverRectScreen == null) {
+            rec.step(1); w++
+        }
+        rec.step(6)
+        val clickFrame = rec.frames.size
+        val base = stat(clickFrame - 1, rec.frames[clickFrame - 1])
+        println(
+            "STARTFLASH RV baseline cream=%.3f magenta=%.3f opened=${v.openedDetail?.flightKey}".format(
+                base.creamR, base.magentaR,
+            ),
+        )
+
+        rule.runOnUiThread { v.startPlayerCoverFlight(track.id, marker.albumKey) }
+        var n = 0
+        while (n < 120 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f ||
+                v.playerReturnToExistingDetail)
+        ) {
+            rec.step(1); n++
+        }
+        rec.step(10)
+        rec.end()
+
+        val rows = rec.frames.mapIndexed { i, b -> stat(i, b) }
+        rows.forEach { dumpSimple("RV", it, it.f in clickFrame..(clickFrame + 10)) }
+        val window = rows.filter { it.f in clickFrame..(clickFrame + 10) }
+        val maxCream = window.maxOf { it.creamR }
+        val minMagenta = window.minOf { it.magentaR }
+        println("STARTFLASH RV 点击帧=$clickFrame maxCream=%.3f minMagenta=%.3f".format(maxCream, minMagenta))
+        assertTrue(
+            "反向飞回已开专辑：点击后 10 帧内封面丢失（min magenta=%.3f），奶油 %.1f%%".format(
+                minMagenta, maxCream * 100,
+            ),
+            minMagenta > 0.01f || maxCream < 0.90f,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
 }
