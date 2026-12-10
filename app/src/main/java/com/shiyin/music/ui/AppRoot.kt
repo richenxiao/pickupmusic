@@ -300,6 +300,9 @@ fun AppRoot(vm: MainViewModel) {
         val playerMiniTransition = remember {
             PlayerMiniTransition(androidx.compose.animation.core.Animatable(1f))
         }
+        // 播放页 ↔ 详情的封面飞行状态：详情宿主写、播放页层读（在 sheet 内容之上重画一份，
+        // 消除「点封面后一进过渡闪一下奶白」，见 PlayerCoverFlightState 注释）。
+        val playerCoverFlight = remember { com.shiyin.music.ui.PlayerCoverFlightState() }
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
@@ -532,7 +535,7 @@ fun AppRoot(vm: MainViewModel) {
                                 translationX = (idxOf(detailTab) - pagerOffset.floatValue) * size.width
                             },
                         ) {
-                            DetailOverlayHost(vm, sharedScope, detailTab)
+                            DetailOverlayHost(vm, sharedScope, detailTab, playerCoverFlight = playerCoverFlight)
                         }
                     }
                     }   // ← inner Box（SharedTransitionLayout 的内容根）
@@ -591,7 +594,7 @@ fun AppRoot(vm: MainViewModel) {
             // 满整窗绘制；舞台的视口/底栏占位不随 playerOpen 变化，展开/收起时歌手页不再抖。
             Box(Modifier.fillMaxSize().zIndex(20f)) {
                 if (vm.playerOpen) {
-                    PlayerMiniOverlay(vm, playerMiniTransition)
+                    PlayerMiniOverlay(vm, playerMiniTransition, flight = playerCoverFlight)
                     ToastHost(vm)
                 }
                 if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
@@ -4047,6 +4050,7 @@ private fun DetailOverlayHost(
     sharedScope: androidx.compose.animation.SharedTransitionScope,
     tab: com.shiyin.music.Tab,
     pageActive: Boolean = true,
+    playerCoverFlight: com.shiyin.music.ui.PlayerCoverFlightState? = null,
 ) {
     // 2026-11-19 掉帧取证计数器（仅 debug）：宿主每组合一次 +1，供 FlightRecompCountTest 读数。
     if (com.shiyin.music.BuildConfig.DEBUG) com.shiyin.music.perf.PerfCount.hostComps++
@@ -4308,6 +4312,7 @@ private fun DetailOverlayHost(
                 manualActive = false
                 manualStart = false
                 manualBmp = null
+                playerCoverFlight?.active = false
             }
             // 无起点退出由整层淡出接管，这里不要单独隐藏封面。
             return@LaunchedEffect
@@ -4322,6 +4327,9 @@ private fun DetailOverlayHost(
         manualBmp = null
         manualActive = false
         manualStart = false
+        playerCoverFlight?.active = false
+        playerCoverFlight?.bmp = null
+        playerCoverFlight?.tgt = null
         val track = ref.coverTrackId?.let { vm.trackById(it) }
         if (track != null) {
             manualBmp = com.shiyin.music.ui.components.ArtCache.getCachedAnySize(track)
@@ -4351,12 +4359,27 @@ private fun DetailOverlayHost(
         // 先把飞行层放在起点；等一帧让它在主窗口就位，再同帧隐藏 sheet 封面并立即起飞。
         manualActive = true
         vm.detailManualFlyerKey = ref.flightKey
+        // 与播放页层共享：从武装这一刻起，由播放页层在 sheet 内容之上画同一张封面。
+        // t 尚未就绪前 tgt 为 null，飞行层按源矩形原地绘制（与 sheet 封面逐像素重合，
+        // 视觉无变化）；e0 用武装这一刻的时钟，之后泛化插值保持连续。
+        // 覆盖端在 sheet 之上 = 点封面后封面永不停帧（原来 sheet 先藏封面、飞行体却在
+        // sheet 之下，中间几帧只剩奶油底，即用户报的「一进过渡就闪一下奶白」）。
+        val e0AtArm = if (com.shiyin.music.ui.Flight.key == ref.flightKey) {
+            com.shiyin.music.ui.Flight.eased
+        } else {
+            0f
+        }
+        playerCoverFlight?.bmp = manualBmp
+        playerCoverFlight?.tgt = null
+        playerCoverFlight?.e0 = e0AtArm
+        playerCoverFlight?.active = true
         kotlinx.coroutines.withTimeoutOrNull(800L) {
             androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
         }
         if (tgtCover == null) {
             com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect FALLBACK tgtCover timeout")
             manualActive = false
+            playerCoverFlight?.active = false
             manualLandedRef = ref
             vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
@@ -4373,6 +4396,13 @@ private fun DetailOverlayHost(
         manualE0 = com.shiyin.music.ui.Flight.eased
         manualStart = true
         com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect START progress=${manualProgress} e0=$manualE0")
+        // 与播放页层共享本次前向飞行（见 PlayerCoverFlightState）：playerCoverHidden 置位
+        // 之后 sheet 的大封面被藏掉，播放页层用同一份源矩形/目标矩形/位图/时钟在 sheet
+        // 内容之上重画，封面位不再出现"只有奶白底"的几帧。
+        playerCoverFlight?.active = true
+        playerCoverFlight?.bmp = manualBmp
+        playerCoverFlight?.tgt = tgtCover
+        playerCoverFlight?.e0 = e0AtArm
     }
 
     // 专辑页→播放页→再点封面：详情已经开着，直接把 sheet 封面飞回详情封面。
@@ -4469,6 +4499,7 @@ private fun DetailOverlayHost(
             com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect LAND shown=${shown?.flightKey} refEq=${manualLandedRef === shown} reverse=${vm.playerReturnToExistingDetail} artistReturn=${vm.artistReturnFlight}")
             manualActive = false
             manualStart = false
+            playerCoverFlight?.active = false
             if (vm.artistReturnFlight) {
                 vm.artistReturnFlight = false
                 manualReversed = false
@@ -5856,6 +5887,10 @@ private fun DetailOverlayHost(
         }
         // P1：播放页跨窗口封面飞行层（唯一飞行来源；详情封面此时隐藏）。
         val srcRect = vm.playerCoverRectScreen
+        // 前向入口是播放页：宿主在 sheet 之下，不必重复绘制（播放页层用共享状态画）。
+        // 反向/提升返回路径（播放页已关）仍由本层负责。
+        val forwardToPlayer = current.manualCover && open != null
+        val drawManual = manualActive && !forwardToPlayer
         val manualTrack = vm.playerCoverTrackId?.let { vm.trackById(it) }
             ?: shown?.coverTrackId?.let { vm.trackById(it) }
         val manualPalette = manualTrack?.let { com.shiyin.music.ui.components.coverPalette(it.paletteIndex) }
@@ -5865,7 +5900,7 @@ private fun DetailOverlayHost(
             hasSourceRect = srcRect != null,
             hasTargetRect = tgtCover != null,
         )
-        if (manualActive && manualPlan.canFly && srcRect != null && tgtCover != null) {
+        if (drawManual && manualPlan.canFly && srcRect != null && tgtCover != null) {
             val bmp = manualBmp
             val manualPlaceholder = manualPalette
             val manualLetter = manualTrack?.initial.orEmpty()
@@ -5886,13 +5921,14 @@ private fun DetailOverlayHost(
                     ),
                 )
             }
+            // 反向/提升返回：宿主仍在原层级（SharedTransitionLayout overlay，z=7），行为不变。
             Box(
                 with(sharedScope) {
                     Modifier.fillMaxSize().renderInSharedTransitionScopeOverlay(
                         zIndexInOverlay = 7f,
                         renderInOverlay = { true },
                     )
-                }
+                },
             ) {
                 Canvas(Modifier.fillMaxSize()) {
                     // 2026-12-07 探针：这层（播放页封面交接）在**任何**帧里画过没有。

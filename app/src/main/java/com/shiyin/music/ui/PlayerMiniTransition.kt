@@ -474,6 +474,7 @@ private fun BoxScope.PlayerTextFlyer(
 fun PlayerMiniOverlay(
     vm: MainViewModel,
     transition: PlayerMiniTransition,
+    flight: com.shiyin.music.ui.PlayerCoverFlightState? = null,
 ) {
     val scope2 = rememberCoroutineScope()
     val slide = transition.slide
@@ -713,6 +714,15 @@ fun PlayerMiniOverlay(
                 )
             }
             // ToastHost 由 AppRoot 根级单独叠加（保持它原有私有实现不外泄）。
+        }
+
+        // 2026-12-09 用户：播放页点封面进专辑，「过渡动画一开始就闪一下奶白」。
+        // 共享的封面飞行体画在**这一层**（sheet 内容之上），sheet 自身淡出照原样进行。
+        // 这样封面位不会出现「大封面已藏、飞行体还藏在 sheet 之下」的空白帧。
+        // 以 flight.active 为闸门（而不是 sheetFade）：sheet 内容在飞行前半段就淡到 0，
+        // 但窗口要留到封面落定（Flight.t=1）才关 —— 这期间必须继续由本层画封面。
+        if (flight?.active == true) {
+            PlayerCoverFlightLayer(vm, flight)
         }
     }
 }
