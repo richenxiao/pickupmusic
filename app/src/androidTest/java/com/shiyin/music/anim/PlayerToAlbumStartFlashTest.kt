@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.shiyin.music.MainActivity
 import com.shiyin.music.MainViewModel
+
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -82,12 +83,81 @@ class PlayerToAlbumStartFlashTest {
         return Fr(f, cream, magenta, total)
     }
 
+    private fun dumpBlocks(tag: String, f: Int, b: Bitmap, clickFrame: Int) {
+        val blocks = findBlocks(b, 0xFFFF00FF.toInt(), 60, 400)
+        val desc = if (blocks.isEmpty()) "none" else blocks.joinToString(" | ") {
+            "(%.0f,%.0f %dx%d)".format(it.cx, it.cy, it.w, it.h)
+        }
+        println(
+            "BLOCKS %s f=%02d n=%d %s%s".format(
+                tag, f, blocks.size, desc, if (f == clickFrame) "  <<<点击" else "",
+            ),
+        )
+    }
+
     private fun dumpSimple(tag: String, r: Fr, mark: Boolean) {
         println(
             "STARTFLASH %s f=%02d cream=%.3f magenta=%.3f%s".format(
                 tag, r.f, r.creamR, r.magentaR, if (mark) "  <<<" else "",
             ),
         )
+    }
+
+    /**
+     * 用户复报：闪白没了，但封面"掉落"到专辑页时，专辑页静态封面提前渲染（双封面/鬼影）。
+     * 判据：飞行期间同一帧出现 **两块** 大封面色块 = 目标页静态封面提前露出。
+     * 大封面 = min(w,h) ≥ 250px；底栏 614×36 那种细条不算。
+     */
+    @Test
+    fun 飞行期间不得同时出现飞行封面与专辑静态封面() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        track!!
+
+        rule.runOnUiThread {
+            v.libChip = "albums"; v.tab = com.shiyin.music.Tab.Library
+            v.play(track.id); v.playerOpen = true
+        }
+        val rec = MotionRecorder(rule, out, "DB", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        var w = 0
+        while (w < 300 && v.playerCoverRectScreen == null) {
+            rec.step(1); w++
+        }
+        rec.step(6)
+        val clickFrame = rec.frames.size
+        rule.runOnUiThread { v.startPlayerCoverFlight(track.id, marker.albumKey) }
+        var n = 0
+        // 400 帧预算：10× 系统动画缩放下飞行约 310 帧，120 不够看完整段。
+        while (n < 400 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f)) {
+            rec.step(1); n++
+        }
+        rec.step(12)
+        rec.end()
+        rec.frames.forEachIndexed { i, b -> dumpBlocks("DB", i, b, clickFrame) }
+        val probe = rec.series("player:sharedFlight").filter { it.frame >= clickFrame - 2 }
+        probe.forEach { println("SHARED f=%02d %s".format(it.frame, it.values)) }
+        // 断言：点击后到落定前，任何一帧的**大封面块**都不得超过 1 块。
+        var maxLarge = 0
+        var maxLargeFrame = -1
+        rec.frames.forEachIndexed { i, b ->
+            if (i < clickFrame) return@forEachIndexed
+            val large = findBlocks(b, 0xFFFF00FF.toInt(), 60, 400)
+                .count { minOf(it.w, it.h) >= 250 }
+            if (large > maxLarge) { maxLarge = large; maxLargeFrame = i }
+        }
+        assertTrue(
+            "飞行期间出现双封面：f=$maxLargeFrame 有 $maxLarge 块大封面" +
+                "（专辑静态封面提前露出，用户复报的\"鬼影\"）",
+            maxLarge <= 1,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
     }
 
     @Test
