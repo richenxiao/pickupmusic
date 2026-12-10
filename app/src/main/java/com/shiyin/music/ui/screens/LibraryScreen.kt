@@ -3221,7 +3221,8 @@ internal fun ArtistDetail(
                     if (overlay != null && heroZ > 0f) with(requireNotNull(sharedScope)) {
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = heroZ,
-                            renderInOverlay = { overlay.visible },
+                            // 专辑列表子页打开期间父页写真也不许上 overlay（独立页面语义）。
+                            renderInOverlay = { overlay.visible && albumListProgress.floatValue < 0.02f },
                         )
                     } else Modifier
                 )
@@ -3461,7 +3462,14 @@ internal fun ArtistDetail(
                         // 写真在共享 overlay 里（静止态也在），控制层必须始终更高。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching },
+                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching &&
+                                // 2026-12-10 用户复报⑤（截图：专辑列表页中间飘着 ⋮ 随机 ▶
+                                // 一组按钮 = 歌手页操作栏）：歌手页提到共享 overlay 的元素
+                                // （操作栏/返回键/标题）在"专辑列表子页"打开期间一律不许
+                                // 画在 overlay —— 子页是独立页面，不能沾歌手页任何元素。
+                                // 用动画进度而非布尔：关闭列表时等子页滑走再恢复层级，避免
+                                // 关闭途中父页控件突然压在还在滑出的子页上。
+                                albumListProgress.floatValue < 0.02f },
                         )
                     } else Modifier
                 )
@@ -3508,7 +3516,14 @@ internal fun ArtistDetail(
                     if (overlay != null) with(requireNotNull(sharedScope)) {
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = 10f,
-                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching },
+                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching &&
+                                // 2026-12-10 用户复报⑤（截图：专辑列表页中间飘着 ⋮ 随机 ▶
+                                // 一组按钮 = 歌手页操作栏）：歌手页提到共享 overlay 的元素
+                                // （操作栏/返回键/标题）在"专辑列表子页"打开期间一律不许
+                                // 画在 overlay —— 子页是独立页面，不能沾歌手页任何元素。
+                                // 用动画进度而非布尔：关闭列表时等子页滑走再恢复层级，避免
+                                // 关闭途中父页控件突然压在还在滑出的子页上。
+                                albumListProgress.floatValue < 0.02f },
                         )
                     } else Modifier
                 )
@@ -3590,7 +3605,14 @@ internal fun ArtistDetail(
                         // 短名（titleFly==null）保持原层级，行为不变。
                         Modifier.renderInSharedTransitionScopeOverlay(
                             zIndexInOverlay = if (overlay?.titleFly != null) 8.5f else 5f,
-                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching },
+                            renderInOverlay = { (overlay?.hoist ?: true) && !vm.tabSwitching &&
+                                // 2026-12-10 用户复报⑤（截图：专辑列表页中间飘着 ⋮ 随机 ▶
+                                // 一组按钮 = 歌手页操作栏）：歌手页提到共享 overlay 的元素
+                                // （操作栏/返回键/标题）在"专辑列表子页"打开期间一律不许
+                                // 画在 overlay —— 子页是独立页面，不能沾歌手页任何元素。
+                                // 用动画进度而非布尔：关闭列表时等子页滑走再恢复层级，避免
+                                // 关闭途中父页控件突然压在还在滑出的子页上。
+                                albumListProgress.floatValue < 0.02f },
                         )
                     } else Modifier
                 ),

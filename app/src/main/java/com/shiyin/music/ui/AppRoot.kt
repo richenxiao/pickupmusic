@@ -4219,11 +4219,15 @@ private fun DetailOverlayHost(
         }
         // 目标还没量到之前先按源画：第一帧就从卡片位置开始，不留空洞。
         flyDst = flySrc
+        // 2026-12-10 用户拍板：歌手页 → 专辑**只飞封面，不飞名字**（专辑名飞行观感乱，
+        // 不再花时间打磨）。artist-album-* 的进入/返回都不装标题飞行体，专辑页真实
+        // 标题按普通布局直接出现/随页面消失。
+        val coverOnlyArtistAlbum = open.flightKey.startsWith("artist-album-")
         // 详情端两行字**从第一次组合就**进入"由飞行层承载"状态：隐藏真实标题的
         // 前缀、由飞行体画它。原先这条在 LaunchedEffect(open) 里置位，点击帧的
         // 真实标题还是 alpha=1（实测第 6 帧 alpha=1、第 7 帧才 0）—— 观感就是
         // "标题先出现在终点、再跳回起点飞"（E2）。
-        detailSideTextHidden = !open.manualCover || open.manualNoSheet
+        detailSideTextHidden = (!open.manualCover || open.manualNoSheet) && !coverOnlyArtistAlbum
         flyerEntering = true
         // 清掉上一轮的**终点**锚点（同一帧的布局期会写回本次的真实值）：留着旧专辑的
         // 落点会让本次飞行体第一帧飞向错误位置。清在这里而不是效果里 —— 效果跑在
@@ -4231,12 +4235,12 @@ private fun DetailOverlayHost(
         // 飞行体、第 8 帧才出现）。
         tgtTitle = null
         tgtArtist = null
-        showTitleFlyer = vm.titleAnchorOf(open.flightKey) != null ||
+        showTitleFlyer = !coverOnlyArtistAlbum && (vm.titleAnchorOf(open.flightKey) != null ||
             artistNameOfFlightKey(open.flightKey)?.let { n ->
                 artistSrcRoleOfFlightKey(open.flightKey)?.let { r ->
                     vm.artistNameAnchorEntering(n, r) != null
                 }
-            } == true
+            } == true)
         showArtistFlyer = vm.artistAnchorOf(open.flightKey) != null
         // 源页文字的隐藏**不能**在点击这一帧无条件写：此刻终点锚点刚被清空、飞行体
         // 还没组合出来（tgtTitle==null），源标题一藏，标题行就是一帧空白（浅色主题
@@ -4667,23 +4671,25 @@ private fun DetailOverlayHost(
         }
         vm.flightExitFrom = flyDst
         vm.flightExitTo = flySrc
-        detailSideTextHidden = !closing.manualCover || closing.manualNoSheet
+        // 2026-12-10 用户拍板：歌手页 ↔ 专辑只飞封面，专辑名不参与飞行（进入/退出同一口径）。
+        val coverOnlyArtistAlbum = closing.flightKey.startsWith("artist-album-")
+        detailSideTextHidden = (!closing.manualCover || closing.manualNoSheet) && !coverOnlyArtistAlbum
         exitFlightDone = false
         flyerEntering = false
         // 与进入侧同一个教训：这两个开关若留给 LaunchedEffect 去置位，退出第 1–3 帧
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
-        showTitleFlyer = vm.titleAnchorOf(closing.flightKey) != null ||
+        showTitleFlyer = !coverOnlyArtistAlbum && (vm.titleAnchorOf(closing.flightKey) != null ||
             artistNameOfFlightKey(closing.flightKey)?.let { n ->
                 // 退出：只认当前可见页面上的同名锚点（专辑页优先）。
                 vm.artistNameAnchorExiting(n) != null
-            } == true
+            } == true)
         showArtistFlyer = vm.artistAnchorOf(closing.flightKey) != null
         // 同进入侧：源页文字的隐藏与飞行体组合同帧写入，避免"两边文字同时亮一帧"。
         vm.detailTextHiddenKey = closing.flightKey.takeIf {
             // 封面已滚出详情时只飞封面；源页专辑名不参与过渡，不能藏到落地后刷新。
-            tgtCover == null || (tgtCover!!.width > 0f && tgtCover!!.height > 0f &&
+            !coverOnlyArtistAlbum && (tgtCover == null || (tgtCover!!.width > 0f && tgtCover!!.height > 0f &&
                 tgtCover!!.bottom > 0f && tgtCover!!.top < rootView.height) ||
-            closing.type == com.shiyin.music.ui.DetailType.Artist
+            closing.type == com.shiyin.music.ui.DetailType.Artist)
         }
         vm.detailArtistTextHiddenKey = closing.flightKey
     }

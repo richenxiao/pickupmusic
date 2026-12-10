@@ -684,11 +684,32 @@ class PlayerToAlbumStartFlashTest {
         val titleA = title?.values?.get("alpha") ?: 1f
         assertTrue("父页返回键没有让位：alpha=%.2f".format(backA), backA < 0.05f)
         assertTrue("父页标题没有让位：alpha=%.2f".format(titleA), titleA < 0.05f)
-        // 画面佐证（不设硬门槛）：父标题原区域深色像素占比只打印 —— 该区域同时是
-        // 子页自己的标题区，像素判据无法区分"谁的标题"，以探针 alpha 为准。
 
-        // 归位：关掉列表，避免影响后续用例。
+        // 关闭列表后父页必须完整复位（防"让位后没人复位/位移卡住"——用户复报⑤
+        // 第二张图：歌手名被推出屏幕左缘、只剩 "Moss"）。归位判据用**画面**：
+        // 展开态大标题的左缘必须回到正常边距（≈32px），而不是被 -0.3w 推到 0。
+        // （探针不可用：让位期间该层按语义根本不组合，恢复后也拿不到连续行。）
         rule.runOnUiThread { v.closeArtistAlbumList() }
+        rec.step(100)
+        rec.end()
+        val last = rec.frames.last()
+        // 标题在写真上是**白字**（cyan 底 lum≈178，白 lum≈255）——按近白找字形左缘。
+        var firstLightX = -1
+        for (y in 470 until 550) {
+            for (x in 0 until 300) {
+                val p = last.getPixel(x, y)
+                val r = p shr 16 and 0xFF; val g = p shr 8 and 0xFF; val b = p and 0xFF
+                if (r > 230 && g > 230 && b > 230) {
+                    if (firstLightX < 0 || x < firstLightX) firstLightX = x
+                }
+            }
+        }
+        println("STARTFLASH AL 关闭后标题左缘 x=$firstLightX")
+        assertTrue(
+            "关闭列表后歌手名没有复位：标题左缘 x=$firstLightX（0≈被 -0.3w 推出屏）",
+            firstLightX in 8..90,
+        )
+
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
     }
