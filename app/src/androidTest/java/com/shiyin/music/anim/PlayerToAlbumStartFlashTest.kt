@@ -55,16 +55,17 @@ class PlayerToAlbumStartFlashTest {
         return v
     }
 
-    private data class Fr(val f: Int, val cream: Int, val magenta: Int, val total: Int) {
+    private data class Fr(val f: Int, val cream: Int, val magenta: Int, val washed: Int, val total: Int) {
         val creamR: Float get() = cream.toFloat() / total
         val magentaR: Float get() = magenta.toFloat() / total
+        val washedR: Float get() = washed.toFloat() / total
     }
 
     private fun stat(f: Int, b: Bitmap): Fr {
         val w = b.width; val h = b.height
         val px = IntArray(w * h)
         b.getPixels(px, 0, w, 0, 0, w, h)
-        var cream = 0; var magenta = 0; var total = 0
+        var cream = 0; var magenta = 0; var washed = 0; var total = 0
         var y = 0
         while (y < h) {
             var x = 0
@@ -75,12 +76,16 @@ class PlayerToAlbumStartFlashTest {
                     kotlin.math.abs(bl - 216) <= 18
                 ) cream++
                 if (r > 180 && g < 140 && bl > 180) magenta++
+                // "洗白的品红"：半透明 sheet 底下的静态封面透过来的颜色（红蓝高、绿中档）。
+                // 饱和封面 g≈0、奶油底 R-G≈11，都不会落进这条带 —— 它只在
+                // 「目标页静态封面提前露出、被淡出中的 sheet 洗过」时出现。
+                if (r > 200 && bl > 200 && g in 30..170 && r - g > 70) washed++
                 total++
                 x += 3
             }
             y += 3
         }
-        return Fr(f, cream, magenta, total)
+        return Fr(f, cream, magenta, washed, total)
     }
 
     private fun dumpBlocks(tag: String, f: Int, b: Bitmap, clickFrame: Int) {
@@ -385,11 +390,18 @@ class PlayerToAlbumStartFlashTest {
         while (n < 120 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f ||
                 v.playerReturnToExistingDetail)
         ) {
-            rec.step(1); n++
+            rec.step(1, onFrame = { f, _ ->
+                println(
+                    "RVSTATE f=%02d hidden=${v.playerCoverHidden} ret=${v.playerReturnToExistingDetail} " +
+                        "fading=${v.playerFlightFading} busy=${v.detailBusy} open=${v.playerOpen} " +
+                        "scrollTop=${v.playerReverseScrollTop} detailHidden=${v.detailCoverHiddenByPlayer}",
+                )
+            }); n++
         }
         rec.step(10)
         rec.end()
 
+        rec.frames.forEachIndexed { i, b -> dumpBlocks("RV", i, b, clickFrame) }
         val rows = rec.frames.mapIndexed { i, b -> stat(i, b) }
         rows.forEach { dumpSimple("RV", it, it.f in clickFrame..(clickFrame + 10)) }
         val window = rows.filter { it.f in clickFrame..(clickFrame + 10) }
@@ -401,6 +413,35 @@ class PlayerToAlbumStartFlashTest {
                 minMagenta, maxCream * 100,
             ),
             minMagenta > 0.01f || maxCream < 0.90f,
+        )
+        // 用户复报②：「封面在掉落专辑页时，专辑页封面会提前渲染」——反向路径里
+        // detailCoverHiddenByPlayer 要等反向效果跑完取图/滚动才置位，sheet 淡出期间
+        // 专辑静态封面已经透出来（实测 f11：被洗白的品红占 13.8% 屏）。点击后任何一帧
+        // 都不允许出现这种"被 sheet 洗过的封面色"。
+        val maxWashed = rows.filter { it.f > clickFrame }.maxOf { it.washedR }
+        val worstF = rows.filter { it.f > clickFrame }.maxBy { it.washedR }.f
+        println("STARTFLASH RV 洗白封面 maxWashed=%.3f @f=%02d".format(maxWashed, worstF))
+        assertTrue(
+            "专辑静态封面提前渲染：f=%02d 被 sheet 洗白的封面色占 %.1f%% 屏".format(worstF, maxWashed * 100),
+            maxWashed < 0.05f,
+        )
+        // 「时小时大」检测：点击后封面主块只能连续缩小（大封面飞成小封面），任何相邻帧
+        // 变宽 >8px = 层间接力跳变（共享层随 sheet 关闭被撤、宿主层以另一套进度接力）。
+        var prevW = -1f
+        var jumpAt = -1
+        var jumpDelta = 0f
+        rec.frames.forEachIndexed { i, b ->
+            if (i <= clickFrame) return@forEachIndexed
+            val big = findBlocks(b, 0xFFFF00FF.toInt(), 60, 400)
+                .filter { minOf(it.w, it.h) >= 250 }
+                .maxByOrNull { it.w * it.h }
+            val w = big?.w?.toFloat() ?: run { prevW = -1f; return@forEachIndexed }
+            if (prevW > 0f && w - prevW > 8f && jumpAt < 0) { jumpAt = i; jumpDelta = w - prevW }
+            prevW = w
+        }
+        assertTrue(
+            "封面飞行中突然变大：f=$jumpAt 宽度 +%.0fpx（层间接力跳变）".format(jumpDelta),
+            jumpAt < 0,
         )
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
