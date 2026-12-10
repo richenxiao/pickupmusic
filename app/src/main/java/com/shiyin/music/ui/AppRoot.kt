@@ -594,11 +594,19 @@ fun AppRoot(vm: MainViewModel) {
             // 满整窗绘制；舞台的视口/底栏占位不随 playerOpen 变化，展开/收起时歌手页不再抖。
             Box(Modifier.fillMaxSize().zIndex(20f)) {
                 if (vm.playerOpen) {
-                    PlayerMiniOverlay(vm, playerMiniTransition, flight = playerCoverFlight)
+                    PlayerMiniOverlay(vm, playerMiniTransition)
                     ToastHost(vm)
                 }
                 if (vm.playerOpen && !vm.playerCoverHidden && !vm.playerFlightFading) {
                     PlayerMiniTransitionOverlay(vm, playerMiniTransition)
+                }
+            }
+            // 封面飞行层挂根级、z 高于 sheet：生命周期只跟 flight.active。
+            // 反向路径 sheet 淡出 70ms 就关闭（open=false），挂在 sheet 里会被一起带走，
+            // 宿主层接力时两套进度差一帧 ⇒ 用户看到的「抽搐/重叠」（2026-12-10）。
+            Box(Modifier.fillMaxSize().zIndex(21f)) {
+                if (playerCoverFlight.active) {
+                    com.shiyin.music.ui.PlayerCoverFlightLayer(vm, playerCoverFlight)
                 }
             }
         }
@@ -4313,6 +4321,7 @@ private fun DetailOverlayHost(
                 manualStart = false
                 manualBmp = null
                 playerCoverFlight?.active = false
+                playerCoverFlight?.started = false
             }
             // 无起点退出由整层淡出接管，这里不要单独隐藏封面。
             return@LaunchedEffect
@@ -4328,7 +4337,9 @@ private fun DetailOverlayHost(
         manualActive = false
         manualStart = false
         playerCoverFlight?.active = false
+        playerCoverFlight?.started = false
         playerCoverFlight?.bmp = null
+        playerCoverFlight?.src = null
         playerCoverFlight?.tgt = null
         val track = ref.coverTrackId?.let { vm.trackById(it) }
         if (track != null) {
@@ -4370,8 +4381,10 @@ private fun DetailOverlayHost(
             0f
         }
         playerCoverFlight?.bmp = manualBmp
+        playerCoverFlight?.src = vm.playerCoverRectScreen
         playerCoverFlight?.tgt = null
         playerCoverFlight?.e0 = e0AtArm
+        playerCoverFlight?.started = false
         playerCoverFlight?.active = true
         kotlinx.coroutines.withTimeoutOrNull(800L) {
             androidx.compose.runtime.snapshotFlow { tgtCover != null }.first { it }
@@ -4395,6 +4408,7 @@ private fun DetailOverlayHost(
         // 起飞帧的统一时钟进度：封面从这里开始换算（见 manualProgress）。
         manualE0 = com.shiyin.music.ui.Flight.eased
         manualStart = true
+        playerCoverFlight?.started = true
         com.shiyin.music.ui.Diag.d("FlyDebug", "manualEffect START progress=${manualProgress} e0=$manualE0")
         // 与播放页层共享本次前向飞行（见 PlayerCoverFlightState）：playerCoverHidden 置位
         // 之后 sheet 的大封面被藏掉，播放页层用同一份源矩形/目标矩形/位图/时钟在 sheet
@@ -4439,6 +4453,7 @@ private fun DetailOverlayHost(
             vm.playerCoverHidden = true
             vm.detailCoverHiddenByPlayer = false
             playerCoverFlight?.active = false
+            playerCoverFlight?.started = false
             vm.playerFocusTrackId?.let { vm.hlId = it; vm.playerFocusTrackId = null }
             return@LaunchedEffect
         }
@@ -4450,16 +4465,20 @@ private fun DetailOverlayHost(
         // 而飞行体只在 sheet **下面**的宿主层画 ⇒ 中间几帧封面位只剩 sheet 奶油底
         // （逐帧实测 cover 占比 0.018、cream 0.951）。这里与正向同一口径交给播放页层。
         playerCoverFlight?.bmp = bmp
+        playerCoverFlight?.src = src
         playerCoverFlight?.tgt = tgt
         playerCoverFlight?.e0 = 0f
+        playerCoverFlight?.started = false
         playerCoverFlight?.active = true
         // 先让共享层组合画出 p=0 的第一帧（与 sheet 封面逐像素重叠），下一帧才藏封面。
         // 同一个状态写入里同时"藏封面"会早一帧：sheet 封面是绘制期读旗标（立即消失），
         // 共享层需要一次重组才出现 ⇒ 中间仍空一帧（逐帧实测 f8 cream=0.951）。
+        // detailCoverHiddenByPlayer 在点击帧就已置位（VM 侧），这里保持 true 即可。
         androidx.compose.runtime.withFrameNanos { }
         vm.playerCoverHidden = true
         vm.detailCoverHiddenByPlayer = true
         manualStart = true
+        playerCoverFlight?.started = true
         com.shiyin.music.ui.Diag.d("FlyDebug", "reverse START src=$src tgt=$tgt")
     }
 
@@ -5900,9 +5919,14 @@ private fun DetailOverlayHost(
         // P1：播放页跨窗口封面飞行层（唯一飞行来源；详情封面此时隐藏）。
         val srcRect = vm.playerCoverRectScreen
         // 前向入口是播放页：宿主在 sheet 之下，不必重复绘制（播放页层用共享状态画）。
-        // 反向/提升返回路径（播放页已关）仍由本层负责。
+        // 反向路径也由共享层全程负责（2026-12-10：共享层改挂根级、生命周期只跟
+        // flight.active，sheet 关闭不再把它带走）——宿主与共享层各持一只
+        // animateFloatAsState、起跑差一帧，同画就是用户看到的「两张封面重叠、
+        // 时小时大」。sharedActive 期间宿主不画；提升返回（artistReturnFlight）
+        // 不武装共享层，仍由宿主负责。
+        val sharedActive = playerCoverFlight?.active == true
         val forwardToPlayer = current.manualCover && open != null
-        val drawManual = manualActive && !forwardToPlayer
+        val drawManual = manualActive && !forwardToPlayer && !sharedActive
         val manualTrack = vm.playerCoverTrackId?.let { vm.trackById(it) }
             ?: shown?.coverTrackId?.let { vm.trackById(it) }
         val manualPalette = manualTrack?.let { com.shiyin.music.ui.components.coverPalette(it.paletteIndex) }

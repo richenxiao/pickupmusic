@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -33,13 +32,22 @@ import com.shiyin.music.ui.components.CoverRatio
 import kotlin.math.roundToInt
 
 /**
- * 播放页层上的「手写封面飞行」绘制。
+ * 「手写封面飞行」绘制层，挂在 AppRoot 根级（z 高于播放页 sheet）。
  *
  * 状态由详情宿主（DetailOverlayHost）写入 PlayerCoverFlightState；本层只负责画，
  * 不改 VM 状态。进度换算与原宿主实现逐字一致：
  *   p = (Flight.eased - e0) / (1 - e0)，e0 = 起飞帧的统一时钟进度；
- * 没有统一时钟在跑时（反向入口）退回 Animatable。矩形从源（播放页封面）插值到目标
- * （详情封面），圆角 16dp，占位封面按 max(宽,高) 的方形居中绘制，与原 Canvas 一致。
+ * 没有统一时钟在跑时（反向入口）退回 Animatable，由 started 闸门控制起跑。
+ *
+ * 2026-12-10 反噬修复（用户：下降过程抽搐、时小时大、正常与不正常重叠）：
+ * 本层**生命周期只跟 active**，不再挂播放页 sheet —— sheet 在反向路径淡出 70ms
+ * 就关闭，层随之消失，宿主层接力时两套 animateFloatAsState 差 1 帧 ⇒ 封面瞬间跳位；
+ * 且 sheet 淡出途中宿主层透过半透明 sheet 再画一份 ⇒ 两张封面重叠。现在整张飞行
+ * 从武装到落定只由本层画，宿主层在 active 期间不画（见 AppRoot drawManual）。
+ *
+ * 矩形从源（播放页封面）插值到目标（详情封面），圆角 16dp。两端先各自按位图宽高比
+ * 做 contain 取「内容矩形」再插值：两端宽高比都等于位图时，中间任意帧的矩形宽高比
+ * 恒定 —— 全程无形变（用户：「过渡中不要拉伸」）。占位封面按 max(宽,高) 方形居中。
  */
 @Composable
 fun PlayerCoverFlightLayer(
@@ -47,22 +55,19 @@ fun PlayerCoverFlightLayer(
     flight: PlayerCoverFlightState?,
 ) {
     val f = flight ?: return
-    val src = vm.playerCoverRectScreen ?: return
+    // 调用方按 active 挂载；这里再自保一次，状态与组合解耦时也不误画。
+    if (!f.active) return
+    val srcRaw = f.src ?: vm.playerCoverRectScreen ?: return
     // active 在武装时就置位（此时目标页还没量到落点）；目标矩形一到位就从源矩形起飞。
     // 未到位前按源矩形原地画，与 sheet 里的真实封面逐像素重合，观感上"封面未曾离开"。
-    val tgt = f.tgt ?: src
+    val tgtRaw = f.tgt ?: srcRaw
     val track = vm.playerCoverTrackId?.let { vm.trackById(it) } ?: return
     val palette = com.shiyin.music.ui.components.coverPalette(track.paletteIndex)
     val bmp = f.bmp
-    // 与宿主 playerCoverFlightPlan 同一判据：源矩形 + 目标矩形 + 有封面可画。
-    // 注意 active 由宿主在「playerCoverHidden 置位」时一起写入，之后才清，所以
-    // sheet 淡出到关窗之间飞行体都在画（不在这里判断 active）。
-    val plan = playerCoverFlightPlan(bmp != null, true, true, true)
-    if (!plan.canFly) return
 
     val onFlightClock = Flight.key != null && !vm.playerReturnToExistingDetail && !vm.artistReturnFlight
     val manualAnim by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (f.active) 1f else 0f,
+        targetValue = if (f.started) 1f else 0f,
         animationSpec = androidx.compose.animation.core.tween(
             com.shiyin.music.ui.theme.Motion.FlightMs,
             easing = com.shiyin.music.ui.theme.Motion.Standard,
@@ -74,6 +79,36 @@ fun PlayerCoverFlightLayer(
         ((Flight.eased - e0) / (1f - e0)).coerceIn(0f, 1f)
     } else {
         manualAnim
+    }
+
+    // 两端各自 contain 出「内容矩形」：源端若是钳比例槽（Fit 留边），起点对齐到
+    // 实际可见的封面内容而不是槽位；目标端同理。两端同宽高比 ⇒ 插值全程不拉伸。
+    val bmpAspect = bmp?.let { it.width.toFloat() / it.height.toFloat() } ?: 1f
+    fun contentOf(r: Rect): Rect {
+        val w = r.width; val h = r.height
+        var cw = w; var ch = cw / bmpAspect
+        if (ch > h) { ch = h; cw = ch * bmpAspect }
+        val cx = (r.left + r.right) / 2f
+        val cy = (r.top + r.bottom) / 2f
+        return Rect(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
+    }
+    val src = contentOf(srcRaw)
+    val tgt = contentOf(tgtRaw)
+
+    if (com.shiyin.music.ui.AnimProbe.enabled) {
+        com.shiyin.music.ui.AnimProbe.record(
+            "player:sharedFlight",
+            mapOf(
+                "p" to p,
+                "e0" to f.e0,
+                "eased" to Flight.eased,
+                "t" to Flight.t,
+                "onClock" to (if (onFlightClock) 1f else 0f),
+                "tgtSet" to (if (f.tgt != null) 1f else 0f),
+                "w" to (src.width + (tgt.width - src.width) * p),
+                "h" to (src.height + (tgt.height - src.height) * p),
+            ),
+        )
     }
     val letter = track.initial
     val rootView = LocalView.current
@@ -117,7 +152,7 @@ fun PlayerCoverFlightLayer(
                     drawRect(
                         palette.first,
                         topLeft = Offset(mcx - side / 2f, mcy - side / 2f),
-                        size = Size(side, side),
+                        size = androidx.compose.ui.geometry.Size(side, side),
                     )
                     if (letter.isNotEmpty()) {
                         val layout = measurer.measure(

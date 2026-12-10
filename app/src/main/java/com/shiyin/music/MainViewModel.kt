@@ -1776,7 +1776,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 点歌名进来的要落到当前曲目，不能先回顶部再被定位滚动覆盖。
             playerReverseScrollTop = !focusTrack
             playerFocusTrackId = if (focusTrack) trackId else null
-            detailCoverHiddenByPlayer = false
+            // 2026-12-10 用户复报②：「封面掉落时专辑页封面提前渲染」。反向效果的
+            // detailCoverHiddenByPlayer=true 要等取图/等落点/等滚回顶部（最长 ~1.4s）
+            // 才置位，而 sheet 淡出从 playerCoverHidden 置位就开始 —— 淡出途中专辑
+            // 静态封面已经透出来（RV 探针实测被洗白的封面色占 13.6% 屏，f11）。
+            // 点击帧就藏：此刻 sheet 还满不透明盖着专辑页，提前藏完全不可见；
+            // 反向效果走 fallback/落定时会自行复位这个旗标。
+            detailCoverHiddenByPlayer = true
             playerFlightFading = true
             playerCoverHidden = false
             playerSheetFade = 1f
