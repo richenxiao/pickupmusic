@@ -4891,16 +4891,28 @@ private fun DetailOverlayHost(
             // 源页列表已组合出来 —— 封面退出转场与文字退出在**这一帧**一起起跑。
             // 源锚点已按 flightKey 归档；宽度/高度为 0 = 该行已滚出视野
             // （dispose 时摘除归档），不拿陈旧锚点伪装飞行。
-            if (vm.titleAnchorOf(exitingRef.flightKey) != null &&
+            //
+            // 2026-12-10 定位（"名字乱飞/双影/抖动"的确凿根因）：下面三处重新武装
+            // **绕过了 DetailFlightPolicy**。歌手页↔专辑策略是"只飞封面不飞名字"，
+            // 组合期已按策略把 showTitleFlyer 置 false；但退场流程里源行锚点直到
+            // 源页重新组合后才登记，这里只判"锚点到了没有"就把 showTitleFlyer 重新
+            // 置 true ⇒ 飞行体（entering=false、带起点矩形）在整个退场过程中组合出来，
+            // 而源行真实名字按策略保持可见 —— 同一串字被画两遍（FlyDebug 实测：
+            // EXITFLAGS showTitleFlyer=false 之后 0.14s 起 TEXTFLYER entering=false
+            // 连续组合十余帧）。策略必须与组合期同源，这里一并过闸。
+            val fliesTitleExit = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(exitingRef.flightKey)
+            if (fliesTitleExit && vm.titleAnchorOf(exitingRef.flightKey) != null &&
                 tgtTitle?.let { it.width > 0f && it.height > 0f } == true
             ) showTitleFlyer = true
-            if (vm.artistAnchorOf(exitingRef.flightKey) != null &&
+            if (fliesTitleExit && vm.artistAnchorOf(exitingRef.flightKey) != null &&
                 tgtArtist?.let { it.width > 0f && it.height > 0f } == true
             ) showArtistFlyer = true
             // 歌手名退出：目标页（专辑页）在**这两帧等待期间**才重新组合出来，
             // 它的名字锚点此刻才登记。早一步判定会拿到 null ⇒ 整段不飞。
-            artistNameOfFlightKey(exitingRef.flightKey)?.let { n ->
-                if (vm.artistNameAnchorExiting(n) != null) showTitleFlyer = true
+            if (fliesTitleExit) {
+                artistNameOfFlightKey(exitingRef.flightKey)?.let { n ->
+                    if (vm.artistNameAnchorExiting(n) != null) showTitleFlyer = true
+                }
             }
             launch {
                 // JankStats 取证：退出段同样打标签（进入/退出各自一条，便于对照）。
