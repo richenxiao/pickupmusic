@@ -604,8 +604,12 @@ fun AppRoot(vm: MainViewModel) {
             // 封面飞行层挂根级、z 高于 sheet：生命周期只跟 flight.active。
             // 反向路径 sheet 淡出 70ms 就关闭（open=false），挂在 sheet 里会被一起带走，
             // 宿主层接力时两套进度差一帧 ⇒ 用户看到的「抽搐/重叠」（2026-12-10）。
+            // 可见性再加一条上下文闸门：只有播放页开着（前向）或反向飞行在途才许画 ——
+            // 万一 active 被某条被打断的路径留在 true，也不允许在别的页面上悬停。
             Box(Modifier.fillMaxSize().zIndex(21f)) {
-                if (playerCoverFlight.active) {
+                if (playerCoverFlight.active &&
+                    (vm.playerOpen || vm.playerReturnToExistingDetail)
+                ) {
                     com.shiyin.music.ui.PlayerCoverFlightLayer(vm, playerCoverFlight)
                 }
             }
@@ -4316,12 +4320,23 @@ private fun DetailOverlayHost(
         if (ref == null) {
             // 专辑→歌手页的返回飞行也复用这套 Canvas；不要在关详情时把它清掉。
             vm.detailManualFlyerKey = null
+            // 2026-12-10 用户复报③：播放页大封面退出后**永久悬停在原位**。共享飞行层
+            // 挂根级后，宿主里的 manualActive 那套清理豁免（artistReturn/promote）不能
+            // 罩到它头上：共享层只服务"播放页封面交接"，任何详情关闭都必须让它退场，
+            // 否则武装后被取消的效果（等落点窗口内被打断）会把 active 停在 true，
+            // 层按 p=0 在源矩形原地画，永不消失。
+            playerCoverFlight?.active = false
+            playerCoverFlight?.started = false
+            // 反向飞行在落定前被打断时 LAND 永远不会再来 —— ret 残留 true 会让下一次
+            // 点封面"写同一个值 = 状态无变化"，反向效果不重启、封面不再飞。兜底复位。
+            if (vm.playerReturnToExistingDetail) {
+                vm.playerReturnToExistingDetail = false
+                vm.playerReverseScrollTop = false
+            }
             if (!vm.artistReturnFlight && !vm.detailPromoteBehind) {
                 manualActive = false
                 manualStart = false
                 manualBmp = null
-                playerCoverFlight?.active = false
-                playerCoverFlight?.started = false
             }
             // 无起点退出由整层淡出接管，这里不要单独隐藏封面。
             return@LaunchedEffect

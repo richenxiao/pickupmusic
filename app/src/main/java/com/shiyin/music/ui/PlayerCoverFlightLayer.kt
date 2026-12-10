@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,26 @@ fun PlayerCoverFlightLayer(
     val f = flight ?: return
     // 调用方按 active 挂载；这里再自保一次，状态与组合解耦时也不误画。
     if (!f.active) return
+    // 永不悬停兜底（2026-12-10 用户复报③：退出后大封面永久悬停）：武装后最有可能是
+    // 某条被打断的路径把 active 留在 true 且没有任何一次 LAND 可跑。这里按**帧数**
+    // 兜底（不用真实时间：测试逐帧推进、真机 60Hz 口径一致），预算按系统动画缩放
+    // 放宽（正常流程最长 = 前向 800ms 等落点 + 500ms×scale 飞行）。
+    LaunchedEffect(f.active) {
+        if (!f.active) return@LaunchedEffect
+        val scale = kotlin.coroutines.coroutineContext[androidx.compose.ui.MotionDurationScale]
+            ?.scaleFactor ?: 1f
+        val budget = (240 + 80 * scale).toInt()
+        var n = 0
+        while (n < budget && f.active) {
+            androidx.compose.runtime.withFrameNanos { }
+            n++
+        }
+        if (f.active) {
+            com.shiyin.music.ui.Diag.d("FlyDebug", "flight WATCHDOG 退场 frames=$n started=${f.started}")
+            f.active = false
+            f.started = false
+        }
+    }
     val srcRaw = f.src ?: vm.playerCoverRectScreen ?: return
     // active 在武装时就置位（此时目标页还没量到落点）；目标矩形一到位就从源矩形起飞。
     // 未到位前按源矩形原地画，与 sheet 里的真实封面逐像素重合，观感上"封面未曾离开"。
