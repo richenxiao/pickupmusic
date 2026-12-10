@@ -791,4 +791,92 @@ class PlayerToAlbumStartFlashTest {
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
     }
+
+    /**
+     * 2026-12-10 回归（用户截图：首页点专辑，封面还在半空，专辑名/歌手名已经端坐在
+     * 落点上）——进入块的隐藏条件被写成 `&& !fliesTitle`，把飞标题入口的真实标题
+     * 提前显示了。判据：飞行中段（封面块 ≥300 且未落定）专辑标题区不得有**深墨**
+     * （lum<70 —— 被奶油遮罩洗过的下层文字是浅灰，不会误伤）；落定后标题必须在位。
+     */
+    @Test
+    fun 首页点专辑进入_落地前名字不得已在位() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        track!!
+
+        rule.runOnUiThread {
+            val key = "home-daily-aid:${track.albumId}"
+            if (v.flightSrcRects[key] == null) {
+                // 首页没有这张卡（推荐位随日期变）时退回最近播放 key。
+                v.tab = com.shiyin.music.Tab.Home
+            }
+            val k = if (v.flightSrcRects[key] != null) key else "home-recent-aid:${track.albumId}"
+            v.openHomeAlbumDetail(marker.albumKey, k)
+        }
+        val rec = MotionRecorder(rule, out, "HM", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        var n = 0
+        while (n < 200 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f)) {
+            rec.step(1); n++
+        }
+        rec.step(12)
+        rec.end()
+
+        // 标题区：先用**落定帧**测出真实标题的墨迹包围盒（x 30-520, y 650-950 内找
+        // 近黑像素），再要求飞行中段这**同一个盒子**里没有墨迹 —— 飞行体途中经过
+        // 别处不算违规，只有"端坐在落点上"才算（用户原话：没落地名字就在位置上了）。
+        fun darkBox(b: Bitmap): IntArray? {
+            var minX = Int.MAX_VALUE; var minY = Int.MAX_VALUE
+            var maxX = -1; var maxY = -1
+            for (y in 650 until 950) {
+                for (x in 30 until 520) {
+                    val p = b.getPixel(x, y)
+                    val r = p shr 16 and 0xFF; val g = p shr 8 and 0xFF; val bl = p and 0xFF
+                    if ((r * 299 + g * 587 + bl * 114) / 1000 < 70) {
+                        if (x < minX) minX = x; if (x > maxX) maxX = x
+                        if (y < minY) minY = y; if (y > maxY) maxY = y
+                    }
+                }
+            }
+            return if (maxX < 0) null else intArrayOf(minX, minY, maxX, maxY)
+        }
+        fun inkIn(b: Bitmap, box: IntArray): Int {
+            var c = 0
+            for (y in box[1] - 4..box[3] + 4) {
+                if (y !in 0 until b.height) continue
+                for (x in box[0] - 4..box[2] + 4) {
+                    if (x !in 0 until b.width) continue
+                    val p = b.getPixel(x, y)
+                    val r = p shr 16 and 0xFF; val g = p shr 8 and 0xFF; val bl = p and 0xFF
+                    if ((r * 299 + g * 587 + bl * 114) / 1000 < 70) c++
+                }
+            }
+            return c
+        }
+        val restBox = darkBox(rec.frames.last())
+        println(
+            "STARTFLASH HM 落定标题盒=${restBox?.joinToString(",")} frames=${rec.frames.size}",
+        )
+        assertTrue("落定后没有找到专辑标题墨迹", restBox != null)
+        var maxInk = 0
+        var maxInkF = -1
+        rec.frames.forEachIndexed { i, b ->
+            // 只查飞行**前半程**（首 8 帧遮罩未铺满；后半程飞行体合法地接近落点）。
+            if (i < 8 || i > rec.frames.size / 2) return@forEachIndexed
+            val c = inkIn(b, restBox!!)
+            if (c > maxInk) { maxInk = c; maxInkF = i }
+        }
+        println("STARTFLASH HM 前半程落点盒内最大墨迹=$maxInk @f=$maxInkF")
+        assertTrue(
+            "落地前专辑名已在落点：f=$maxInkF 落点盒内墨迹=$maxInk（飞行体此时还在半路）",
+            maxInk <= 40,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
 }

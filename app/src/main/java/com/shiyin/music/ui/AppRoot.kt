@@ -4227,7 +4227,10 @@ private fun DetailOverlayHost(
         // 前缀、由飞行体画它。原先这条在 LaunchedEffect(open) 里置位，点击帧的
         // 真实标题还是 alpha=1（实测第 6 帧 alpha=1、第 7 帧才 0）—— 观感就是
         // "标题先出现在终点、再跳回起点飞"（E2）。
-        detailSideTextHidden = (!open.manualCover || open.manualNoSheet) && !fliesTitle
+        // 只对**飞标题**的入口隐藏：飞 = 由飞行体承载（藏真身）；不飞（如歌手页↔专辑）
+        // = 真实标题按普通布局直接显示。2026-12-10 回归：这里曾写成 && !fliesTitle，
+        // 把首页等飞标题入口的真实标题提前显示了（未落地名字已在位）。
+        detailSideTextHidden = (!open.manualCover || open.manualNoSheet) && fliesTitle
         flyerEntering = true
         // 清掉上一轮的**终点**锚点（同一帧的布局期会写回本次的真实值）：留着旧专辑的
         // 落点会让本次飞行体第一帧飞向错误位置。清在这里而不是效果里 —— 效果跑在
