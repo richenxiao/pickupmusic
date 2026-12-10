@@ -3,6 +3,8 @@ package com.shiyin.music.anim
 import android.Manifest
 import android.graphics.Bitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -788,6 +790,69 @@ class PlayerToAlbumStartFlashTest {
             "返回时封面没有落回动画：中间尺寸帧=$midFrames（修复前封面从 480 直接跳到 112）",
             midFrames >= 3,
         )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
+
+    /**
+     * 用户复报⑦：专辑列表行点进专辑，**起飞时源位底部有黑色框框**。
+     * 此前只测了返回方向，进入方向从未逐帧取证。这里走**真实点击**（点列表行
+     * 的文字节点，事件走行的 clickable，与手指一致），录进入全程：
+     * 每帧统计"近黑大块"（连通域，≥40×40）—— 黑框会在起飞帧暴露位置与尺寸。
+     */
+    @Test
+    fun 专辑列表行点进专辑_进入方向逐帧取证() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        val artistName = com.shiyin.music.data.MediaScanner.splitArtists(track!!.artist).singleOrNull()
+        assertTrue("夹具曲目不是单歌手", artistName != null)
+
+        rule.runOnUiThread { v.openArtistDetailDirect(artistName!!) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread { v.artistAlbumListOpen = true }
+        repeat(50) { rule.mainClock.advanceTimeByFrame() }
+        runCatching { rule.waitForIdle() }
+
+        val rec = MotionRecorder(rule, out, "EN", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(4)
+        // 真实点击：点列表行里的专辑名文字（maxLines=1 省略号，用子串匹配）。
+        val clicked = runCatching {
+            rule.onNodeWithText(
+                track.album.take(10), substring = true, useUnmergedTree = true,
+            ).performClick()
+            true
+        }.getOrDefault(false)
+        println("STARTFLASH EN 真实点击=$clicked opened=${v.openedDetail?.flightKey}")
+        var n = 0
+        while (n < 200 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f)) {
+            rec.step(1); n++
+        }
+        rec.step(10)
+        rec.end()
+
+        // 近黑大块检测：起飞阶段源行位置若有"黑框"会以 ≥40×40 的连通域出现。
+        rec.frames.forEachIndexed { i, b ->
+            val blacks = findBlocks(b, 0xFF000000.toInt(), 48, 1600)
+                .filter { it.w >= 40 && it.h >= 40 }
+            if (blacks.isNotEmpty()) {
+                println(
+                    "BLACK %02d %s".format(
+                        i,
+                        blacks.joinToString(" | ") { "(%.0f,%.0f %dx%d)".format(it.cx, it.cy, it.w, it.h) },
+                    ),
+                )
+            }
+        }
+        println("STARTFLASH EN done frames=${rec.frames.size}")
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
     }
