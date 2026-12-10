@@ -157,4 +157,111 @@ class PlayerToAlbumStartFlashTest {
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
     }
+
+    /**
+     * 用户："无论是播放页跳转到专辑页还是歌手页，还是从专辑页跳转到歌手页，它都会闪一下。"
+     * 前向播放页→专辑已由上面的修复覆盖；这里用同一判据量**专辑→歌手**详情转场。
+     */
+    @Test
+    fun 专辑点歌手名进入歌手页_转场期间不得整屏奶油() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val artistName = marker.artists.firstOrNull()
+        assertTrue("夹具没有歌手", artistName != null)
+
+        // 1) 音乐库 → 专辑详情。
+        rule.runOnUiThread {
+            v.libChip = "albums"; v.tab = com.shiyin.music.Tab.Library
+            v.openLibraryAlbumDetail(
+                marker.albumKey,
+                com.shiyin.music.ui.libFlightKey("album:${marker.albumKey}"),
+            )
+        }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+
+        val rec = MotionRecorder(rule, out, "AA", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        rec.step(6)
+        val clickFrame = rec.frames.size
+        val base = stat(clickFrame - 1, rec.frames[clickFrame - 1])
+        println("STARTFLASH AA baseline cream=%.3f magenta=%.3f".format(base.creamR, base.magentaR))
+
+        rule.runOnUiThread { v.goAlbumArtistOfName(marker.albumKey, artistName!!) }
+        var n = 0
+        while (n < 120 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f)) {
+            rec.step(1); n++
+        }
+        rec.step(10)
+        rec.end()
+
+        val rows = rec.frames.mapIndexed { i, b -> stat(i, b) }
+        rows.forEach { dumpSimple("AA", it, it.f in clickFrame..(clickFrame + 10)) }
+        val window = rows.filter { it.f in clickFrame..(clickFrame + 10) }
+        val maxCream = window.maxOf { it.creamR }
+        println("STARTFLASH AA 点击帧=$clickFrame maxCream=%.3f".format(maxCream))
+        assertTrue(
+            "专辑→歌手闪白：点击后 10 帧内奶油占比 %.1f%%（基线 %.1f%%）".format(
+                maxCream * 100, base.creamR * 100,
+            ),
+            maxCream < 0.90f,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
+
+    /** 用户："播放页跳转到歌手页……也会闪一下"。同一判据量这条入口。 */
+    @Test
+    fun 播放页点歌手名进入歌手页_转场期间不得整屏奶油() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val artistName = marker.artists.firstOrNull()
+        assertTrue("夹具没有歌手", artistName != null)
+        // 找一首单歌手、且属于夹具歌手栏里那位的曲目（goArtistOf 走单歌手分支）。
+        val track = v.tracksRaw.firstOrNull { t ->
+            com.shiyin.music.data.MediaScanner.splitArtists(t.artist).singleOrNull() == artistName
+        }
+        assertTrue("没有唱 ${artistName} 的曲目", track != null)
+
+        rule.runOnUiThread {
+            v.libChip = "albums"; v.tab = com.shiyin.music.Tab.Library
+            v.play(track!!.id); v.playerOpen = true
+        }
+        val rec = MotionRecorder(rule, out, "PA", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        var w = 0
+        while (w < 300 && v.playerCoverRectScreen == null) {
+            rec.step(1); w++
+        }
+        rec.step(6)
+        val clickFrame = rec.frames.size
+        val base = stat(clickFrame - 1, rec.frames[clickFrame - 1])
+        println("STARTFLASH PA baseline cream=%.3f magenta=%.3f opened=${v.openedDetail?.flightKey}".format(base.creamR, base.magentaR))
+
+        rule.runOnUiThread { v.goArtistOf(track!!.id, v.playerCoverRectScreen) }
+        var n = 0
+        while (n < 120 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f)) {
+            rec.step(1); n++
+        }
+        rec.step(10)
+        rec.end()
+
+        val rows = rec.frames.mapIndexed { i, b -> stat(i, b) }
+        rows.forEach { dumpSimple("PA", it, it.f in clickFrame..(clickFrame + 10)) }
+        val window = rows.filter { it.f in clickFrame..(clickFrame + 10) }
+        val maxCream = window.maxOf { it.creamR }
+        println("STARTFLASH PA 点击帧=$clickFrame maxCream=%.3f".format(maxCream))
+        assertTrue(
+            "播放页→歌手闪白：点击后 10 帧内奶油占比 %.1f%%（基线 %.1f%%）".format(
+                maxCream * 100, base.creamR * 100,
+            ),
+            maxCream < 0.90f,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
 }
