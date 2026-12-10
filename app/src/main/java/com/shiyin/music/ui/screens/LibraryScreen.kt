@@ -3043,17 +3043,6 @@ internal fun ArtistDetail(
 ) {
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
-    // 2026-12-10 定位"退出落地后歌手名/操作栏漏出"：记录每次歌手页**实例**的诞生，
-    // 配合 EXITFLAGS/PROMOTE 日志可判断落地换手是否发生了重建、参数是否异常。
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        com.shiyin.music.ui.Diag.d(
-            "FlyDebug",
-            "ArtistDetail COMPOSE name=$name overlay=${overlay != null} " +
-                "pageActive=${overlay?.pageActive} hoist=${overlay?.hoist} " +
-                "restore=$restoreSnapshot listOpen=${vm.artistAlbumListOpen} " +
-                "snap=${vm.artistUiState(name)?.let { "${it.firstVisibleIndex}/${it.firstVisibleOffset}" }}",
-        )
-    }
     val artistTracks = vm.artistsMap()[name]
     if (artistTracks == null) {
         androidx.compose.runtime.LaunchedEffect(name) {
