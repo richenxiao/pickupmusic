@@ -446,4 +446,199 @@ class PlayerToAlbumStartFlashTest {
         rec.frames.forEach { it.recycle() }
         rec.frames.clear()
     }
+
+    /**
+     * 2026-12-10 用户复报③：播放页→专辑修好后，「再退出」回到歌手页时，播放页大封面
+     * （624×624）**永久悬停在原位不消失**。共享飞行层挂到根级后，若反向效果在武装
+     * 与起飞之间被打断（back 落在 withFrameNanos 前 / 落定清理被取消），active 停在
+     * true、started 停在 false —— 层按 p=0 在源矩形原地画，永不退场（旧实现层挂在
+     * sheet 里，关窗会连带销毁，把问题盖住了）。
+     *
+     * 路径复刻用户操作：歌手页 → 打开专辑 → 播放 → 展开播放页 → 点封面（反向飞回）
+     * → 落定 → 返回（专辑退出、歌手页升位）→ 画面上不得残留大封面块。
+     */
+    @Test
+    fun 反向飞回落定后返回歌手页_不得留下悬停封面() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        track!!
+
+        // 1) 进歌手页（从音乐库直开，不带播放页封面飞行）。
+        val artistName = com.shiyin.music.data.MediaScanner.splitArtists(track.artist).singleOrNull()
+        assertTrue("夹具曲目不是单歌手", artistName != null)
+        rule.runOnUiThread { v.goArtistOf(track.id) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+
+        // 2) 歌手页点专辑卡 → 专辑页（behind=歌手页，返回时升位）。
+        rule.runOnUiThread { v.openAlbumFromArtistFlight(marker.albumKey) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album && !v.detailBusy
+        }
+        rule.waitForIdle()
+
+        // 3) 播放并展开播放页。
+        rule.runOnUiThread { v.play(track.id); v.playerOpen = true }
+        val rec = MotionRecorder(rule, out, "EX", mainView = { rule.activity.window.decorView })
+        rec.begin()
+        var w = 0
+        while (w < 300 && v.playerCoverRectScreen == null) {
+            rec.step(1); w++
+        }
+        assertTrue("播放页封面没有布局", v.playerCoverRectScreen != null)
+        rec.step(6)
+
+        // 4) 点封面：反向飞回已开专辑。
+        rule.runOnUiThread { v.startPlayerCoverFlight(track.id, marker.albumKey) }
+        var n = 0
+        while (n < 200 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f ||
+                v.playerReturnToExistingDetail)
+        ) {
+            rec.step(1); n++
+        }
+        rec.step(10)
+
+        // 5) 返回：专辑退出 → 歌手页升位。
+        rule.runOnUiThread { v.requestCloseDetail() }
+        var m = 0
+        while (m < 300 && (v.detailBusy || v.detailPromoteBehind)) {
+            rec.step(1); m++
+        }
+        rec.step(24)
+        rec.end()
+
+        // 判据：退出后的最后 20 帧不得出现大封面块（≥250px）——悬停的飞行层就是一块
+        // 624×624 品红。歌手页自己的专辑卡是 212，不会被算进来。
+        val tail = rec.frames.drop((rec.frames.size - 20).coerceAtLeast(0))
+        var worst = -1
+        var worstF = -1
+        tail.forEachIndexed { i, b ->
+            val f = rec.frames.size - tail.size + i
+            val big = findBlocks(b, 0xFFFF00FF.toInt(), 60, 400)
+                .filter { minOf(it.w, it.h) >= 250 }
+            if (big.isNotEmpty() && worst < 0) { worst = big.size; worstF = f }
+        }
+        println(
+            "STARTFLASH EX 结束态 opened=${v.openedDetail?.type} ret=${v.playerReturnToExistingDetail} " +
+                "frames=${rec.frames.size} 悬停大封面帧=$worstF",
+        )
+        assertTrue(
+            "退出后封面悬停：f=$worstF 仍画着大封面块（共享飞行层 active 卡死）",
+            worst < 0,
+        )
+        rec.frames.forEach { it.recycle() }
+        rec.frames.clear()
+    }
+
+    /**
+     * 同上悬停问题的**打断版**：点封面后 3–4 帧内立即返回。共享飞行层在这条路径上
+     * 会先武装（active=true）再等落点/等滚回顶部才起飞（started=true）；武装与起飞
+     * 之间被打断、且没有任何一条退出路径清掉 active ⇒ 层以 p=0 永久悬停在播放页
+     * 封面原位（用户 18:23 截图）。两条入口各来一次：反向（专辑已开）与前向（从歌手
+     * 页面上的播放页点封面开专辑）。
+     */
+    @Test
+    fun 点封面后立即返回_不得留下悬停封面() {
+        val v = boot()
+        val marker = Fixtures.seed(ctx, v)
+        rule.waitForIdle()
+        val track = v.tracksRaw.firstOrNull {
+            com.shiyin.music.data.albumKeyOf(it.album, it.artist, it.albumId) == marker.albumKey
+        }
+        assertTrue("夹具专辑没有曲目", track != null)
+        track!!
+
+        fun settleAll(tag: String) {
+            var n = 0
+            while (n < 400) {
+                rule.mainClock.advanceTimeByFrame(); n++
+                if (!v.detailBusy && !v.detailPromoteBehind && n > 30) break
+            }
+            repeat(20) { rule.mainClock.advanceTimeByFrame() }
+            runCatching { rule.waitForIdle() }
+            println("STARTFLASH IT settle($tag) opened=${v.openedDetail?.type} ret=${v.playerReturnToExistingDetail} open=${v.playerOpen}")
+        }
+
+        fun assertNoStuckCover(tag: String) {
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            rule.runOnUiThread { view.draw(canvas) }
+            val big = findBlocks(bmp, 0xFFFF00FF.toInt(), 60, 400).filter { minOf(it.w, it.h) >= 250 }
+            println(
+                "STARTFLASH IT [$tag] 大封面块=${big.size} " +
+                    big.joinToString(" | ") { "(%.0f,%.0f %dx%d)".format(it.cx, it.cy, it.w, it.h) },
+            )
+            bmp.recycle()
+            assertTrue("$tag：返回后大封面仍悬停（${big.size} 块）", big.isEmpty())
+        }
+
+        fun closeDetailUntilGone(tag: String) {
+            rule.runOnUiThread { v.requestCloseDetail() }
+            settleAll(tag)
+            // back 落在 detailBusy/飞行中会被拒 —— 用户快速连按也会再按，这里补按直到真关掉。
+            var guard = 0
+            while (guard < 4 && v.openedDetail != null) {
+                guard++
+                rule.runOnUiThread { v.requestCloseDetail() }
+                settleAll("$tag-retry$guard")
+            }
+        }
+
+        // ── 变体 1：专辑已开（反向往回）→ 点封面后 3 帧立即返回 ─────────────────
+        rule.runOnUiThread {
+            v.libChip = "albums"; v.tab = com.shiyin.music.Tab.Library
+            v.openLibraryAlbumDetail(
+                marker.albumKey,
+                com.shiyin.music.ui.libFlightKey("album:${marker.albumKey}"),
+            )
+        }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Album && !v.detailBusy
+        }
+        rule.waitForIdle()
+        rule.runOnUiThread { v.play(track.id); v.playerOpen = true }
+        var w = 0
+        while (w < 300 && v.playerCoverRectScreen == null) {
+            rule.mainClock.advanceTimeByFrame(); w++
+        }
+        repeat(6) { rule.mainClock.advanceTimeByFrame() }
+        rule.runOnUiThread { v.startPlayerCoverFlight(track.id, marker.albumKey) }
+        repeat(3) { rule.mainClock.advanceTimeByFrame() }
+        closeDetailUntilGone("V1")
+        assertNoStuckCover("反向-立即返回")
+
+        // 归位：把播放页关掉、回到干净页面。
+        rule.runOnUiThread {
+            if (v.playerOpen) v.playerCloseRitual?.invoke()
+            if (v.openedDetail != null) v.requestCloseDetail()
+        }
+        settleAll("V1-clean")
+
+        // ── 变体 2：从歌手页的播放页点封面（前向开专辑）→ 立即返回 ─────────────
+        val artistName = com.shiyin.music.data.MediaScanner.splitArtists(track.artist).singleOrNull()
+        rule.runOnUiThread { v.goArtistOf(track.id) }
+        rule.waitUntil(30_000) {
+            v.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist && !v.detailBusy
+        }
+        runCatching { rule.waitForIdle() }
+        rule.runOnUiThread { v.play(track.id); v.playerOpen = true }
+        var w2 = 0
+        while (w2 < 300 && v.playerCoverRectScreen == null) {
+            rule.mainClock.advanceTimeByFrame(); w2++
+        }
+        repeat(6) { rule.mainClock.advanceTimeByFrame() }
+        println("STARTFLASH IT V2 artist=${artistName} opened=${v.openedDetail?.flightKey}")
+        rule.runOnUiThread { v.startPlayerCoverFlight(track.id, marker.albumKey) }
+        repeat(3) { rule.mainClock.advanceTimeByFrame() }
+        closeDetailUntilGone("V2")
+        assertNoStuckCover("前向-立即返回")
+    }
 }
