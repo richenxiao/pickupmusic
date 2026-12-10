@@ -1315,6 +1315,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var detailStackBelow by mutableStateOf<com.shiyin.music.ui.DetailRef?>(null)
 
     var detailPromoteBehind by mutableStateOf(false)
+        private set
+    /** 底层升位完成（UI → VM 命令，单写入口）：退出落定后把 [detailBehind] 抬回前台。 */
+    fun consumePromoteBehind(): com.shiyin.music.ui.DetailRef? {
+        val behind = detailBehind
+        detailPromoteBehind = false
+        detailBehind = null
+        traceNav("promoteConsumed")
+        return behind
+    }
+    /** 压栈的源详情层飞行结束（UI → VM 命令，单写入口）。 */
+    fun clearStackBelow() {
+        if (detailStackBelow == null) return
+        detailStackBelow = null
+        traceNav("stackBelowClear")
+    }
     /** 专辑→歌手页返回：封面从专辑大图飞回歌手页那张专辑卡。 */
     var artistReturnFlight by mutableStateOf(false)
     /** 进入/退出飞行期间为 true：按定稿规则忽略新的打开/关闭/切 tab 请求。

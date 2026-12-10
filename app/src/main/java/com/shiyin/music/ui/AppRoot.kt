@@ -4713,7 +4713,8 @@ private fun DetailOverlayHost(
             detailSideTextHidden = false
             // H4：源层在**飞行结束后**才处理。压栈的源详情页到这一刻才从组合里撤掉；
             // 提前撤就是真机上那条"源页内容一帧内整体消失、随后只剩空页"。
-            vm.detailStackBelow = null
+            // 经 VM 命令写（单一写者），UI 不得直接赋值。
+            vm.clearStackBelow()
         } else if (shown != null) {
             // 退出的相位/可见性已在组合期置好；退出时钟/退出文字在下面的退场流程里
             // 启动：那边要先等源页列表组合出来，两边必须同一帧起跑。
@@ -4916,10 +4917,9 @@ private fun DetailOverlayHost(
             vm.detailArtistTextHiddenKey = null
             detailSideTextHidden = false
             // 详情栈底层：专辑退场完成后把歌手页提升为前台（同一份页面，不再播进入动画）。
-            val behind = vm.detailBehind
-            if (behind != null && vm.detailPromoteBehind) {
-                vm.detailPromoteBehind = false
-                vm.detailBehind = null
+            // 经 VM 命令写（单一写者），UI 不得直接赋值。
+            val behind = vm.consumePromoteBehind()
+            if (behind != null) {
                 promotedRef = behind
                 shown = behind
                 phase = com.shiyin.music.ui.OverlayPhase.Idle
