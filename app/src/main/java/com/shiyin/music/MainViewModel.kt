@@ -1174,9 +1174,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 必须经本函数选边**：专辑栏开着 = 行锚（退场要落回行），否则 = 卡片锚。
      */
     fun artistAnchorKey(flightKey: String): String =
-        if (flightKey.startsWith("artist-album-") && artistAlbumListOpen)
-            "artist-album-row-" + flightKey.removePrefix("artist-album-")
-        else flightKey
+        flightAnchors.resolvedTitleKey(flightKey, artistAlbumListOpen)
     var artistMerge by mutableStateOf(false)
 
     fun closeArtistAlbumList() {
@@ -1404,8 +1402,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * （root 坐标）。点击那一刻取快照当起点 —— 不走 Compose 共享元素的注册帧，
      * 因此能跟文字在**同一帧**起飞（D2/D3）。
      */
-    val flightSrcRects =
-        androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
+    /**
+     * 2026-12-11 解耦合：转场锚点注册表统一归 [FlightAnchorRegistry] 持有；
+     * 下面这些属性是**同名别名**（纯所有权搬移，调用点与行为零变化）。
+     */
+    val flightAnchors = com.shiyin.music.ui.FlightAnchorRegistry()
+    val flightSrcRects get() = flightAnchors.srcCoverRects
 
     /**
      * 每层**进入时**记下的源卡片矩形（root 坐标），按 flightKey 隔离。
@@ -1415,7 +1417,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * V2-4"只有字在飞"）。这份快照不随源页销毁消失，退出时作为回退值；
      * key 按层隔离，不会像宿主里那份残留快照那样串到别的层。
      */
-    val flightEntryRects = HashMap<String, androidx.compose.ui.geometry.Rect>()
+    val flightEntryRects get() = flightAnchors.entryRects
 
     /**
      * 飞行层接管期间，源卡片/详情页要把静态封面藏起来（避免两处同时可见）。
@@ -1509,14 +1511,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 就登记，点击帧按 key 直接取，第一帧就有锚点。
      * 元素滚出视野/被回收时由 DisposableEffect 摘除，避免拿陈旧锚点伪装飞行。
      */
-    val srcTitleAnchors = androidx.compose.runtime.mutableStateMapOf<String, com.shiyin.music.ui.TextAnchor>()
-    val srcArtistAnchors = androidx.compose.runtime.mutableStateMapOf<String, com.shiyin.music.ui.TextAnchor>()
+    val srcTitleAnchors get() = flightAnchors.titleAnchors
+    val srcArtistAnchors get() = flightAnchors.artistAnchors
 
     fun titleAnchorOf(flightKey: String?): com.shiyin.music.ui.TextAnchor? =
-        if (flightKey == null) null else srcTitleAnchors[flightKey]
+        flightAnchors.titleAnchorOf(flightKey)
 
     fun artistAnchorOf(flightKey: String?): com.shiyin.music.ui.TextAnchor? =
-        if (flightKey == null) null else srcArtistAnchors[flightKey]
+        flightAnchors.artistAnchorOf(flightKey)
 
     // ── 歌手名飞行锚点：按「实体+角色」登记，不按位置/文字 ─────────────────────
     // key = "artist|<名字>|<角色>"；角色见 com.shiyin.music.ui.ArtistRole。
@@ -1524,8 +1526,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // 刻意不在 onDispose 摘除：专辑页飞走/落定后被移出组合，退出时还要靠这份几何
     // 飞回原位（与 srcTitleAnchors 同一个理由）。滚动导致元素离开视口时，由宿主在
     // 起飞前做视口校验 —— 锚点不在屏内 = 不飞。
-    val artistNameAnchors =
-        androidx.compose.runtime.mutableStateMapOf<String, com.shiyin.music.ui.ArtistNameAnchor>()
+    val artistNameAnchors get() = flightAnchors.artistNameAnchors
 
     fun artistNameAnchorKey(name: String, role: String) = "artist|${name.trim()}|$role"
 
