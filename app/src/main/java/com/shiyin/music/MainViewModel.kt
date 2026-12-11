@@ -1165,6 +1165,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var artistKey by mutableStateOf<String?>(null)
     /** 歌手页的「展开全部」专辑列表：覆盖层模式下也保持一级返回层级。 */
     var artistAlbumListOpen by mutableStateOf(false)
+    /**
+     * 2026-12-11：`artist-album-*` 的两套锚点（专辑栏子页行 / 歌手页 2 列专辑卡）
+     * 用命名空间隔离。日志实测两侧在转场里每帧交替覆写同一个 key（rowTitle y=358
+     * 与 cardTitle y=971 同帧轮写）⇒ 飞行体目标在两个位置间跳（用户："仍乱飞"=
+     * 落到被盖住的卡片位置，"剧烈抖动"=每帧目标不同）。
+     * 行侧写 `artist-album-row-<专辑>`；卡片侧仍写规范 key。**所有读锚点的地方
+     * 必须经本函数选边**：专辑栏开着 = 行锚（退场要落回行），否则 = 卡片锚。
+     */
+    fun artistAnchorKey(flightKey: String): String =
+        if (flightKey.startsWith("artist-album-") && artistAlbumListOpen)
+            "artist-album-row-" + flightKey.removePrefix("artist-album-")
+        else flightKey
     var artistMerge by mutableStateOf(false)
 
     fun closeArtistAlbumList() {
@@ -1683,7 +1695,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 起点矩形在**点击这一刻**存快照：音乐库详情打开会把列表整页换成占位，源行的
         // onDispose 在同一遍重组里就删掉了 flightSrcRects 那条 —— 宿主随后读到 null，
         // 飞行层不武装，封面整段停在详情位（用户 2026-11-14 V2-4"只有字在飞"）。
-        flightSrcRects[flightKey]?.let { flightEntryRects[flightKey] = it }
+        // 起点快照同样按“当前可见的那一侧”取：从专辑栏行进入时 artistAlbumListOpen
+        // 仍为 true，必须抓到行矩形而不是被盖住的卡片矩形（见 artistAnchorKey）。
+        (flightSrcRects[artistAnchorKey(flightKey)] ?: flightSrcRects[flightKey])
+            ?.let { flightEntryRects[flightKey] = it }
         com.shiyin.music.ui.Diag.d("FlyDebug", "openDetailInternal type=$type id=$id flight=$flightKey manual=$manualCover coverTrack=$coverTrackId sourceTab=$sourceTab")
 
         // 专辑从「展开全部」列表打开时，关闭专辑仍回到这张列表；

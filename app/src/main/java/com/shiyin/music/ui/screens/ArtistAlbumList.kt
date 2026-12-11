@@ -399,8 +399,10 @@ private fun AlbumRow(
                 // 必须在 graphicsLayer 之后（里面）—— 与歌手页专辑卡同一条教训。
                 .shadowSm(RoundedCornerShape(6.dp))
                 .onGloballyPositioned { coords ->
+                    // 2026-12-11：行侧锚点写进**独立命名空间**（行 vs 歌手页卡片曾同 key
+                    // 逐帧交替覆写 ⇒ 飞行体目标乱跳）。读取统一走 vm.artistAnchorKey。
                     val b = coords.boundsInRoot()
-                    val key = "artist-album-${album.key}"
+                    val key = "artist-album-row-${album.key}"
                     val r = androidx.compose.ui.geometry.Rect(b.left, b.top, b.right, b.bottom)
                     if (vm.flightSrcRects[key] != r) vm.flightSrcRects[key] = r
                 },
@@ -417,7 +419,7 @@ private fun AlbumRow(
                     }
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
-                        val key = "artist-album-${album.key}"
+                        val key = "artist-album-row-${album.key}"
                         val a = com.shiyin.music.ui.TextAnchor(
                             b.left, b.top, b.width, b.height, 13.5f,
                             // 落地帧按真实卡片样式绘制（退出方向的终点是这张卡片）。
