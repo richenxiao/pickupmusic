@@ -4221,33 +4221,28 @@ private fun DetailOverlayHost(
         // 源封面 = 点击那一帧卡片的布局矩形（root 坐标 → 宿主坐标）。
         // 现查登记表；音乐库那类"详情打开即整页替换"的入口，卡片已在同一遍重组里
         // 被销毁、登记表那条被 onDispose 删掉，回退到点击那一刻存的快照。
-        // M20：直接掐掉飞行层（flySrc 恒 null）——两端静态元素不再隐藏、飞行体从不组合。
-        flySrc = if (com.shiyin.music.ui.AnimProbe.has(com.shiyin.music.ui.AnimProbe.INJ_FLYER_OFF)) {
-            null
-        } else {
-            (vm.flightSrcRects[vm.artistAnchorKey(open.flightKey)]
+        // 2026-12-11 解耦第 3 步：飞哪些元素 / 藏哪些字 / 从哪起飞 / 用哪个锚点
+        // 统一由 DetailTransitionPlanner.planEnter 判定，这里只执行计划。
+        val plan = DetailTransitionPlanner.planEnter(
+            flightKey = open.flightKey,
+            manualCover = open.manualCover,
+            manualNoSheet = open.manualNoSheet,
+            // M20：直接掐掉飞行层（flySrc 恒 null）——两端静态元素不再隐藏、飞行体从不组合。
+            flyerDisabled = com.shiyin.music.ui.AnimProbe.has(
+                com.shiyin.music.ui.AnimProbe.INJ_FLYER_OFF,
+            ),
+            srcCoverRoot = (vm.flightSrcRects[vm.artistAnchorKey(open.flightKey)]
                 ?: vm.flightSrcRects[open.flightKey]
-                ?: vm.flightEntryRects[open.flightKey])?.let { r ->
-                val o = hostOriginRoot
-                androidx.compose.ui.geometry.Rect(
-                    r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
-                )
-            }
-        }
+                ?: vm.flightEntryRects[open.flightKey]),
+            hostOrigin = hostOriginRoot,
+            titleAnchorPresent = vm.titleAnchorOf(open.flightKey) != null,
+            artistNameAnchorEntering = vm::artistNameAnchorEntering,
+            artistAnchorPresent = vm.artistAnchorOf(open.flightKey) != null,
+        )
+        flySrc = plan.flyTo
         // 目标还没量到之前先按源画：第一帧就从卡片位置开始，不留空洞。
-        flyDst = flySrc
-        // 2026-12-10 用户拍板：歌手页 ↔ 专辑**只飞封面，不飞名字**。元素开关统一由
-        // DetailFlightPolicy 判定（进入/退出同源，不再各自散写）。专辑页真实标题
-        // 与普通页面一样随布局直接出现。
-        val fliesTitle = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(open.flightKey)
-        // 详情端两行字**从第一次组合就**进入"由飞行层承载"状态：隐藏真实标题的
-        // 前缀、由飞行体画它。原先这条在 LaunchedEffect(open) 里置位，点击帧的
-        // 真实标题还是 alpha=1（实测第 6 帧 alpha=1、第 7 帧才 0）—— 观感就是
-        // "标题先出现在终点、再跳回起点飞"（E2）。
-        // 只对**飞标题**的入口隐藏：飞 = 由飞行体承载（藏真身）；不飞（如歌手页↔专辑）
-        // = 真实标题按普通布局直接显示。2026-12-10 回归：这里曾写成 && !fliesTitle，
-        // 把首页等飞标题入口的真实标题提前显示了（未落地名字已在位）。
-        detailSideTextHidden = (!open.manualCover || open.manualNoSheet) && fliesTitle
+        flyDst = plan.flyTo
+        detailSideTextHidden = plan.hideDetailTitle
         flyerEntering = true
         // 清掉上一轮的**终点**锚点（同一帧的布局期会写回本次的真实值）：留着旧专辑的
         // 落点会让本次飞行体第一帧飞向错误位置。清在这里而不是效果里 —— 效果跑在
@@ -4255,13 +4250,8 @@ private fun DetailOverlayHost(
         // 飞行体、第 8 帧才出现）。
         tgtTitle = null
         tgtArtist = null
-        showTitleFlyer = fliesTitle && (vm.titleAnchorOf(open.flightKey) != null ||
-            FlightKeys.artistNameOf(open.flightKey)?.let { n ->
-                FlightKeys.artistSrcRoleOf(open.flightKey)?.let { r ->
-                    vm.artistNameAnchorEntering(n, r) != null
-                }
-            } == true)
-        showArtistFlyer = vm.artistAnchorOf(open.flightKey) != null
+        showTitleFlyer = plan.showTitleFlyer
+        showArtistFlyer = plan.showArtistFlyer
         // 源页文字的隐藏**不能**在点击这一帧无条件写：此刻终点锚点刚被清空、飞行体
         // 还没组合出来（tgtTitle==null），源标题一藏，标题行就是一帧空白（浅色主题
         // 下表现成"闪白"，用户 2026-11-14 复测）。改由下面的 LaunchedEffect 统一

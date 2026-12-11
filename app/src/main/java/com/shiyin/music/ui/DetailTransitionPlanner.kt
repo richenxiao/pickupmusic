@@ -13,10 +13,75 @@ import androidx.compose.ui.geometry.Rect
  * 这里把判定收成**纯函数**：输入都是值（或只读查询），输出一个计划数据类；
  * 宿主只负责把计划落到 Compose 状态/统一时钟上。视觉与时序仍由宿主执行，
  * 本文件不碰任何状态。
- *
- * 搬迁约定：逐块搬、每块验证；先 [planExit]，再 [planEnter]。
  */
 object DetailTransitionPlanner {
+
+    /** root 坐标矩形 → 宿主内容坐标（文字/封面飞行层相对 host 内容原点）。 */
+    private fun toHost(r: Rect, hostOrigin: Offset): Rect = Rect(
+        r.left - hostOrigin.x,
+        r.top - hostOrigin.y,
+        r.right - hostOrigin.x,
+        r.bottom - hostOrigin.y,
+    )
+
+    /**
+     * 进入计划。字段即宿主要写入的状态：
+     *  · [flyTo]            —— 封面飞行体起点/终点（宿主坐标；null = 不飞封面）
+     *  · [fliesTitle]       —— 本入口是否飞标题（元素开关）
+     *  · [hideDetailTitle]  —— 详情侧真实标题是否从第一次组合就隐藏
+     *  · [showTitleFlyer]/[showArtistFlyer] —— 是否组合文字/歌手名飞行体
+     */
+    data class EnterPlan(
+        val flyTo: Rect?,
+        val fliesTitle: Boolean,
+        val hideDetailTitle: Boolean,
+        val showTitleFlyer: Boolean,
+        val showArtistFlyer: Boolean,
+    )
+
+    fun planEnter(
+        flightKey: String,
+        manualCover: Boolean,
+        manualNoSheet: Boolean,
+        /** M20 注入：直接掐掉飞行层（flySrc 恒 null，两端静态元素不再隐藏）。 */
+        flyerDisabled: Boolean,
+        /** 按"可见那一侧"解析好的源封面矩形（root 坐标）；宿主已用 artistAnchorKey 选过边。 */
+        srcCoverRoot: Rect?,
+        /** host 内容原点（root 坐标）。 */
+        hostOrigin: Offset,
+        titleAnchorPresent: Boolean,
+        /** 进入方向歌手名锚点查询（实体, 角色）。 */
+        artistNameAnchorEntering: (String, String) -> ArtistNameAnchor?,
+        artistAnchorPresent: Boolean,
+    ): EnterPlan {
+        val flySrc = if (flyerDisabled) null else srcCoverRoot?.let { toHost(it, hostOrigin) }
+        // 2026-12-10 用户拍板：歌手页 ↔ 专辑**只飞封面，不飞名字**。元素开关统一由
+        // DetailFlightPolicy 判定（进入/退出同源，不再各自散写）。专辑页真实标题
+        // 与普通页面一样随布局直接出现。
+        val fliesTitle = DetailFlightPolicy.fliesTitle(flightKey)
+        // 详情端两行字**从第一次组合就**进入"由飞行层承载"状态：隐藏真实标题的前缀、
+        // 由飞行体画它。原先这条在 LaunchedEffect(open) 里置位，点击帧的真实标题
+        // 还是 alpha=1（实测第 6 帧 alpha=1、第 7 帧才 0）—— 观感就是"标题先出现在
+        // 终点、再跳回起点飞"（E2）。
+        // 只对**飞标题**的入口隐藏：飞 = 由飞行体承载（藏真身）；不飞 = 真实标题按
+        // 普通布局直接显示。2026-12-10 回归：这里曾写成 && !fliesTitle，把首页等
+        // 飞标题入口的真实标题提前显示了（未落地名字已在位）。
+        val hideDetailTitle = (!manualCover || manualNoSheet) && fliesTitle
+        val artistNameFound = FlightKeys.artistNameOf(flightKey)?.let { n ->
+            FlightKeys.artistSrcRoleOf(flightKey)?.let { r ->
+                artistNameAnchorEntering(n, r) != null
+            }
+        } == true
+        val showTitleFlyer = fliesTitle && (titleAnchorPresent || artistNameFound)
+
+        return EnterPlan(
+            flyTo = flySrc,
+            fliesTitle = fliesTitle,
+            hideDetailTitle = hideDetailTitle,
+            showTitleFlyer = showTitleFlyer,
+            showArtistFlyer = artistAnchorPresent,
+        )
+    }
 
     /**
      * 退出计划。字段即宿主要写入的状态：
@@ -65,15 +130,7 @@ object DetailTransitionPlanner {
         artistNameAnchorExiting: (String) -> ArtistNameAnchor?,
         artistAnchorPresent: Boolean,
     ): ExitPlan {
-        val toHost: (Rect) -> Rect = { r ->
-            Rect(
-                r.left - hostOrigin.x,
-                r.top - hostOrigin.y,
-                r.right - hostOrigin.x,
-                r.bottom - hostOrigin.y,
-            )
-        }
-        var flySrc = srcCoverRoot?.let(toHost)
+        var flySrc = srcCoverRoot?.let { toHost(it, hostOrigin) }
         var dst = flyDst
         var tgt = tgtCover
         // 2026-12-07 的旧病灶仍要防：写真矩形 0,0,720,640 曾泄漏成起点 → 封面整屏
