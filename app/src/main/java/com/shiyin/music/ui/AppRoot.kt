@@ -4658,67 +4658,43 @@ private fun DetailOverlayHost(
         val closing = shown!!
         phase = com.shiyin.music.ui.OverlayPhase.Exiting
         com.shiyin.music.ui.Flight.arm(closing.flightKey, exiting = true)
-        // 退出起点 = 详情封面当前位置；终点 = 进入时记下的源卡片矩形。
-        // 源页此刻已被占位，重新组合要两帧，因此终点用进入时那份快照；
-        // 结束前若源行已经登记了新矩形（滚动过）就用新的。
-        //
-        // 2026-11-14：退出时**现查锚点登记表**并写回 flySrc，不再沿用宿主里残留的
-        // 上一层快照。残留值会打向错误矩形：专辑→歌手（只飞名字、无封面源）把
-        // flySrc 置 null，再点专辑卡又把它换成专辑栏卡矩形；之后歌手层退出若沿用
-        // 残留，写真会飞向专辑栏卡甚至更早一层的卡片（用户录屏 V2-3"封面错乱
-        // 飞回首页位置"）；提升回来的专辑退出时残留为 null ⇒ 封面整段不飞、只有
-        // 字飞（V2-4）。现查：本层登记过起点矩形才武装封面飞行，没有就不飞封面
-        // （页面淡出已足够交代）。
-        // 2026-12-10 用户要求：歌手页→专辑的**提升返回**封面也要落回歌手页的专辑卡
-        // （此前只飞名字）。起点 = 专辑页封面最后一次实测矩形（tgtCover/flyDst，
-        // 专辑页在前台时由 onCoverAnchor 写入）；终点 = 歌手页专辑卡常驻登记的矩形。
-        // 2026-12-07 的旧病灶仍要防：写真矩形 0,0,720,640 曾泄漏成起点 → 封面整屏
-        // 闪一下。封面宽不可能接近整屏（实测 480 vs 720），按此丢弃可疑矩形。
-        flySrc = (vm.flightSrcRects[vm.artistAnchorKey(closing.flightKey)]
-            ?: vm.flightSrcRects[closing.flightKey]
-            ?: vm.flightEntryRects[closing.flightKey])
-            ?.let { r ->
-                val o = hostOriginRoot
-                androidx.compose.ui.geometry.Rect(
-                    r.left - o.x, r.top - o.y, r.right - o.x, r.bottom - o.y,
-                )
-            }
-        if (vm.detailPromoteBehind) {
-            val dst = flyDst
-            if (dst == null || dst.width >= rootView.width * 0.9f) {
-                tgtCover = null
-                flyDst = null
-                flySrc = null
-            }
-        }
-        vm.flightExitFrom = flyDst
-        vm.flightExitTo = flySrc
-        // 元素开关统一由 DetailFlightPolicy 判定（与进入同源）。
-        val fliesTitle = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(closing.flightKey)
-        // 不飞标题的退出一律从起飞帧就隐藏真实标题：否则淡出期间两层页面的文字
-        // 交叉叠着淡（用户复报⑥："退出过程中专辑的名字会闪"）。
-        detailSideTextHidden = com.shiyin.music.ui.DetailFlightPolicy.hideDetailTitleOnExit(closing.flightKey)
-        // 起飞帧锁存目标锚点（见 exitAnchorKey / exitTitleAnchor 注释）：整段飞行
-        // 既不按开合状态改道，也不追着正在滑出的行跑。
-        exitAnchorKey = vm.artistAnchorKey(closing.flightKey)
-        exitTitleAnchor = vm.titleAnchorOf(exitAnchorKey!!)
+        // 退出起点 = 详情封面当前位置；终点 = 进入时记下的源卡片矩形（源页此刻已被
+        // 占位，重新组合要两帧，所以用进入快照；落地前源行若登记了新矩形就用新的）。
+        // 2026-12-11 解耦第 3 步：飞哪些元素 / 藏哪些字 / 从哪飞到哪 / 用哪个锚点
+        // 统一由 DetailTransitionPlanner.planExit 判定，这里只执行计划。
+        val plan = DetailTransitionPlanner.planExit(
+            flightKey = closing.flightKey,
+            detailType = closing.type,
+            srcCoverRoot = (vm.flightSrcRects[vm.artistAnchorKey(closing.flightKey)]
+                ?: vm.flightSrcRects[closing.flightKey]
+                ?: vm.flightEntryRects[closing.flightKey]),
+            hostOrigin = hostOriginRoot,
+            flyDst = flyDst,
+            tgtCover = tgtCover,
+            promoteBehind = vm.detailPromoteBehind,
+            rootWidth = rootView.width,
+            rootHeight = rootView.height,
+            resolveAnchorKey = vm::artistAnchorKey,
+            titleAnchorOf = vm::titleAnchorOf,
+            artistNameAnchorExiting = vm::artistNameAnchorExiting,
+            artistAnchorPresent = vm.artistAnchorOf(closing.flightKey) != null,
+        )
+        flySrc = plan.flyTo
+        flyDst = plan.flyFrom
+        tgtCover = plan.tgtCover
+        vm.flightExitFrom = plan.flyFrom
+        vm.flightExitTo = plan.flyTo
+        detailSideTextHidden = plan.hideDetailTitle
+        exitAnchorKey = plan.anchorKey
+        exitTitleAnchor = plan.titleAnchor
         exitFlightDone = false
         flyerEntering = false
         // 与进入侧同一个教训：这两个开关若留给 LaunchedEffect 去置位，退出第 1–3 帧
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
-        showTitleFlyer = fliesTitle && (vm.titleAnchorOf(exitAnchorKey!!) != null ||
-            FlightKeys.artistNameOf(closing.flightKey)?.let { n ->
-                // 退出：只认当前可见页面上的同名锚点（专辑页优先）。
-                vm.artistNameAnchorExiting(n) != null
-            } == true)
-        showArtistFlyer = vm.artistAnchorOf(closing.flightKey) != null
+        showTitleFlyer = plan.showTitleFlyer
+        showArtistFlyer = plan.showArtistFlyer
         // 同进入侧：源页文字的隐藏与飞行体组合同帧写入，避免"两边文字同时亮一帧"。
-        vm.detailTextHiddenKey = closing.flightKey.takeIf {
-            // 封面已滚出详情时只飞封面；源页专辑名不参与过渡，不能藏到落地后刷新。
-            fliesTitle && (tgtCover == null || (tgtCover!!.width > 0f && tgtCover!!.height > 0f &&
-                tgtCover!!.bottom > 0f && tgtCover!!.top < rootView.height) ||
-            closing.type == com.shiyin.music.ui.DetailType.Artist)
-        }
+        vm.detailTextHiddenKey = closing.flightKey.takeIf { plan.hideSourceTitle }
         vm.detailArtistTextHiddenKey = closing.flightKey
     }
 
