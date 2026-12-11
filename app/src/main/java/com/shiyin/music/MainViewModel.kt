@@ -1528,7 +1528,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // 起飞前做视口校验 —— 锚点不在屏内 = 不飞。
     val artistNameAnchors get() = flightAnchors.artistNameAnchors
 
-    fun artistNameAnchorKey(name: String, role: String) = "artist|${name.trim()}|$role"
+    // 2026-12-11 解耦第 2 步：键名解析统一收进 FlightKeys（纯函数），这里只做委托。
+    fun artistNameAnchorKey(name: String, role: String) =
+        com.shiyin.music.ui.FlightKeys.artistNameAnchorKey(name, role)
 
     fun putArtistNameAnchor(
         name: String,
@@ -1573,16 +1575,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         name: String,
         role: String,
     ): com.shiyin.music.ui.ArtistNameAnchor? =
-        artistNameAnchor(name, role)
-            ?: pendingArtistNameSrc?.takeIf { it.first == name }?.second
+        com.shiyin.music.ui.FlightKeys.artistAnchorEntering(
+            name = name,
+            role = role,
+            lookup = { n, r -> artistNameAnchor(n, r) },
+            pendingSrc = pendingArtistNameSrc,
+        )
 
     /**
      * 退出方向：只认**当前可见页面**上的同名锚点（专辑页优先，其次播放页）。
      * 都找不到 = 不飞（由整层淡出接管）。
      */
     fun artistNameAnchorExiting(name: String): com.shiyin.music.ui.ArtistNameAnchor? =
-        artistNameAnchor(name, com.shiyin.music.ui.ArtistRole.Album)
-            ?: artistNameAnchor(name, com.shiyin.music.ui.ArtistRole.Player)
+        com.shiyin.music.ui.FlightKeys.artistAnchorExiting(
+            name = name,
+            lookup = { n, r -> artistNameAnchor(n, r) },
+        )
 
     // ── 播放页跨窗口封面飞行（P1）────────────────────────────────────────
     /** 播放页大封面在**屏幕坐标**下的矩形（由 PlayerScreen onGloballyPositioned 写入）。 */

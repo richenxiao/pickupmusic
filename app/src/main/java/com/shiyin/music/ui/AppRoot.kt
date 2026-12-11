@@ -4256,8 +4256,8 @@ private fun DetailOverlayHost(
         tgtTitle = null
         tgtArtist = null
         showTitleFlyer = fliesTitle && (vm.titleAnchorOf(open.flightKey) != null ||
-            artistNameOfFlightKey(open.flightKey)?.let { n ->
-                artistSrcRoleOfFlightKey(open.flightKey)?.let { r ->
+            FlightKeys.artistNameOf(open.flightKey)?.let { n ->
+                FlightKeys.artistSrcRoleOf(open.flightKey)?.let { r ->
                     vm.artistNameAnchorEntering(n, r) != null
                 }
             } == true)
@@ -4707,7 +4707,7 @@ private fun DetailOverlayHost(
         // 与进入侧同一个教训：这两个开关若留给 LaunchedEffect 去置位，退出第 1–3 帧
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
         showTitleFlyer = fliesTitle && (vm.titleAnchorOf(exitAnchorKey!!) != null ||
-            artistNameOfFlightKey(closing.flightKey)?.let { n ->
+            FlightKeys.artistNameOf(closing.flightKey)?.let { n ->
                 // 退出：只认当前可见页面上的同名锚点（专辑页优先）。
                 vm.artistNameAnchorExiting(n) != null
             } == true)
@@ -4937,7 +4937,7 @@ private fun DetailOverlayHost(
             // 歌手名退出：目标页（专辑页）在**这两帧等待期间**才重新组合出来，
             // 它的名字锚点此刻才登记。早一步判定会拿到 null ⇒ 整段不飞。
             if (fliesTitleExit) {
-                artistNameOfFlightKey(exitingRef.flightKey)?.let { n ->
+                FlightKeys.artistNameOf(exitingRef.flightKey)?.let { n ->
                     if (vm.artistNameAnchorExiting(n) != null) showTitleFlyer = true
                 }
             }
@@ -5086,32 +5086,15 @@ private fun DetailOverlayHost(
     // ── 歌手名飞行（2026-11-15 重做）────────────────────────────────────────
     // 专辑页 → 歌手页、播放页 → 歌手页共用。锚点按「实体+角色」登记，进入/退出是同一对
     // 锚点反向使用；两端都不在屏内 = 不飞（滚动出去的头部不参与）。
-    val artistFlightName = when {
-        current.type == com.shiyin.music.ui.DetailType.Artist &&
-            current.flightKey.startsWith("album-artist-") ->
-            current.flightKey.removePrefix("album-artist-")
-        current.type == com.shiyin.music.ui.DetailType.Artist &&
-            current.flightKey.startsWith("player-artist-") ->
-            current.flightKey.removePrefix("player-artist-")
-        // 2026-11-17：搜索/音乐库的歌手入口也走同一套名字飞行引擎。
-        // 它们此前落到 TextFlyer（Figtree 手搓样式），而歌手页大字没有显式 fontFamily
-        // （主题默认字体）——落地那一帧字族整块切换（用户报"M 中间尖不接地"）。
-        current.type == com.shiyin.music.ui.DetailType.Artist &&
-            current.flightKey.startsWith("search-top-artist-") ->
-            current.flightKey.removePrefix("search-top-artist-")
-        current.type == com.shiyin.music.ui.DetailType.Artist &&
-            current.flightKey.startsWith("lib-") ->
-            // lib- 飞行键是库条目 key（"lib-artist:<名字>"），剥完只剩条目 key，
-            // 飞行体会把 "artist:未知艺术家" 整串画出来（用户报"飞行中显示变量"）。
-            // 直接用实体 id——它就是真实歌手名。
-            current.id
-        else -> null
-    }
-    val artistFlightSrcRole = when {
-        current.flightKey.startsWith("album-artist-") -> com.shiyin.music.ui.ArtistRole.Album
-        current.flightKey.startsWith("player-artist-") -> com.shiyin.music.ui.ArtistRole.Player
-        else -> null
-    }
+    // 2026-11-17：搜索/音乐库的歌手入口也走同一套名字飞行引擎。
+    // 它们此前落到 TextFlyer（Figtree 手搓样式），而歌手页大字没有显式 fontFamily
+    // （主题默认字体）——落地那一帧字族整块切换（用户报"M 中间尖不接地"）。
+    // 2026-12-11 解耦第 2 步：键名解析统一收进 FlightKeys。
+    val artistFlightName =
+        if (current.type == com.shiyin.music.ui.DetailType.Artist) {
+            FlightKeys.artistNameForArtistDetail(current.flightKey, current.id)
+        } else null
+    val artistFlightSrcRole = FlightKeys.artistSrcRoleOf(current.flightKey)
     val artistFlightCfg = androidx.compose.ui.platform.LocalConfiguration.current
     val artistFlightDensity = androidx.compose.ui.platform.LocalDensity.current
     val artistFlightScreenW = with(artistFlightDensity) { artistFlightCfg.screenWidthDp.dp.toPx() }
@@ -7070,22 +7053,7 @@ private fun TextFlyer(
  *
  * 漏了某个 key 会落到 `else -> 0`，最坏情况是**方向反了**，不会崩。
  */
-/** 歌手名飞行 flightKey → 实体名（album-artist-<名> / player-artist-<名>）。 */
-private fun artistNameOfFlightKey(key: String?): String? = when {
-    key == null -> null
-    key.startsWith("album-artist-") -> key.removePrefix("album-artist-")
-    key.startsWith("player-artist-") -> key.removePrefix("player-artist-")
-    else -> null
-}
-
-/** 歌手名飞行 flightKey → 源端角色。 */
-private fun artistSrcRoleOfFlightKey(key: String?): String? = when {
-    key == null -> null
-    key.startsWith("album-artist-") -> com.shiyin.music.ui.ArtistRole.Album
-    key.startsWith("player-artist-") -> com.shiyin.music.ui.ArtistRole.Player
-    else -> null
-}
-
+/** 歌手名飞行键名解析已收进 [FlightKeys]（2026-12-11 解耦第 2 步）。 */
 private fun routeDepth(key: String): Int = when {
     // A3b：tab 之间已不走 AnimatedContent（由 TabPager 滚动），这里是相对非 tab 路由的深度
     key == "tabs" -> 0
