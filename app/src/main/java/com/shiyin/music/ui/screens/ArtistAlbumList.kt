@@ -141,7 +141,12 @@ fun ArtistAlbumList(
     androidx.compose.runtime.LaunchedEffect(listProgress) { onProgress?.invoke(listProgress) }
     AnimatedVisibility(
         visibleState = listState,
-        modifier = modifier.fillMaxSize().background(c.bg),
+        // 2026-12-11 用户复报（截图：退出专辑栏时先出一大块纯米色背景、再"跳"回歌手页）：
+        // 底色原来挂在 AnimatedVisibility 的**容器** modifier 上——容器不参与 enter/exit
+        // 滑出动画，内容滑走后整屏米色原地停留到动画结束，看起来就是"经过一大片纯背景"。
+        // 把底色移到滑动内容（LazyColumn）上，整页（底+内容）一起滑，退出时直接连着
+        // 露出下面的歌手页（与进入方向对称，类似导航栏切页的连贯感）。
+        modifier = modifier.fillMaxSize(),
         enter = slideInHorizontally(
             animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
             initialOffsetX = { it },
@@ -156,7 +161,8 @@ fun ArtistAlbumList(
         // 专辑栏作为其子页要在自己这层补——否则返回键顶到状态栏与系统时间挤
         // (实测反馈的正是这个)。补齐后与专辑页(AppRoot 加过 statusBarsPadding
         // + contentPadding top 10dp)的顶部完全同构。
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        // 2026-12-11：页面底色在这里（随滑动内容一起移动），见上方 AnimatedVisibility 注释。
+        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 130.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
