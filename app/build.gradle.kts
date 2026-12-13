@@ -88,6 +88,14 @@ android {
             )
             signingConfig = signingConfigs.getByName("release")
         }
+        debug {
+            // 2026-12-06 转场取证：模拟器上装的是 release 签名包（install -r 不丢数据、
+            // 不卸载用户的 sensenova 配置）。debug 变体也签同一个证书，才能覆盖安装到
+            // 同一数据上跑 instrumented 逐帧用例 —— release 变体经 R8 会裁掉 Compose
+            // 测试框架反射加载的 coroutines/kotlin.time 内部类（实测连着缺两个类）。
+            // 不影响产品 release 包；debug 产物只在模拟器/测试用。
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     // v1.2.0 阶段一：instrumented test 走 release 变体（经 R8）以验证 R8 未破坏 Kuromoji。

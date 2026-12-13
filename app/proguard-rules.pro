@@ -121,3 +121,13 @@
 # ai.onnxruntime.OrtSession.run'）。整个包一起 keep，体积代价仅几百 KB。
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
+
+# 2026-12-06 转场逐帧检测：instrumented 测试以 release 为 testBuildType 构建时，
+# Compose 测试框架（AndroidComposeTestRule）会反射加载 coroutines 的诊断类；
+# R8 把它裁掉后 instrumentation 一构造规则就 NoClassDefFoundError（实测）。
+# 只在 testBuildType=release 时相关，但 keep 本身对产品包无副作用（类仍会被裁，
+# 若此处 keep 生效则体积增量仅为该类本身）。
+-keep class kotlinx.coroutines.DelayWithTimeoutDiagnostics { *; }
+# 2026-12-13 转场逐帧检测（testBuildType=release）：Compose 测试框架反射加载
+# kotlin.time 的时钟类；R8 裁掉后 instrumented 用例一构造规则就 NoClassDefFoundError。
+-keep class kotlin.time.** { *; }
