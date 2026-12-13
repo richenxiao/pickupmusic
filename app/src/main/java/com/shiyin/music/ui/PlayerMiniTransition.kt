@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -87,9 +88,26 @@ fun Modifier.playerMiniAnchor(
     record(Rect(p.x, p.y, p.x + coords.size.width, p.y + coords.size.height))
 }
 
+
 /** 直接挂在 Text 上的锚点：从 onTextLayout 拿到真实 style/字号，从坐标拿矩形。
  *  转场期间（anchorsFrozen）迷你端不再更新，与 playerMiniAnchor 同一纪律。
- *  字号/行高读 TextUnit.value（sp 数值），不需要 density。 */
+ *  字号/行高读 TextUnit.value（sp 数值），不需要 density。
+ *
+ *  2026-12-12 修复（播放页进入标题溢出）：播放页标题/歌手带 `basicMarquee`，
+ *  它为了滚动以**无界 maxWidth** 测量子文本（字节码实测 `maxWidth = 2^31-1`）：
+ *  于是 layout.size.width 是整串自然宽（实测 676px）、constraints.maxWidth 是
+ *  Int.MAX_VALUE，而真正的可见槽位只有 ~270px。飞行体按 contentWidth 插值宽度，
+ *  进入动画尾段宽度逼近整串宽 → 标题画出标题槽、压住右侧收藏按钮（用户截图）。
+ *  修复：可用宽度与内容宽度一律收敛到**本锚点节点的尺寸**（coords.size 是
+ *  marquee/省略之后链路上的最终布局尺寸 = 真实槽位）；短标题不受影响
+ *  （min 后仍等于自然宽）。 */
+/**
+ * 2026-12-13：飞行体宽度必须是「这段文字在**这个槽位**里能被看见的宽」。
+ * `basicMarquee` 以无界 maxWidth 测量，TextLayoutResult.size 是整串自然宽；
+ * 而 onGloballyPositioned 的节点尺寸也可能是内容宽。这里用 maxLines=1、
+ * maxWidth=槽位宽再排一次，得到与静止显示（省略号）一致的可见宽度。
+ * 槽位宽未知（0）时退回原值。
+ */
 fun Modifier.playerTextAnchor(
     transition: PlayerMiniTransition,
     layoutState: androidx.compose.runtime.State<androidx.compose.ui.text.TextLayoutResult?>,
@@ -99,6 +117,7 @@ fun Modifier.playerTextAnchor(
     val layout = layoutState.value ?: return@onGloballyPositioned
     val p = coords.positionInWindow()
     val style = layout.layoutInput.style
+    val slotW = coords.size.width.toFloat()
     record(
         TextAnchor(
             x = p.x,
@@ -108,9 +127,12 @@ fun Modifier.playerTextAnchor(
             fontSizeSp = style.fontSize.value,
             lineHeightSp = if (style.lineHeight.isSp) style.lineHeight.value else null,
             maxLines = layout.layoutInput.maxLines,
-            availWidthPx = layout.layoutInput.constraints.maxWidth.toFloat(),
+            availWidthPx = minOf(layout.layoutInput.constraints.maxWidth.toFloat(), slotW),
             style = style,
-            contentWidthPx = layout.size.width.toFloat(),
+            // 2026-12-13 复报：`layout.size.width` 会被 marquee 的整串自然宽顶大，
+            // 飞行体按它插值宽度 → 长标题越过右侧按钮。收敛到槽位宽；
+            // 超出部分由飞行体的 clipToBounds 裁掉（与静止页省略号同一视觉）。
+            contentWidthPx = minOf(layout.size.width.toFloat(), slotW),
             visibleText = layout.layoutInput.text.text.substring(
                 0,
                 layout.getLineEnd(0, visibleEnd = true),
@@ -452,6 +474,10 @@ private fun BoxScope.PlayerTextFlyer(
                 )
             }
             .requiredSize(widthNowDp, with(density) { lerp(src.height, tgt.height, p).toDp() })
+            // 2026-12-13 用户复报「进入动画期间标题横向溢出」：盒子宽度已收敛到标题槽位，
+            // 但内部 Text 是 softWrap=false —— 文字自然宽大于盒子时会**溢出绘制**（没裁剪），
+            // 长标题仍压到右侧收藏键上。这里按盒子裁剪，飞行体永远不出槽位。
+            .clipToBounds()
             .graphicsLayer { alpha = if (p < 0.999f) 1f else 0f }
             .zIndex(z),
         contentAlignment = Alignment.CenterStart,

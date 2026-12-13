@@ -80,32 +80,39 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(Modifier.align(Alignment.CenterHorizontally).size(width = 42.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(c.n400))
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surface).padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 2026-12-13 用户复报「三行都要彼此对齐」：主数值行不一定恰好是最高的那一行
+        // （18sp vs 20sp 的行高由各自字体度量决定），因此光靠基线对齐不够——两行
+        // 各自占位后，下面的辅助行仍会差几像素。
+        val firstPeriod = history.firstListenedAt?.let { firstListeningPeriod(it) } ?: "等待第一次有效收听"
+        val firstDate = history.firstListenedAt?.let {
+            DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it))
+        } ?: "尚无有效收听记录"
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surface)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
-            Column(Modifier.weight(1f).height(78.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("第一次听", style = body(11f, FontWeight.Normal, c.n600))
-                    Text(
-                        history.firstListenedAt?.let { firstListeningPeriod(it) } ?: "等待第一次有效收听",
-                        style = body(18f, FontWeight.Bold, c.text),
-                        modifier = Modifier.padding(top = 5.dp),
-                        maxLines = 1,
-                    )
-                }
+            Row(Modifier.fillMaxWidth()) {
+                Text("第一次听", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.weight(1f).padding(end = 16.dp))
+                Text("累计播放", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth()) {
                 Text(
-                    history.firstListenedAt?.let { DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(it)) } ?: "尚无有效收听记录",
-                    style = body(11f, FontWeight.Normal, c.n600),
+                    firstPeriod,
+                    style = body(18f, FontWeight.Bold, c.text),
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f).padding(end = 16.dp).alignByBaseline(),
+                )
+                Text(
+                    "${history.playCount}次",
+                    style = body(20f, FontWeight.Bold, c.accent),
+                    modifier = Modifier.weight(1f).alignByBaseline(),
                 )
             }
-            Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(60.dp).background(c.n400.copy(alpha = .5f)))
-            Column(Modifier.weight(1f).height(78.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("累计播放", style = body(11f, FontWeight.Normal, c.n600))
-                    Text("${history.playCount}次", style = body(20f, FontWeight.Bold, c.accent), modifier = Modifier.padding(top = 5.dp))
-                }
-                Text("累计 ${formatChineseDuration(history.totalDurationMs)}", style = body(11f, FontWeight.Normal, c.n600))
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Text(firstDate, style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.weight(1f).padding(end = 16.dp))
+                Text("累计 ${formatChineseDuration(history.totalDurationMs)}", style = body(11f, FontWeight.Normal, c.n600), modifier = Modifier.weight(1f))
             }
         }
 
