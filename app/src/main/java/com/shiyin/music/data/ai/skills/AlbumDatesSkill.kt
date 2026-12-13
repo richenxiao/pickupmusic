@@ -68,6 +68,11 @@ object AlbumDatesSkill : AgentEngine.AgentSkill {
         }
         onStep("fetch", AgentEngine.StepStatus.DONE)
         onStep("write", AgentEngine.StepStatus.DONE)
+        if (outcome.detail.isNotBlank()) {
+            onStep("fetch", AgentEngine.StepStatus.DONE)
+            onStep("write", AgentEngine.StepStatus.DONE)
+            return@withContext AgentEngine.SkillResult(outcome.detail, success = true)
+        }
         AgentEngine.SkillResult("已按发布时间给「$artist」的 ${outcome.datedCount} 张作品排序,最新的在最上面。")
     }
 }

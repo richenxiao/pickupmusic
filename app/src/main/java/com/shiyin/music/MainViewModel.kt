@@ -923,6 +923,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var equalizerBands by mutableStateOf(listOf(0, 0, 0, 0, 0)); private set
     /** 播放页底栏中间快捷动作（1..4，有序）。默认仅歌曲信息。 */
     var playerShortcuts by mutableStateOf(listOf(com.shiyin.music.ui.PlayerShortcutAction.INFO)); private set
+    /** 2026-12-14 歌词本底栏动作排布（左右两列，播放键固定居中；设置页拖动即生效）。 */
+    var lyricsShortcuts by mutableStateOf(com.shiyin.music.ui.LyricsShortcutAction.defaultLayout()); private set
 
     // ── v22: 检查更新（本项目没有服务器，版本信息只在 GitHub Releases）────────
     var updateState by mutableStateOf(com.shiyin.music.data.update.UpdateState()); private set
@@ -1191,6 +1193,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // v3.0: artist picker from the player's artist-name tap (multi-artist tracks)
     var artistPickerFor by mutableStateOf<List<String>?>(null)
     var playerOpen by mutableStateOf(false)
+    /** 2026-12-12：本次关闭播放页是否由"点封面/歌名飞进专辑"快通道触发。
+     *  该路径在淡出走完的同一帧直接收尾（playerOpen 瞬间 false），底栏没有
+     *  可见的退场过程 —— AppRoot 据此补一次底栏/迷你栏入场动画后消费掉。 */
+    var playerClosingViaFlight by mutableStateOf(false)
     var lyricsOn by mutableStateOf(false)
     var lySheet by mutableStateOf(false)
     // v1.3.x morph P0(设计文档 §3.3-2):歌词卡片 window 坐标 Rect 持续上报
@@ -1845,6 +1851,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             playerCoverHidden = false
             playerSheetFade = 1f
             playerSheetFaded = false
+            // 2026-12-12：这条快通道在淡出走完的同一帧 closePlayerNow，底栏没有
+            // 退场过程 —— 交给 AppRoot 补一次入场动画（见 playerClosingViaFlight）。
+            playerClosingViaFlight = true
         }
     }
 
@@ -2127,6 +2136,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openAlbumAfterPlayerExit(key: String) {
         albumAfterPlayerExit = key
+        playerClosingViaFlight = true
         requestPlayerExit()
     }
     var lyricsImportDialog by mutableStateOf(false)
@@ -2928,6 +2938,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 equalizerOn = s.equalizerOn
                 equalizerBands = s.equalizerBands
                 playerShortcuts = com.shiyin.music.ui.PlayerShortcutAction.decode(s.playerShortcuts)
+                lyricsShortcuts = com.shiyin.music.ui.LyricsShortcutAction.decode(s.lyricsShortcuts)
                 // 下发给服务进程的 ExoPlayer 生效(音量均衡/焦点/均衡器)。
                 player.applyAudioSettings(
                     s.volumeNormalize, s.monoAudio, s.allowConcurrentPlayback, s.equalizerOn,
@@ -3433,10 +3444,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val ov = albumOverrides[t.id]
         if (ov != null) r = r.copy(album = ov.albumName)
         // v4.3: album-level manual edits — same name/artist for the whole album
+        // 2026-12-12 Album Artist / Track Artist 分离（第 1 步）：这里**只**覆盖专辑名。
+        // 曾把 album_info_override.artistName 传播到每首曲目的 artist —— 专辑歌手被
+        // 冒充成曲目歌手（搜索结果/曲目行/歌手页全串味）。专辑归属显示（专辑页头、
+        // 歌手页、首页卡片、搜索专辑卡）统一走 albumArtistSet()/albumArtistLabel()，
+        // 它们第一优先读的就是这个 override；曲目行保留自己的歌手。
         val an = albumInfoOverrides[r.albumId]
         if (an != null) {
             if (an.albumName.isNotBlank()) r = r.copy(album = an.albumName)
-            if (an.artistName.isNotBlank()) r = r.copy(artist = an.artistName)
         }
         // v4.3: single-track manual edits — display-only title/artist/note
         val tn = trackInfoOverrides[t.id]
@@ -4303,11 +4318,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val overrides = albumOverrides.toMutableMap()
         val moves = trackAlbumMoves.toMutableMap()
         // v5.2 #79e: 新专辑默认归属当前歌手。albumOverrides 只改显示名(lib() 只读
-        // 它的 albumName,不读 artistName),光写它不够——曲目自带的 artist 字段会让
-        // 这张专辑被 artistsMap 识别成「其他歌手」。补写 albumInfoOverrides[syntheticId]
-        // (albumName + artistName):lib() 第 368 行先把 albumId 改成 syntheticId,第 377
-        // 行再查 albumInfoOverrides[syntheticId]、第 380 行把 artist 覆盖成当前歌手。
-        // 与 saveAlbumInfo 同路径,一并持久化到 Room。
+        // 它的 albumName,不读 artistName)——补写 albumInfoOverrides[syntheticId]
+        // 的 albumName + artistName。
+        // 2026-12-12 Album/Track 分离：artistName 现在只用于**专辑归属展示**
+        // (albumArtistSet/albumArtistLabel：专辑页头、歌手页专辑栏、歌手队列)，
+        // applyDisplayOverrides 不再把它传播成每首曲目的 artist——组内曲目行
+        // 保留各自的曲目歌手，归属判断也不会再依赖"曲目 artist 被改写"。
         val infoEntity = com.shiyin.music.data.db.AlbumInfoOverrideEntity(
             albumId = syntheticId,
             albumName = name,
@@ -5455,6 +5471,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         override fun applyAlbumOrderIndices(key: String, indices: List<Int>) = this@MainViewModel.applyAlbumOrderIndices(key, indices)
         override fun saveTrackInfo(mediaId: Long, title: String, artist: String) =
             this@MainViewModel.saveTrackInfo(mediaId, title, artist, "")
+        override fun saveTrackTitle(mediaId: Long, title: String) =
+            this@MainViewModel.saveTrackTitle(mediaId, title)
+        override fun saveTrackArtist(mediaId: Long, artist: String) =
+            this@MainViewModel.saveTrackArtist(mediaId, artist)
         override fun hasPendingOrder(): Boolean = pendingOrder != null
         override fun setSleepTimer(minutes: Int) = player.setSleepTimer(minutes)
         override fun setSleepTimerEndOfTrack() = player.setSleepEndOfTrack()
@@ -7638,13 +7658,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Save single-track display edits (title/artist/note). Blank keeps the scanned value. */
-    fun saveTrackInfo(mediaId: Long, title: String, artist: String, note: String) {
+    /** Save single-track display edits (title/artist/note).
+     *
+     * 2026-12-12 分离语义：**null = 保持该字段既有 override 不变**（不写回、不冻结），
+     * "" = 清空该字段的覆盖（回退扫描值），非空 = 写入新的显示值。
+     * 编辑弹窗只把用户真正改过的字段传新值；AI 改名/修歌手各走 [saveTrackTitle]/
+     * [saveTrackArtist]，绝不把另一端的展示态值顺带写进 override。
+     */
+    fun saveTrackInfo(mediaId: Long, title: String?, artist: String?, note: String?) {
+        val cur = trackInfoOverrides[mediaId]
         val entity = com.shiyin.music.data.db.TrackInfoOverrideEntity(
             mediaId = mediaId,
-            title = title,
-            artist = artist,
-            note = note,
+            title = title ?: cur?.title.orEmpty(),
+            artist = artist ?: cur?.artist.orEmpty(),
+            note = note ?: cur?.note.orEmpty(),
             updatedAt = System.currentTimeMillis(),
         )
         // v5.2 #75: state 更新在主线程做(不在 Dispatchers.IO 里)——Compose snapshot
@@ -7655,6 +7682,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         showToast("歌曲信息已保存", null)
     }
+
+    /** 只改歌名（AI 改名 / 标题修正）：artist/note 保持既有 override，不写展示态歌手。 */
+    fun saveTrackTitle(mediaId: Long, title: String) =
+        saveTrackInfo(mediaId, title, null, null)
+
+    /** 只改歌手（AI 修歌手）：title/note 保持既有 override，不写展示态标题。 */
+    fun saveTrackArtist(mediaId: Long, artist: String) =
+        saveTrackInfo(mediaId, null, artist, null)
 
     /**
      * Resolve the rematch confirmation. `doRematch=true` re-fetches resources with
@@ -8271,6 +8306,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setMonoAudio(v: Boolean) = viewModelScope.launch { settingsStore.setMonoAudio(v) }
     fun setAllowConcurrentPlayback(v: Boolean) = viewModelScope.launch { settingsStore.setAllowConcurrentPlayback(v) }
     fun setEqualizerOn(v: Boolean) = viewModelScope.launch { settingsStore.setEqualizerOn(v) }
+
+    fun updateLyricsShortcuts(layout: com.shiyin.music.ui.LyricsShortcutAction.Layout) {
+        lyricsShortcuts = layout
+        viewModelScope.launch {
+            settingsStore.setLyricsShortcuts(com.shiyin.music.ui.LyricsShortcutAction.encode(layout))
+        }
+    }
 
     fun updatePlayerShortcuts(list: List<com.shiyin.music.ui.PlayerShortcutAction>) {
         // 允许 0 个（底栏只剩两端固定按钮）；上限 4 个。
@@ -10506,16 +10548,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun goArtistOf(id: Long, coverRect: androidx.compose.ui.geometry.Rect? = null) {
         val t = trackById(id) ?: return
         val artists = com.shiyin.music.data.MediaScanner.splitArtists(t.artist)
-        // 播放页入口：closeOverlays() 一执行播放页就离开组合、锚点随即注销，
-        // 进入飞行的起点必须在这一行**之前**取走。
-        if (coverRect != null && artists.size <= 1) {
-            val n = artists.firstOrNull() ?: t.artist
-            pendingArtistNameSrc = artistNameAnchor(n, com.shiyin.music.ui.ArtistRole.Player)
-                ?.let { n to it }
-        }
-        // closeOverlays() 会把播放页关掉；返回落点由下文的"底层"决定（R3）。
-        closeOverlays()
         if (artists.size <= 1) {
+            // 播放页入口：closeOverlays() 一执行播放页就离开组合、锚点随即注销，
+            // 进入飞行的起点必须在这一行**之前**取走。
+            if (coverRect != null) {
+                val n = artists.firstOrNull() ?: t.artist
+                pendingArtistNameSrc = artistNameAnchor(n, com.shiyin.music.ui.ArtistRole.Player)
+                    ?.let { n to it }
+            }
+            // closeOverlays() 会把播放页关掉；返回落点由下文的"底层"决定（R3）。
+            closeOverlays()
             val name = artists.firstOrNull() ?: t.artist
             // 播放页入口：有封面矩形 = 从播放页来的。
             // 其它入口（曲目菜单等）没有可见源，仍直显。
@@ -10537,11 +10579,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 openArtistDetailDirect(name)
             }
         } else {
-            // Surface the picker; the AppRoot overlay renders the dialog and calls
-            // openArtist(name) on selection. We don't auto-open so multi-artist users
-            // can pick exactly which collaborator's page they meant to land on.
+            // 多歌手：先只弹选择器，**不关播放页**——用户此刻只是选择，什么都没改变。
+            // 播放页/菜单在选定那一刻才由 openArtistFromPicker 收起（2026-12-12 用户报障）。
             artistPickerFor = artists
         }
+    }
+
+    /** 多歌手选择器选定后：收起播放页/菜单，再打开目标歌手页。 */
+    fun openArtistFromPicker(name: String) {
+        closeOverlays()
+        openArtistDetailDirect(name)
     }
 
     /**

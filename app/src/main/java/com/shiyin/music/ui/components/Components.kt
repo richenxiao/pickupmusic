@@ -1253,6 +1253,7 @@ fun CoverArt(
     // 旧实现是 `art ?: lastArt`,把"没有封面"也当成"加载中",于是无封面的曲目会
     // 永久显示上一首的封面(列表滚动复用 slot 时更明显)。
     val display = art ?: lastArt?.takeIf { !artState.resolved }
+
     // v1.3.10 需求 A17 细节修正(用户:"A → B 时先闪 0.1s 的 B 封面,然后才翻面"):
     // 换歌那一帧 art 往往**已经就绪**(封面早在拖动时就缓存好了),于是会先画出 B,
     // 而翻面状态是在 LaunchedEffect 里下一帧才建立的 → 中间露一帧 B。
@@ -1855,6 +1856,19 @@ fun IconBlockRow(
 
 // ── v1.5.0: 三档离散选择控件（设置页「翻译按钮显示」与播放页「分轨」共用同一实现）──
 // 原在 SettingsScreens.kt 内私有；伴唱分轨面板要复用，故上移到公共组件。
+internal fun segmentLabelCovered(
+    index: Int,
+    count: Int,
+    thumbLeft: Float,
+    widthPx: Float,
+    insetPx: Float,
+): Boolean {
+    if (count <= 0 || widthPx <= 0f) return false
+    val segmentWidth = widthPx / count
+    val labelCenter = (index + 0.5f) * segmentWidth
+    return labelCenter >= thumbLeft + insetPx && labelCenter <= thumbLeft + segmentWidth - insetPx
+}
+
 /**
  * 三段式**离散**选择控件——只能停在三档,不存在"停在两档之间"的中间态。
  *
@@ -1906,6 +1920,7 @@ fun ThreeStopSegmentedControl(
                 }
             }
         }
+        val thumbInsetPx = with(LocalDensity.current) { 3.dp.toPx() }
         // 指示器:写在 graphicsLayer 里延迟读值,拖动逐帧只重画这一层、零重组。
         Box(
             Modifier
@@ -1947,12 +1962,23 @@ fun ThreeStopSegmentedControl(
                 },
         ) {
             labels.forEachIndexed { i, label ->
-                val active = i == selectedIndex
                 Box(
                     // v1.3.10 需求 A20:分段本身去涟漪——按下态由指示器/描边承担,不要灰块
                     Modifier.weight(1f).fillMaxHeight().clickableNoRipple { onSelect(i) },
                     contentAlignment = Alignment.Center,
                 ) {
+                    // 只有实际指示器覆盖到标签中心才反白；点击目标改变但尚未滑到时仍用未选中色。
+                    val active by remember(i, segPx, thumbInsetPx) {
+                        derivedStateOf {
+                            segmentLabelCovered(
+                                index = i,
+                                count = n,
+                                thumbLeft = dragX ?: thumb.value,
+                                widthPx = segPx * n,
+                                insetPx = thumbInsetPx,
+                            )
+                        }
+                    }
                     if (icons != null && i < icons.size) {
                         OIcon(icons[i], 17.dp, if (active) selectedTextColor ?: c.bg else unselectedTextColor ?: c.n600)
                     } else Text(
@@ -1960,8 +1986,6 @@ fun ThreeStopSegmentedControl(
                         style = body(
                             10.5f,
                             if (active) FontWeight.Bold else FontWeight.Normal,
-                            // 选中项文字用 c.bg(与"实心 accent 底上的文字"同惯例,见播放主键),
-                            // 保证在实心橙底上可读;未选中仍用次级灰。
                             if (active) selectedTextColor ?: c.bg else unselectedTextColor ?: c.n600,
                         ),
                         maxLines = 1,

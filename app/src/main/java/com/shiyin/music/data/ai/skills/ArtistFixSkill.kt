@@ -16,8 +16,9 @@ import kotlinx.coroutines.withContext
  * 流程:
  *  ①搜证: Tavily 搜该专辑/曲目对应的官方歌手名
  *  ②分析: LLM 据 Tavily 摘要 + 本地曲目列表,产出每首歌的修正后歌手(JSON)
- *  ③写回: 调 vm.saveTrackInfo(mediaId, title, correctedArtist)——只碰
- *    track_info_override(单曲粒度),**绝不碰 artist_aliases 全局表**(避免连锁合并)。
+ *  ③写回: ctx.saveTrackArtist(mediaId, correctedArtist)——只碰
+ *    track_info_override 的**歌手字段**(单曲粒度),**绝不碰 artist_aliases 全局表**
+ *    (避免连锁合并),也不会把展示态标题顺带写成 override。
  *
  * 信息不足 → 不写,返回提示。LLM 可能判错 → 写回走单曲粒度,用户可在曲目 ⋮ 手动改回。
  */
@@ -106,7 +107,9 @@ object ArtistFixSkill : AgentEngine.AgentSkill {
         for (f in fixes) {
             val t = tracks.firstOrNull { it.id == f.first } ?: continue
             if (f.second.isNotBlank() && f.second != t.artist) {
-                ctx.saveTrackInfo(t.id, t.title, f.second)
+                // 2026-12-12 分离：只写歌手字段，保留既有标题 override——
+                // 旧写法 saveTrackInfo(t.id, t.title, ...) 会把展示态标题顺带冻结。
+                ctx.saveTrackArtist(t.id, f.second)
                 applied++
             }
         }

@@ -130,6 +130,7 @@ fun FavIcon(
     size: Dp,
     idleTint: Color,
     interactionSource: MutableInteractionSource? = null,
+    modifier: Modifier = Modifier,
 ) {
     val c = LocalOrganic.current
     val p by animateFloatAsState(
@@ -163,7 +164,7 @@ fun FavIcon(
     }
 
     Canvas(
-        Modifier
+        modifier
             .size(size)
             .graphicsLayer {
                 // 在 graphicsLayer 块内读 State ⇒ 只在绘制阶段生效，不触发重组。

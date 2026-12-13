@@ -3,15 +3,22 @@ package com.shiyin.music.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +29,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
@@ -38,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -68,22 +76,52 @@ import com.shiyin.music.data.ai.AgentAttachmentFactory
 import com.shiyin.music.data.ai.AgentThinkingLevel
 import com.shiyin.music.ui.components.OIcon
 import com.shiyin.music.ui.components.body
+import com.shiyin.music.ui.components.clickableNoRipple
 import com.shiyin.music.ui.icons.Lucide
+import com.shiyin.music.ui.theme.LocalOrganic
 import com.shiyin.music.ui.theme.Motion
 import kotlin.math.roundToInt
 
-private val AgentPageBackground = Color(0xFFF5EBDD)
-private val AgentControlSurface = Color(0xFFF9F3EA)
 private val AgentAccent = Color(0xFFB96B36)
-private val AgentIconSurface = Color(0xFFEBE0D0)
-private val AgentPrimaryText = Color(0xFF2C221B)
-private val AgentSecondaryText = Color(0xFF7A6A58)
-private val AgentControlBorder = Color(0xFFE5D7C3)
-private val AgentMenuDivider = Color(0xFFE8DDD0)
-private val AgentSliderTrack = Color(0xFFEFE6D8)
 
-/** 本页按给定浅色规格绘制；不带动全局主题与夜间模式。 */
-internal val agentPageBackground: Color get() = AgentPageBackground
+private data class AgentPalette(
+    val pageBackground: Color,
+    val controlSurface: Color,
+    val iconSurface: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val controlBorder: Color,
+    val menuDivider: Color,
+    val sliderTrack: Color,
+)
+
+private val AgentLightPalette = AgentPalette(
+    pageBackground = Color(0xFFF5EBDD),
+    controlSurface = Color(0xFFF9F3EA),
+    iconSurface = Color(0xFFEBE0D0),
+    primaryText = Color(0xFF2C221B),
+    secondaryText = Color(0xFF7A6A58),
+    controlBorder = Color(0xFFE5D7C3),
+    menuDivider = Color(0xFFE8DDD0),
+    sliderTrack = Color(0xFFEFE6D8),
+)
+
+private val AgentDarkPalette = AgentPalette(
+    pageBackground = Color(0xFF211D18),
+    controlSurface = Color(0xFF2B2620),
+    iconSurface = Color(0xFF474238),
+    primaryText = Color(0xFFF2E9DA),
+    secondaryText = Color(0xFFC0B6A5),
+    controlBorder = Color(0xFF645C50),
+    menuDivider = Color(0xFF474238),
+    sliderTrack = Color(0xFF474238),
+)
+
+@Composable
+private fun agentPalette(): AgentPalette = if (LocalOrganic.current.isDark) AgentDarkPalette else AgentLightPalette
+
+internal val agentPageBackground: Color
+    @Composable get() = agentPalette().pageBackground
 
 @Composable
 internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
@@ -114,9 +152,10 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
         }
     }
 
+    val palette = agentPalette()
     Column(
-        Modifier.fillMaxWidth().background(AgentPageBackground)
-            .navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().background(palette.pageBackground)
+            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
     ) {
         // 附件条只在真实有待发内容/处理中出现；不占输入胶囊的常驻高度。
         if (vm.agentDraftAttachments.isNotEmpty() || vm.agentAttachmentBusy) {
@@ -136,19 +175,19 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
         }
         Row(
             Modifier.fillMaxWidth().requiredHeight(56.dp)
-                .clip(RoundedCornerShape(26.dp)).background(AgentPageBackground)
-                .border(1.dp, AgentControlBorder, RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(26.dp)).background(palette.pageBackground)
+                .border(1.dp, palette.controlBorder, RoundedCornerShape(26.dp))
                 .padding(start = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 「+」保持纯图标、无圆形底色；颜色与发送键的焦糖棕统一。
             Box(
                 Modifier.size(38.dp)
-                    .clickable(enabled = !vm.agentAttachmentBusy) { menuOpen = !menuOpen },
+                    .clickableNoRipple(enabled = !vm.agentAttachmentBusy) { menuOpen = !menuOpen },
                 contentAlignment = Alignment.Center,
             ) {
                 OIcon(
-                    Lucide.Plus, 23.dp, AgentSecondaryText,
+                    Lucide.Plus, 23.dp, palette.secondaryText,
                     Modifier.graphicsLayer { rotationZ = plusRotation },
                 )
             }
@@ -157,7 +196,7 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
                 value = vm.agentDraft,
                 onValueChange = { vm.agentDraft = it },
                 modifier = Modifier.weight(1f).focusRequester(focusRequester),
-                textStyle = body(15f, color = AgentPrimaryText),
+                textStyle = body(15f, color = palette.primaryText),
                 singleLine = true,
                 cursorBrush = SolidColor(AgentAccent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -180,19 +219,19 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
                     !vm.agentAttachmentBusy
                 Box(
                     Modifier.size(36.dp).clip(CircleShape)
-                        .background(if (canSend) AgentAccent else AgentIconSurface)
+                        .background(if (canSend) AgentAccent else palette.iconSurface)
                         .clickable(enabled = canSend) { send() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    OIcon(Lucide.ArrowUp, 19.dp, if (canSend) Color.White else AgentSecondaryText)
+                    OIcon(Lucide.ArrowUp, 19.dp, if (canSend) Color.White else palette.secondaryText)
                 }
             }
         }
     }
-    if (menuOpen) {
-        AgentAttachmentMenu(
+    AgentAttachmentMenu(
             selected = vm.agentThinkingLevel,
             onSelect = { vm.agentThinkingLevel = it },
+            visible = menuOpen,
             onDismiss = { menuOpen = false },
             onCamera = { menuOpen = false; cameraPicker.launch(null) },
             onPhotos = {
@@ -210,50 +249,69 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
                 )
             },
         )
-    }
 }
 
 @Composable
 private fun AgentAttachmentMenu(
     selected: AgentThinkingLevel,
     onSelect: (AgentThinkingLevel) -> Unit,
+    visible: Boolean,
     onDismiss: () -> Unit,
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
     onDocument: () -> Unit,
 ) {
     val density = LocalDensity.current
+    val palette = agentPalette()
+    val menuState = remember { MutableTransitionState(false) }
+    LaunchedEffect(visible) { menuState.targetState = visible }
+    if (!visible && menuState.isIdle) return
     val margin = with(density) { 12.dp.roundToPx() }
+    val menuOpenEasing = CubicBezierEasing(0.22f, 1.12f, 0.36f, 1f)
+    val menuCloseEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
     Popup(
         alignment = Alignment.BottomStart,
         offset = IntOffset(margin, with(density) { (-80).dp.roundToPx() }),
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
+        AnimatedVisibility(
+            visibleState = menuState,
+            enter = fadeIn(tween(220, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) +
+                slideInVertically(tween(340, easing = menuOpenEasing)) { with(density) { 14.dp.roundToPx() } } +
+                scaleIn(
+                    animationSpec = tween(340, easing = menuOpenEasing),
+                    initialScale = 0.84f,
+                    transformOrigin = TransformOrigin(0f, 1f),
+                ),
+            // 关闭先立刻淡出，不做缩小/位移，也不先等待 Popup 焦点切换。
+            exit = fadeOut(tween(140, easing = androidx.compose.animation.core.LinearEasing)),
+        ) {
         Column(
-            Modifier.width(304.dp).shadow(10.dp, RoundedCornerShape(22.dp), clip = false)
-                .clip(RoundedCornerShape(22.dp)).background(AgentControlSurface)
-                .border(1.dp, AgentControlBorder, RoundedCornerShape(22.dp))
+            Modifier.width(304.dp)
+                .clip(RoundedCornerShape(22.dp)).background(palette.controlSurface)
+                .border(1.dp, palette.controlBorder, RoundedCornerShape(22.dp))
                 .padding(10.dp),
         ) {
             AgentAttachmentMenuRow(Lucide.Camera, "拍照", onCamera)
             AgentAttachmentMenuRow(Lucide.Photo, "照片", onPhotos)
             AgentAttachmentMenuRow(Lucide.FileText, "文件", onDocument)
-            Spacer(Modifier.padding(vertical = 9.dp).fillMaxWidth().height(1.dp).background(AgentMenuDivider))
+            Spacer(Modifier.padding(vertical = 9.dp).fillMaxWidth().height(1.dp).background(palette.menuDivider))
             Text(
                 "思考强度",
-                style = body(14f, androidx.compose.ui.text.font.FontWeight.Bold, AgentPrimaryText),
+                style = body(14f, androidx.compose.ui.text.font.FontWeight.Bold, palette.primaryText),
                 modifier = Modifier.padding(start = 8.dp, bottom = 10.dp, top = 2.dp),
             )
             com.shiyin.music.ui.components.ThreeStopSegmentedControl(
                 labels = AgentThinkingLevel.entries.map { it.label },
                 selectedIndex = selected.ordinal,
                 onSelect = { onSelect(AgentThinkingLevel.fromOrdinal(it)) },
-                trackColor = AgentSliderTrack,
+                trackColor = palette.sliderTrack,
                 selectedColor = AgentAccent,
                 selectedTextColor = Color.White,
-                unselectedTextColor = AgentSecondaryText,
+                unselectedTextColor = palette.secondaryText,
             )
+        }
         }
     }
 }
@@ -264,16 +322,17 @@ private fun AgentAttachmentMenuRow(
     label: String,
     onClick: () -> Unit,
 ) {
+    val palette = agentPalette()
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
-            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 9.dp),
+            .clickableNoRipple(onClick = onClick).padding(horizontal = 8.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(36.dp).clip(CircleShape).background(AgentIconSurface), contentAlignment = Alignment.Center) {
-            OIcon(icon, 19.dp, AgentPrimaryText)
+        Box(Modifier.size(36.dp).clip(CircleShape).background(palette.iconSurface), contentAlignment = Alignment.Center) {
+            OIcon(icon, 19.dp, palette.primaryText)
         }
-        Text(label, style = body(14.5f, androidx.compose.ui.text.font.FontWeight.Medium, AgentPrimaryText), maxLines = 1)
+        Text(label, style = body(14.5f, androidx.compose.ui.text.font.FontWeight.Medium, palette.primaryText), maxLines = 1)
     }
 }
 
@@ -286,7 +345,7 @@ internal fun AgentUserMessage(
     Column(
         Modifier.widthIn(max = 300.dp)
             .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = enabled, onClick = onEdit),
+            .clickableNoRipple(enabled = enabled, onClick = onEdit),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -313,6 +372,7 @@ internal fun AgentUserMessage(
 
 @Composable
 private fun AgentImageAttachment(att: AgentAttachment, large: Boolean) {
+    val palette = agentPalette()
     val bitmap = remember(att.thumbDataUrl) {
         att.thumbDataUrl?.let { AgentAttachmentFactory.bitmapFromDataUrl(it) }
     }
@@ -331,27 +391,28 @@ private fun AgentImageAttachment(att: AgentAttachment, large: Boolean) {
         )
     } else {
         Box(
-            Modifier.size(112.dp).clip(RoundedCornerShape(16.dp)).background(AgentIconSurface),
+            Modifier.size(112.dp).clip(RoundedCornerShape(16.dp)).background(palette.iconSurface),
             contentAlignment = Alignment.Center,
-        ) { OIcon(Lucide.Photo, 26.dp, AgentSecondaryText) }
+        ) { OIcon(Lucide.Photo, 26.dp, palette.secondaryText) }
     }
 }
 
 @Composable
 private fun AgentDocumentAttachment(att: AgentAttachment) {
+    val palette = agentPalette()
     Row(
         Modifier.widthIn(max = 260.dp).clip(RoundedCornerShape(16.dp))
-            .background(AgentControlSurface).border(1.dp, AgentControlBorder, RoundedCornerShape(16.dp))
+            .background(palette.controlSurface).border(1.dp, palette.controlBorder, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(AgentIconSurface), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(palette.iconSurface), contentAlignment = Alignment.Center) {
             OIcon(Lucide.FileText, 18.dp, AgentAccent)
         }
         Text(
             att.displayName,
-            style = body(13f, androidx.compose.ui.text.font.FontWeight.Medium, AgentPrimaryText),
+            style = body(13f, androidx.compose.ui.text.font.FontWeight.Medium, palette.primaryText),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 184.dp),
@@ -361,10 +422,11 @@ private fun AgentDocumentAttachment(att: AgentAttachment) {
 
 @Composable
 private fun AgentAttachmentChip(att: AgentAttachment, onRemove: () -> Unit) {
+    val palette = agentPalette()
     Box(Modifier.padding(top = 5.dp, end = 5.dp)) {
         Box(
             Modifier.height(50.dp).clip(RoundedCornerShape(12.dp))
-                .background(AgentControlSurface).border(1.dp, AgentControlBorder, RoundedCornerShape(12.dp))
+                .background(palette.controlSurface).border(1.dp, palette.controlBorder, RoundedCornerShape(12.dp))
                 .padding(6.dp),
         ) {
             if (att.kind == AgentAttachment.Kind.IMAGE) {
@@ -380,7 +442,7 @@ private fun AgentAttachmentChip(att: AgentAttachment, onRemove: () -> Unit) {
                     )
                 } else {
                     Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                        OIcon(Lucide.Photo, 19.dp, AgentSecondaryText)
+                        OIcon(Lucide.Photo, 19.dp, palette.secondaryText)
                     }
                 }
             } else {
@@ -391,7 +453,7 @@ private fun AgentAttachmentChip(att: AgentAttachment, onRemove: () -> Unit) {
                     OIcon(Lucide.FileText, 21.dp, AgentAccent)
                     Text(
                         att.displayName,
-                        style = body(12f, color = AgentPrimaryText),
+                        style = body(12f, color = palette.primaryText),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 126.dp),
@@ -401,7 +463,7 @@ private fun AgentAttachmentChip(att: AgentAttachment, onRemove: () -> Unit) {
         }
         Box(
             Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape)
-                .background(AgentSecondaryText).clickable(onClick = onRemove),
+                .background(palette.secondaryText).clickableNoRipple(onClick = onRemove),
             contentAlignment = Alignment.Center,
         ) { OIcon(Lucide.Close, 11.dp, Color.White) }
     }

@@ -101,6 +101,12 @@ object AgentEngine {
         /** v1.3.3: 按本地索引写回排序——AI 输出编号方案(对哪首排第几做判断),零文本匹配。 */
         fun applyAlbumOrderIndices(key: String, indices: List<Int>)
         fun saveTrackInfo(mediaId: Long, title: String, artist: String)
+        /** 2026-12-12 分离：只改歌名——保留该曲既有 artist/note override，
+         *  绝不把展示态歌手值写回（改名技能专用）。 */
+        fun saveTrackTitle(mediaId: Long, title: String)
+        /** 2026-12-12 分离：只改歌手——保留该曲既有 title/note override
+         *  （修歌手技能专用）。 */
+        fun saveTrackArtist(mediaId: Long, artist: String)
         fun hasPendingOrder(): Boolean
         /** v1.3.8: 睡眠定时——到点淡出并暂停。minutes<=0 = 取消(见 PlayerController.setSleepTimer)。 */
         fun setSleepTimer(minutes: Int)

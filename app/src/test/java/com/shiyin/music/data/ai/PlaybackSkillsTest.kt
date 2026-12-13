@@ -64,6 +64,8 @@ class PlaybackSkillsTest {
 
         // 一旦被调用就说明越界(这两个技能不该改库)
         override fun saveTrackInfo(mediaId: Long, title: String, artist: String) { wroteLibrary = true }
+        override fun saveTrackTitle(mediaId: Long, title: String) { wroteLibrary = true }
+        override fun saveTrackArtist(mediaId: Long, artist: String) { wroteLibrary = true }
         override fun applyAlbumOrderIndices(key: String, indices: List<Int>) { wroteLibrary = true }
     }
 

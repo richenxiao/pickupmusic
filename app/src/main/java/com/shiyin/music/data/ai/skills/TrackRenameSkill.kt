@@ -10,14 +10,15 @@ import kotlinx.coroutines.withContext
 
 /**
  * v1.3.3b Agent 技能④:歌曲名修正(定调"让模型能接管每一个功能"——单曲改名
- * 管道早已存在(saveTrackInfo,专辑页手动改名同路径),缺的只是这个技能)。
+ * 管道早已存在(saveTrackTitle)，缺的只是这个技能)。
  *
  * 场景:文件元数据歌名识别有误(繁简写错/带多余注记/半角全角混乱/顺序颠倒)。
  * 流程与 artist_fix 同构:
  *  ①搜证: Tavily 搜该专辑官方曲目表
  *  ②分析: LLM 对照官方曲目表 + 本地曲目(id:标题),产出需要改名的曲目 JSON
- *  ③写回: ctx.saveTrackInfo(mediaId, 新标题, 原歌手)——只碰 track_info_override
- *    (单曲粒度,显示层),不动文件标签。
+ *  ③写回: ctx.saveTrackTitle(mediaId, 新标题)——只碰 track_info_override 的
+ *    **标题字段**(单曲粒度,显示层),不动文件标签；也不会把展示态歌手写回
+ *    (2026-12-12 Album/Track 分离——旧实现顺带写入 target.artist)。
  */
 object TrackRenameSkill : AgentEngine.AgentSkill {
     override val key = "track_rename"
@@ -95,7 +96,7 @@ object TrackRenameSkill : AgentEngine.AgentSkill {
                 return@withContext AgentEngine.SkillResult("「${target.title}」的歌名已经是「$directTitle」,无需修改。")
             }
             onStep("rename", AgentEngine.StepStatus.RUNNING)
-            ctx.saveTrackInfo(target.id, directTitle, target.artist)
+            ctx.saveTrackTitle(target.id, directTitle)
             onStep("rename", AgentEngine.StepStatus.DONE)
             return@withContext AgentEngine.SkillResult(
                 "已把「${target.title}」改名为「$directTitle」(歌手:${target.artist})。可在曲目 ⋮ 菜单核对/改回。",
@@ -202,7 +203,7 @@ object TrackRenameSkill : AgentEngine.AgentSkill {
             val manifest = changes.joinToString("\n") { (t, newT) -> "· ${t.title} → $newT" }
             android.util.Log.i("TrackRename", "rule writeback: ${changes.size} tracks -> ${changes.joinToString("; ") { (t, n) -> "${t.id}=${t.title}->$n" }}")
             onStep("writeback", AgentEngine.StepStatus.RUNNING)
-            for ((t, newT) in changes) ctx.saveTrackInfo(t.id, newT, t.artist)
+            for ((t, newT) in changes) ctx.saveTrackTitle(t.id, newT)
             onStep("writeback", AgentEngine.StepStatus.DONE)
             return@withContext AgentEngine.SkillResult(
                 "已按「${rule.take(40)}${if (rule.length > 40) "…" else ""}」修改《$albumName》${changes.size} 首歌:\n$manifest\n可在曲目 ⋮ 菜单核对/改回。",
@@ -280,7 +281,7 @@ object TrackRenameSkill : AgentEngine.AgentSkill {
         for (f in fixes) {
             val t = tracks.firstOrNull { it.id == f.first } ?: continue
             if (f.second.isNotBlank() && f.second != t.title) {
-                ctx.saveTrackInfo(t.id, f.second, t.artist)
+                ctx.saveTrackTitle(t.id, f.second)
                 applied++
             }
         }

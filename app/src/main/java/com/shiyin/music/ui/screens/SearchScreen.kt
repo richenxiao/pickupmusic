@@ -53,13 +53,16 @@ import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.Caprasimo
 import com.shiyin.music.ui.theme.Figtree
 import com.shiyin.music.ui.theme.LocalOrganic
+import java.util.LinkedHashSet
 
-/** v1.3.5: 搜索页歌手匹配下的热门专辑行数据(key=albumKey, plays 仅排序用不展示)。 */
+/** v1.3.5: 搜索页歌手匹配下的热门专辑行数据(key=albumKey, plays 仅排序用不展示)。
+ *  2026-12-12：artistLabel 用专辑归属口径(albumArtistLabel)，与专辑页头一致。 */
 private data class TopAlbumHit(
     val key: String,
     val first: com.shiyin.music.data.Track,
     val typeZh: String,
     val plays: Int,
+    val artistLabel: String,
 )
 
 @androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -102,8 +105,14 @@ fun SearchScreen(
     }
     // v1.2.0 #6: 艺人匹配(置顶行)——搜歌手名时第一个结果是圆头像歌手行,下面再列歌曲
     // v1.3.1: 复用 FuzzySearch 的繁简互通管线——"藤井风"能匹配"藤井風"(繁体)。
-    val artistMatch = remember(query) {
-        val keys = vm.artistsMap().keys.toList()
+    // 2026-12-12 Album/Track 分离：候选池 = 曲目歌手(artistsMap keys) ∪ 全部专辑的
+    // **专辑歌手归属**(albumArtistSet)。只当专辑歌手、名下没有曲目的人（合作专辑的
+    // 主唱等）也能被搜到；点进歌手页后专辑栏本来就按 albumArtistSet 归属（同一口径），
+    // 不会伪造出"曲目歌手"。
+    val artistMatch = remember(query, lib) {
+        val names = LinkedHashSet(vm.artistsMap().keys)
+        for ((_, ts) in vm.albumsMap()) names.addAll(vm.albumArtistSet(ts))
+        val keys = names.toList()
         val normQ = com.shiyin.music.data.search.FuzzySearch.normalize(query)
         keys.firstOrNull { com.shiyin.music.data.search.FuzzySearch.normalize(it) == normQ }
             ?: keys.firstOrNull {
@@ -164,6 +173,8 @@ fun SearchScreen(
             if (artistMatch != null) {
                 item(key = "artist-top") {
                     val (bg, fg) = coverPalette((artistMatch.hashCode() and 0x7fffffff) % 8 + 1)
+                    // 注意：该名字可能只是专辑歌手（artistsMap 无此人）——歌手页现在
+                    // 接受这类名字（热门区为空、专辑栏按 albumArtistSet 展示）。
                     val topArtistFlight = "search-top-artist-$artistMatch"
                     val topArtistParticipates = vm.detailFlightKey == topArtistFlight
                     androidx.compose.runtime.DisposableEffect(topArtistFlight) {
@@ -255,7 +266,9 @@ fun SearchScreen(
                     val artistAlbums = vm.albumsMap().entries
                         .mapNotNull { (key, tracks) ->
                             val first = tracks.firstOrNull() ?: return@mapNotNull null
-                            val owned = artistMatch in com.shiyin.music.data.MediaScanner.splitArtists(first.artist) &&
+                            // 2026-12-12 分离：归属判据改用 albumArtistSet（与歌手页/音乐库
+                            // 同一口径——专辑歌手而非某首曲目的歌手），合作专辑一样归到主唱名下。
+                            val owned = artistMatch in vm.albumArtistSet(tracks) &&
                                 com.shiyin.music.ui.screens.classifyAlbum(tracks) != com.shiyin.music.ui.screens.AlbumCategory.Compilation
                             if (!owned) return@mapNotNull null
                             // v22: 热度口径 —— 过渡曲（intro/outro 等 ≤60s）不计入，
@@ -273,7 +286,7 @@ fun SearchScreen(
                             val typeZh = when (typeStr) {
                                 "Single" -> "单曲"; "EP" -> "EP"; "Compilation" -> "合集"; else -> "专辑"
                             }
-                            TopAlbumHit(key, first, typeZh, heatPlays)
+                            TopAlbumHit(key, first, typeZh, heatPlays, vm.albumArtistLabel(tracks))
                         }
                         .sortedByDescending { it.plays }
                         .take(3)
@@ -339,7 +352,7 @@ fun SearchScreen(
                                             maxLines = 1,
                                         )
                                         Text(
-                                            h.first.artist,
+                                            h.artistLabel,
                                             style = body(11.5f, FontWeight.Normal, c.n600),
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.flySrcArtist(vm, albumFlight, 11.5f),

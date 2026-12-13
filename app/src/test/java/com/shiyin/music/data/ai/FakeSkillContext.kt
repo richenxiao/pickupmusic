@@ -21,6 +21,8 @@ open class FakeSkillContext : AgentEngine.SkillContext {
     override fun applyAlbumOrderText(key: String, text: String) = Unit
     override fun applyAlbumOrderIndices(key: String, indices: List<Int>) = Unit
     override fun saveTrackInfo(mediaId: Long, title: String, artist: String) = Unit
+    override fun saveTrackTitle(mediaId: Long, title: String) = Unit
+    override fun saveTrackArtist(mediaId: Long, artist: String) = Unit
     override fun hasPendingOrder(): Boolean = false
     override fun setSleepTimer(minutes: Int) = Unit
     override fun setSleepTimerEndOfTrack() = Unit
