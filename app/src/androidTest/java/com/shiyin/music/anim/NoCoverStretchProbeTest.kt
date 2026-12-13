@@ -17,6 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * 2026-12-07 用户报障：**未知艺术家封面转场纵向拉伸**。
@@ -75,6 +76,20 @@ class NoCoverStretchProbeTest {
         val vb = minOf(b, rule.activity.window.decorView.height.toFloat())
         if (vr - vl <= 0.5f || vb - vt <= 0.5f) return null
         return floatArrayOf(vl, vt, vr, vb)
+    }
+
+    /** 合成帧（PixelCopy）：绕开 RenderNode 阶跃缓存，抓真正上屏的画面。 */
+    private fun shot(tag: String) {
+        val w = rule.activity.window
+        val v = w.decorView
+        val bmp = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        rule.runOnUiThread { android.view.PixelCopy.request(w, bmp, { latch.countDown() }, h) }
+        latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        FileOutputStream(File(out, "ncs_shot_$tag.png")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 95, it) }
+        println("NCS 截图 $tag ${bmp.width}x${bmp.height}")
+        bmp.recycle()
     }
 
     private fun dump(label: String, rec: MotionRecorder, from: Int) {
@@ -177,8 +192,14 @@ class NoCoverStretchProbeTest {
         var w = 0
         while (w < 240 && (v.detailBusy || com.shiyin.music.ui.Flight.t < 1f ||
                 v.openedDetail?.type != DetailType.Album)
-        ) { rec.step(1); w++ }
+        ) {
+            rec.step(1); w++
+            // 过渡中的合成帧：第 4、10、18 帧（足够看到首字/底色是否变形）
+            if (w == 4 || w == 10 || w == 18) shot("${label}_mid$w")
+        }
         rec.step(10)
+        // 落地后（Flight 结束）的合成帧
+        shot("${label}_landed")
         rec.end()
         dump(label, rec, from)
         println("NCS 播放页落地[$label] detail=${v.openedDetail?.flightKey} playerOpen=${v.playerOpen}")
