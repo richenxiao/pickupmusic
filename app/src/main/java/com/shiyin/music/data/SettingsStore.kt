@@ -161,6 +161,7 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     private val keyEqualizerBands = stringPreferencesKey("equalizer_bands")
     /** 播放页底部自选快捷按钮：有序 action id，CSV；固定左右按钮不在此列。 */
     private val keyPlayerShortcuts = stringPreferencesKey("player_shortcuts")
+    private val keyLyricsShortcuts = stringPreferencesKey("lyrics_shortcuts")
 
     data class Settings(
         val dark: Boolean,
@@ -235,6 +236,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
         val equalizerBands: List<Int>,
         /** 播放页底栏自选动作 id（有序，1..4 个）。 */
         val playerShortcuts: String,
+        /** 2026-12-14 歌词本底栏动作排布（`左,左|右,右`，播放键固定居中）。 */
+        val lyricsShortcuts: String,
         /** v1.5.0: 「按原始比例显示封面」(默认 false=统一方形)。 */
         val coverOriginalRatio: Boolean,
         /** v22: 检查更新状态(最近检查结果 + 已忽略版本)。 */
@@ -303,6 +306,7 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
                 .split(",").mapNotNull { it.trim().toIntOrNull() }
                 .takeIf { it.size == 5 } ?: listOf(0, 0, 0, 0, 0),
             playerShortcuts = p[keyPlayerShortcuts] ?: "info",
+            lyricsShortcuts = p[keyLyricsShortcuts] ?: "",
             updateState = com.shiyin.music.data.update.UpdateStateCodec.decode(p[keyUpdateState] ?: ""),
         )
     }
@@ -549,6 +553,8 @@ private val keyPinnedLibItems = stringSetPreferencesKey("pinned_lib_items")
     suspend fun setEqualizerOn(v: Boolean) = context.dataStore.edit { it[keyEqualizerOn] = v }
     suspend fun setPlayerShortcuts(ids: List<String>) =
         context.dataStore.edit { it[keyPlayerShortcuts] = ids.joinToString(",") }
+    suspend fun setLyricsShortcuts(raw: String) =
+        context.dataStore.edit { it[keyLyricsShortcuts] = raw }
     suspend fun setEqualizerBands(v: List<Int>) =
         context.dataStore.edit { it[keyEqualizerBands] = v.joinToString(",") }
     suspend fun setLyricsColorMode(mode: String) =

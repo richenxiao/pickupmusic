@@ -1311,29 +1311,31 @@ fun LyricsScreen(
                 // 三个槽位宽度**各自不同**：形状不同却要"看起来一样大"，就得让面积相等——
                 // 六边形（盒 40.3dp）1346.6dp² ≈ 圆（⌀41.4dp）1346.1dp²，差 0.04%；
                 // 「譯」是不变基准（38dp；其圆角方块态 1340dp²）。
-                val micSlot = 40.3.dp
                 val kanaSlot = 41.4.dp
-                val yiSlot = 38.dp
-                val karaokeGap = 16.dp
-                val leftW = (if (hasKana) kanaSlot else 0.dp) +
-                    (if (hasKana && vm.karaokeEnabled) karaokeGap else 0.dp) +
-                    (if (vm.karaokeEnabled) micSlot else 0.dp)
-                val rightW = yiSlot // 右槽恒为 38（「譯」或等宽占位）
-                val padL = (rightW - leftW).coerceAtLeast(0.dp)
-                val padR = (leftW - rightW).coerceAtLeast(0.dp)
-                Spacer(Modifier.width(padL))
-                if (vm.karaokeEnabled) {
-                    KaraokeMicButton(
-                        state = vm.karaokeState,
-                        lyricForeground = artFg,
-                        lyricBackground = safeBg,
-                        onClick = { vm.toggleKaraoke() },
-                        // 块 4 格式闸门：不是 FLAC/MP3 就置灰（仍可点，点了给原因）
-                        dimmed = !vm.karaokeAvailable,
-                    )
-                    if (hasKana) Spacer(Modifier.size(karaokeGap)) // 两个按钮都在左边时的间距
+                val actionGap = 12.dp
+                // 2026-12-14：按钮顺序来自设置（歌词本 · 底栏按钮），播放键固定居中；
+                // 不适用的动作按原规则不显示（关闭伴唱/非日语/纯中文）。
+                fun applicable(a: com.shiyin.music.ui.LyricsShortcutAction): Boolean = when (a) {
+                    com.shiyin.music.ui.LyricsShortcutAction.MIC -> vm.karaokeEnabled
+                    com.shiyin.music.ui.LyricsShortcutAction.FURIGANA -> hasKana
+                    com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE -> foreignLyrics
                 }
-                if (hasKana) {
+                val leftActions = vm.lyricsShortcuts.left.filter { applicable(it) }
+                val rightActions = vm.lyricsShortcuts.right.filter { applicable(it) }
+                @Composable
+                fun LyricsActionUi(a: com.shiyin.music.ui.LyricsShortcutAction) {
+                    when (a) {
+                        com.shiyin.music.ui.LyricsShortcutAction.MIC -> {
+                            KaraokeMicButton(
+                                state = vm.karaokeState,
+                                lyricForeground = artFg,
+                                lyricBackground = safeBg,
+                                onClick = { vm.toggleKaraoke() },
+                                // 块 4 格式闸门：不是 FLAC/MP3 就置灰（仍可点，点了给原因）
+                                dimmed = !vm.karaokeAvailable,
+                            )
+                        }
+                        com.shiyin.music.ui.LyricsShortcutAction.FURIGANA -> {
                     // v1.3.x 虚影终版:同上两个按钮——去掉圆形底色块。未激活态:
                     // 无背景,あ 字原色悬浮;激活态保留 artFg 实心盘(这个是功能
                     // 状态指示,用户验证过满意,保留)。
@@ -1391,34 +1393,8 @@ fun LyricsScreen(
                             modifier = Modifier.size(kanaSlot),
                         )
                     }
-                }
-                Spacer(Modifier.weight(1f))
-                // play/pause centered between the time row and the screen bottom.
-                Box(
-                    Modifier
-                        .size(58.dp)
-                        .shadowMd(CircleShape)
-                        .clip(CircleShape)
-                        .background(artFg)
-                        .then(if (interactive) Modifier.clickable { vm.player.toggle() } else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    OIcon(
-                        if (vm.player.isPlaying) Lucide.Pause else Lucide.Play,
-                        22.dp, safeBg,
-                        modifier = if (vm.player.isPlaying) Modifier else Modifier.padding(start = 3.dp),
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                // v1.5.0 伴唱：右侧补与左侧等宽的隐形空位，保持播放键居中。
-                Spacer(Modifier.width(padR))
-                // v1.3.x 需求6:「譯」翻译按钮(繁体,用户已定)。与「あ」同 38dp、同一行平行。
-                // 三态:①初始=无底色悬浮「譯」;②进行中=**实心圆**(同「あ」激活态)+ 圆周
-                // 顺时针加载弧;③已译=**圆角方块** + 右上角**纯文字 AI**(无圆圈底,需求方明确)。
-                // 点击语义与振假名一致——**数据持久化,按钮只管显示/隐藏**:
-                //   进行中→取消;已显示→隐藏(数据留);有数据未显示→立刻显示(不调 API);无数据→发起翻译。
-                // 第6轮:只对外语歌词挂载(foreignLyrics);纯中文歌词补等宽空位保持播放键居中。
-                if (foreignLyrics) {
+                        }
+                        com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE -> {
                 val tr = vm.lyricsTranslation
                 val spinning = tr.running
                 // v1.3.x 第7轮:加载弧。头/尾**各自单调前进**,弧长变化由相对速度差产生——
@@ -1542,9 +1518,35 @@ fun LyricsScreen(
                         }
                     }
                 }
-                } else {
-                    // 纯中文歌词:无翻译需求,补等宽空位保持播放键居中(同左侧「あ」的 else 分支)。
-                    Spacer(Modifier.size(yiSlot))
+                        }
+                    }
+                }
+                // 左右两格等权重 ⇒ 播放键恒居中，与两侧按钮数量/宽度无关。
+                androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(actionGap), verticalAlignment = Alignment.CenterVertically) {
+                        leftActions.forEach { LyricsActionUi(it) }
+                    }
+                }
+                // play/pause centered between the time row and the screen bottom.
+                Box(
+                    Modifier
+                        .size(58.dp)
+                        .shadowMd(CircleShape)
+                        .clip(CircleShape)
+                        .background(artFg)
+                        .then(if (interactive) Modifier.clickable { vm.player.toggle() } else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OIcon(
+                        if (vm.player.isPlaying) Lucide.Pause else Lucide.Play,
+                        22.dp, safeBg,
+                        modifier = if (vm.player.isPlaying) Modifier else Modifier.padding(start = 3.dp),
+                    )
+                }
+                androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(actionGap), verticalAlignment = Alignment.CenterVertically) {
+                        rightActions.forEach { LyricsActionUi(it) }
+                    }
                 }
             }
             // breathing room so the play button sits above the bottom edge.
