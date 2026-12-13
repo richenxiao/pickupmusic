@@ -71,6 +71,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
@@ -1081,11 +1082,11 @@ private fun MixedListRow(
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { libRowStyle.value = it.layoutInput.style },
                 modifier = Modifier
-                    .then(
-                        if (participates) Modifier
-                            .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
-                        else Modifier
-                    )
+                    // 2026-12-13（#7 歌手页→专辑页→返回音乐库）：**不能**用 participates 门控。
+                    // 提升返回后 detailFlightKey 被清空（dfk=null），但退出时 hiddenKey 仍
+                    // 等于本行 key；旧写法因 participates=false 干脆不挂 alpha ⇒ 行标题
+                    // 全程亮着（用户截图蓝框）。隐藏只认 hiddenKey，与是否"参与"无关。
+                    .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
                     // 起点锚点**无条件登记**并按 flightKey 归档：点击帧就能取到，
                     // 文字飞行体第一帧即出现（见 MainViewModel.srcTitleAnchors）。
                     .onGloballyPositioned { coords ->
@@ -1246,11 +1247,11 @@ private fun MixedGridCell(
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { libRowStyle2.value = it.layoutInput.style },
                 modifier = Modifier
-                    .then(
-                        if (participates) Modifier
-                            .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
-                        else Modifier
-                    )
+                    // 2026-12-13（#7 歌手页→专辑页→返回音乐库）：**不能**用 participates 门控。
+                    // 提升返回后 detailFlightKey 被清空（dfk=null），但退出时 hiddenKey 仍
+                    // 等于本行 key；旧写法因 participates=false 干脆不挂 alpha ⇒ 行标题
+                    // 全程亮着（用户截图蓝框）。隐藏只认 hiddenKey，与是否"参与"无关。
+                    .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
                         val a = com.shiyin.music.ui.TextAnchor(
@@ -1786,6 +1787,11 @@ internal fun AlbumDetail(
     val focusTopOffsetPx = with(androidx.compose.ui.platform.LocalDensity.current) {
         150.dp.roundToPx()
     }
+    // 头部 item 数必须按实际列表数：返回键早已移出 LazyColumn 成浮层，头部只剩
+    // 封面/专辑名/歌手行/按钮 = 4（拆分草稿横幅在时 5）。此处曾写死 5，导致拖拽
+    // from/to 整体错位一格（拖第 N 首动的是第 N-1 首）、编辑态 clamp 把第一首
+    // 钉出可视区——"拖到哪儿都不对"。
+    val headerCount = if (vm.albumIsSplit(key) && vm.albumSplitIsDraft(key)) 5 else 4
     androidx.compose.runtime.LaunchedEffect(vm.hlId, overlay?.phase) {
         val hl = vm.hlId ?: return@LaunchedEffect
         // §8.4：定位期间按返回立即打断滚动与脉冲并退出。
@@ -1799,7 +1805,6 @@ internal fun AlbumDetail(
         }
         val idx = tracks.indexOfFirst { it.id == hl }
         if (idx < 0) return@LaunchedEffect
-        val headerCount = 5
         val target = headerCount + idx
         // §8：650ms easeOutCubic，目标行在屏上约 150dp，到底为止。
         val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
@@ -1831,10 +1836,8 @@ internal fun AlbumDetail(
     }
 
     // v5.2 #74: reorderable 状态。库 onMove 的 from/to.index 是 LazyColumn【全局 item
-    // index】(含 header items:back/cover/album/artist/buttons = 5 个),
-    // 但 vm.reorderAlbumTrack 要的是 albumOrder 里的【曲目 index】。两者差 headerCount,
-    // 不减的话会把错误的曲换到错误位置(日志里 from=5 一直指第 0 首歌就是这个错位)。
-    val headerCount = 5
+    // index】(含头部 item)，但 vm.reorderAlbumTrack 要的是 albumOrder 里的【曲目
+    // index】。两者差 headerCount（上方按实际头部 item 数动态算出）。
     val reorderState = rememberReorderableLazyListState(lazyListState = listState) { from, to ->
         val fromTrack = from.index - headerCount
         val toTrack = to.index - headerCount
@@ -1845,14 +1848,18 @@ internal fun AlbumDetail(
     }
 
     // v5.2 #78: 编辑模式下 clamp 滚动——不让列表滚到 header 区(封面/信息)。
+    // 2026-12-11 修补：拖拽中**不** clamp。自动滚屏的 animateScrollBy 与这里的
+    // scrollToItem 同是 Default 优先级 scroll，互砍 + 内容瞬移，表现就是拖到
+    // 顶部附近时列表乱闪乱晃。松手后若停在 header 区，由 pair 变化再触发收拢。
     if (vm.albumEdit) {
         androidx.compose.runtime.LaunchedEffect(vm.albumEdit) {
-            androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex }
-                .collect { idx ->
-                    if (idx < headerCount) {
-                        listState.scrollToItem(headerCount, 0)
-                    }
+            androidx.compose.runtime.snapshotFlow {
+                listState.firstVisibleItemIndex to reorderState.isAnyItemDragging
+            }.collect { (idx, dragging) ->
+                if (!dragging && idx < headerCount) {
+                    listState.scrollToItem(headerCount, 0)
                 }
+            }
         }
     }
 
@@ -3044,7 +3051,13 @@ internal fun ArtistDetail(
     val c = LocalOrganic.current
     val rootView = androidx.compose.ui.platform.LocalView.current
     val artistTracks = vm.artistsMap()[name]
-    if (artistTracks == null) {
+    // 2026-12-12 Album/Track 分离：搜索置顶行现在也能命中**只当专辑歌手**的名字
+    // (专辑归属命中但名下没有曲目)。这种名字照样进歌手页——热门列会为空，
+    // 但专辑栏按 albumArtistSet 归属照常显示；只有两个口径都不认识的名字才关闭。
+    val nameIsAlbumArtist = androidx.compose.runtime.remember(vm.lib(), name) {
+        vm.albumsMap().values.any { ts -> name in vm.albumArtistSet(ts) }
+    }
+    if (artistTracks == null && !nameIsAlbumArtist) {
         androidx.compose.runtime.LaunchedEffect(name) {
             if (overlay != null) vm.requestCloseDetail() else vm.artistKey = null
         }
@@ -3085,6 +3098,36 @@ internal fun ArtistDetail(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(
         savedUi.firstVisibleIndex, savedUi.firstVisibleOffset,
     )
+    // 2026-12-12：横向专辑栏的滚动位置同样要按歌手保存/恢复（用户实测：滑到 B/C/D
+    // 点开 D，专辑页进入瞬间歌手的专辑栏被重置回 A/B/C，退出时 D 的封面直接飞向
+    // 左上角的重置位）。快照只按歌手归属，页内下钻/详情栈底层都走同一份。
+    val albumRailState = androidx.compose.foundation.rememberScrollState(savedUi.albumRailScrollPx)
+    // 2026-12-13：展开全部（AlbumList）纵向列表的滚动位同样按歌手保存/恢复。歌手作品
+    // 很多时用户滚到靠下的专辑再点开，过去列表重建回顶部 ⇒ 退出时封面飞回"顶部重置位"
+    // （用户："打开下面的专辑再返回就默认在顶了，导致没有返回下面的动画"）。提升本站后
+    // ArtistDetail 会重建，LazyListState 必须靠快照而非 remember 留存。
+    val albumListState = androidx.compose.foundation.lazy.rememberLazyListState(
+        savedUi.albumListFirstIndex, savedUi.albumListFirstOffset,
+    )
+    // 2026-12-13：展开列表自己滚动时也要持续写快照。上面那条 snapshotFlow 只观察父列表
+    // （artist_detail_list）——在展开列表里滚动并不会触发它，于是从靠下的专辑返回时快照里
+    // 永远是 0/0、列表重建回顶部（本用例第一版正是这样红的）。
+    androidx.compose.runtime.LaunchedEffect(albumListState) {
+        androidx.compose.runtime.snapshotFlow {
+            albumListState.firstVisibleItemIndex to albumListState.firstVisibleItemScrollOffset
+        }.collect { (i, o) ->
+            if (!vm.playerOpen && overlay != null) {
+                vm.saveArtistUiState(
+                    name,
+                    com.shiyin.music.ui.ArtistUiState(
+                        showAllAlbums, songCap,
+                        listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                        albumRailState.value, i, o,
+                    ),
+                )
+            }
+        }
+    }
     // 2026-12-09 D②：打开播放页会把歌手页的 LazyColumn 滚回顶部（名字从顶部居中被拉回
     // 展开位），用户看到"没有任何操作，页面自己动了"。播放页打开期间持续记住最后一次
     // **关闭态**的滚动位置，关闭播放页时恢复。
@@ -3109,6 +3152,8 @@ internal fun ArtistDetail(
                         com.shiyin.music.ui.ArtistUiState(
                             showAllAlbums, songCap,
                             listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                            albumRailState.value,
+                            albumListState.firstVisibleItemIndex, albumListState.firstVisibleItemScrollOffset,
                         ),
                     )
                 }
@@ -3133,7 +3178,15 @@ internal fun ArtistDetail(
             if (vm.artistKey == name) {
                 vm.saveArtistUiState(
                     name,
-                    com.shiyin.music.ui.ArtistUiState(showAllAlbums, songCap, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset),
+                    com.shiyin.music.ui.ArtistUiState(
+                        showAllAlbums, songCap,
+                        listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                        // 2026-12-12：横向专辑栏滚动位置一并写回（下钻专辑期间销毁重建、
+                        // 返回 promoteBehind 换手都要回到用户离开时那一屏）。
+                        albumRailState.value,
+                        // 2026-12-13：展开全部列表的纵向滚动位一并写回。
+                        albumListState.firstVisibleItemIndex, albumListState.firstVisibleItemScrollOffset,
+                    ),
                 )
             }
         }
@@ -3215,9 +3268,22 @@ internal fun ArtistDetail(
     // 2026-11-12：返回升位时这份页面是**新组合**。列表要等首帧布局才落到快照恢复位，
     // 在那之前 collapseProgress 会算成 0 ⇒ 写真以"展开态"画一两帧再被收回去，
     // 用户看到的是"落地后歌手写真从上面弹出来"（且看起来像从落地的专辑卡位置飞出）。
-    // 有快照恢复位时，布局就绪前一律按已折叠画。
+    // 有快照恢复位时，布局就绪前一律按**快照推算的折叠度**画。
+    // 2026-12-12 修补：原来一律按 1f（全折叠）画——滚动到中途的歌手页
+    // （真实折叠度≈0.5）在"页内下钻专辑"/提升返回时新组合的头两帧会先以**全折叠**
+    // 画（顶栏底色/返回键瞬间显形、写真瞬间消失），被正在淡入/淡出的专辑页透出来，
+    // 用户看到红框顶栏区在进入和退出专辑页时各闪一下。现在用快照位推算：
+    // 首项 index==0 时折叠度 = 保存的滚动距离 / 写真高；index>0 已经滚过写真 → 1f。
     val restoredScrolled = remember(name) {
         savedUi.firstVisibleIndex > 0 || savedUi.firstVisibleOffset > 0
+    }
+    val provisionalCollapse = remember(name, restoredScrolled, heroMaxPx) {
+        when {
+            !restoredScrolled -> 0f
+            savedUi.firstVisibleIndex > 0 -> 1f
+            else -> (savedUi.firstVisibleOffset.toFloat() / heroMaxPx.coerceAtLeast(1f))
+                .coerceIn(0f, 1f)
+        }
     }
     var collapseReady by remember(name) { mutableStateOf(!restoredScrolled) }
     androidx.compose.runtime.LaunchedEffect(name, listState) {
@@ -3228,7 +3294,7 @@ internal fun ArtistDetail(
     }
     val collapseProgress by remember {
         derivedStateOf {
-            if (!collapseReady) 1f
+            if (!collapseReady) provisionalCollapse
             else if (effectiveMax <= 0f) 0f
             else (rawScrolled / effectiveMax).coerceIn(0f, 1f)
         }
@@ -3392,12 +3458,17 @@ internal fun ArtistDetail(
     val defaultBottomContentPx = with(density) { 130.dp.toPx() }
     // 短页也要有完整的折叠行程。底部余量只在全部内容已经可见时补足：
     // 补足后最大滚动量 = 写真高度，折叠进度仍严格由真实滚动距离驱动。
+    // 2026-12-12 修补：余量改由列表末尾一个 c.bg 不透明 item 承载（原来是透明
+    // contentPadding）——短页内容纸比写真短，滚到一半时写真的下缘会从内容纸
+    // 下沿透出一条（用户实测：1 首的歌手页滚动中底部露出写真）。统计与判定都
+    // 排除这个垫底 item（恒为最后一项），否则高度自我参照、来回震荡。
     val bottomContentPx by androidx.compose.runtime.remember(listState, defaultBottomContentPx) {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
-            val visible = info.visibleItemsInfo
-            if (info.totalItemsCount > 0 && visible.size >= info.totalItemsCount) {
-                (info.viewportSize.height.toFloat() - visible.sumOf { it.size })
+            val lastIdx = info.totalItemsCount - 1
+            val paper = info.visibleItemsInfo.filter { it.index != lastIdx }
+            if (info.totalItemsCount > 0 && paper.size >= lastIdx) {
+                (info.viewportSize.height.toFloat() - paper.sumOf { it.size })
                     .coerceAtLeast(defaultBottomContentPx)
             } else {
                 defaultBottomContentPx
@@ -3409,13 +3480,14 @@ internal fun ArtistDetail(
         state = listState,
         // 列表容器必须透明，否则整页米色底会盖住前面的写真；内容行自身保持不透明上卷。
         modifier = Modifier.fillMaxSize().testTag("artist_detail_list"),
-            contentPadding = PaddingValues(top = artistHeroH, bottom = with(density) { bottomContentPx.toDp() }),
+            contentPadding = PaddingValues(top = artistHeroH),
         ) {
-            item {
+            // 热门列只在名下真有曲目时出现；"只当专辑歌手"的名字直接以专辑栏开场。
+            if (artistTracks != null) item {
                 Column(Modifier.fillMaxWidth().background(c.bg).padding(top = 52.dp, bottom = 4.dp)) {
                     Staggered(
                         overlay?.phase, index = 2,
-                        total = minOf(4 + artistTracks.size, 12), enabled = overlay != null,
+                        total = minOf(4 + (artistTracks?.size ?: 0), 12), enabled = overlay != null,
                     ) {
                         Text("热门", style = body(14f, FontWeight.Bold, c.n700), modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
                     }
@@ -3428,7 +3500,7 @@ internal fun ArtistDetail(
                     displayTracks.forEachIndexed { i, t ->
                         Staggered(
                             overlay?.phase, index = 3 + i,
-                            total = minOf(4 + artistTracks.size, 12), enabled = overlay != null,
+                            total = minOf(4 + (artistTracks?.size ?: 0), 12), enabled = overlay != null,
                         ) {
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             // v1.3.10 需求 A15:热门行点播走 playArtistHot——队列按**热度序**
@@ -3467,7 +3539,7 @@ internal fun ArtistDetail(
                 }
                 item {
                     Row(
-                        Modifier.fillMaxWidth().background(c.bg).horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp)
+                        Modifier.fillMaxWidth().background(c.bg).horizontalScroll(albumRailState).padding(start = 16.dp, end = 16.dp, top = 4.dp)
                             .testTag("artist_album_rail"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -3488,6 +3560,9 @@ internal fun ArtistDetail(
                                             showAllAlbums, songCap,
                                             listState.firstVisibleItemIndex,
                                             listState.firstVisibleItemScrollOffset,
+                                            albumRailState.value,
+                                            albumListState.firstVisibleItemIndex,
+                                            albumListState.firstVisibleItemScrollOffset,
                                         ),
                                     )
                                     vm.openAlbumFromArtistFlight(albKey, with(density) { 106.dp.toPx() }, 8f)
@@ -3499,6 +3574,9 @@ internal fun ArtistDetail(
                                             showAllAlbums, songCap,
                                             listState.firstVisibleItemIndex,
                                             listState.firstVisibleItemScrollOffset,
+                                            albumRailState.value,
+                                            albumListState.firstVisibleItemIndex,
+                                            albumListState.firstVisibleItemScrollOffset,
                                         ),
                                     )
                                     vm.openAlbumFromInPageArtist(albKey, with(density) { 106.dp.toPx() }, 8f)
@@ -3557,7 +3635,9 @@ internal fun ArtistDetail(
                     }
                 }
             }
-            item { Spacer(Modifier.height(80.dp)) }
+            // 底部留白也是不透明纸的一部分：盖住短页滚动中途可能露出的写真下缘。
+            item { Spacer(Modifier.fillMaxWidth().height(80.dp).background(c.bg)) }
+            item { Spacer(Modifier.fillMaxWidth().height(with(density) { bottomContentPx.toDp() }).background(c.bg)) }
         }
 
         // ── Button: overlay 交界(中心 heroH, 一半写真一半内容); translationY=-progress*heroH 跟内容纸同步滚; 淡出 ──
@@ -3597,7 +3677,7 @@ internal fun ArtistDetail(
             if (overlay?.pageActive != false) {
             androidx.compose.runtime.key(overlay?.pageActive) {
             Staggered(
-                overlay?.phase, index = 1, total = minOf(4 + artistTracks.size, 12),
+                overlay?.phase, index = 1, total = minOf(4 + (artistTracks?.size ?: 0), 12),
                 enabled = overlay != null,
             ) {
                 // v1.3.2: 队列全集放 remember——artistQueue 每次调用都遍历全部专辑做归属分类,
@@ -3655,7 +3735,7 @@ internal fun ArtistDetail(
                 },
         ) {
             Staggered(
-                overlay?.phase, index = 0, total = minOf(4 + artistTracks.size, 12),
+                overlay?.phase, index = 0, total = minOf(4 + (artistTracks?.size ?: 0), 12),
                 enabled = overlay != null,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 exitDelayF = 0f, exitDurF = 0.18f,
@@ -3909,6 +3989,7 @@ internal fun ArtistDetail(
         }
         }
         }
+        val openDensity = androidx.compose.ui.platform.LocalDensity.current
         ArtistAlbumList(
             vm = vm,
             artistName = name,
@@ -3916,6 +3997,30 @@ internal fun ArtistDetail(
             onBack = { if (overlay == null) showAllAlbums = false else vm.closeArtistAlbumList() },
             visible = albumListVisible,
             onProgress = { albumListProgress.floatValue = it },
+            listState = albumListState,
+            // 2026-12-13：与上面专辑栏点卡**同一条做法**——点开专辑的这一刻先把歌手页
+            // 各处滚动位（含展开列表的纵向位置）写进快照，再去开专辑。否则歌手页在
+            // 转场里被提升/重建时读到的还是 0/0，展开列表瞬间跳回顶部，退出时专辑封面
+            // 没有落点（用户实测"动画抽搐"）。
+            onOpenAlbum = { albKey ->
+                vm.saveArtistUiState(
+                    name,
+                    com.shiyin.music.ui.ArtistUiState(
+                        albumListVisible, songCap,
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset,
+                        albumRailState.value,
+                        albumListState.firstVisibleItemIndex,
+                        albumListState.firstVisibleItemScrollOffset,
+                    ),
+                )
+                val rowWidthPx = with(openDensity) { 56.dp.toPx() }
+                if (overlay != null) {
+                    vm.openAlbumFromArtistFlight(albKey, rowWidthPx, 6f)
+                } else {
+                    vm.openAlbumFromInPageArtist(albKey, rowWidthPx, 6f)
+                }
+            },
         )
     }
     // v1.2.0 #6: 管理归属改 AlertDialog（参考专辑编辑样式，完成键恒显）

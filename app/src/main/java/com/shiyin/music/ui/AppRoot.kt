@@ -444,16 +444,10 @@ fun AppRoot(vm: MainViewModel) {
                             //   用户看到的"切换途中残留很多元素"（切完则干净，实测 bbox=None）。
                             //   FlClash 用的是 PageView：两页各移动**一整屏宽**、并排交接、
                             //   同速同曲线，全程零重叠。这里照做：都用满宽 + 同一套时长/曲线。
-                            if (initialState == "agent" && targetState == "tabs") {
-                                // Agent 回首页是收起一张对话页，不再让首页横穿整屏。
-                                slideInHorizontally(
-                                    animationSpec = tween(Motion.EnterMs, easing = Motion.EmphasizedDecelerate),
-                                    initialOffsetX = { -(it / 24).coerceAtLeast(1) },
-                                ) + fadeIn(tween(180)) togetherWith slideOutHorizontally(
-                                    animationSpec = tween(250, easing = Motion.EmphasizedDecelerate),
-                                    targetOffsetX = { it / 6 },
-                                ) + fadeOut(tween(180))
-                            } else {
+                            // 2026-12-14（用户：拾光 Agent 退出到首页与侧边栏其他页面不一致、会大跳）：
+                            // 之前 Agent→首页 单独做了"首页只滑屏宽/24 + 淡入、对话页滑屏宽/6"的
+                            // 不对称特例，与其他侧边页（设置/最近/统计/更新）的整屏同速滑动完全不同，
+                            // 观感就是"整页突然弹一下"。统一走下面同一套整屏位移。
                             val forward = routeDepth(targetState) >= routeDepth(initialState)
                             val dir = if (forward) 1 else -1
                             slideInHorizontally(
@@ -469,7 +463,6 @@ fun AppRoot(vm: MainViewModel) {
                                 ),
                                 targetOffsetX = { -dir * it },
                             )
-                            }
                         },
                         label = "screen",
                     ) { key ->
@@ -544,6 +537,42 @@ fun AppRoot(vm: MainViewModel) {
 
             }
             val cur = vm.trackById(vm.player.currentId)
+            // 2026-12-12：播放页 → 专辑（点封面/歌名的封面飞行快通道）关闭播放页时，
+            // closePlayerNow 在淡出走完的同一帧把 playerOpen 翻成 false，上面的
+            // navT 从 1 直接归零 —— 底栏与迷你播放器"瞬间冒出来"（用户实测）。
+            // 这里给**每一次关闭播放页**补一个短入场（340ms/延迟 90ms 滑入+淡入）。
+            // 正常退出时 navT 本已随 slide 收回到 0，入场从 0 起步会把最后那点
+            // 残余位移再补一遍——幅度很小（≤ 收尾差值），但保证任何路径都不会瞬现；
+            // 这条路径（播放页直接关闭）才是原来真正瞬现的。
+            val navIntro = androidx.compose.runtime.remember {
+                androidx.compose.animation.core.Animatable(1f)
+            }
+            // 关闭前末帧的 navT（底栏隐藏进度）快照：播放页关闭那一帧它可能已是 1
+            // （飞行快通道直接收尾，navT 来不及回落）。只有"关闭瞬间仍处于隐藏态"
+            // （>0.5）才补入场；普通退出时 navT 早已随 slide 收回到 0，不重播。
+            val navTHiddenRef = androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableFloatStateOf(0f)
+            }
+            // playerOpen 是普通 mutableStateOf：effect 重启时旧值已经丢了。用
+            // snapshotFlow 自己记上一帧的开关值，可靠地识别"true → false"这一下。
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                var prev = vm.playerOpen
+                androidx.compose.runtime.snapshotFlow { vm.playerOpen }.collect { open ->
+                    if (prev && !open) {
+                        val viaFlight = vm.playerClosingViaFlight
+                        vm.playerClosingViaFlight = false
+                        if (viaFlight && navTHiddenRef.floatValue > 0.5f) {
+                            navIntro.snapTo(0f)
+                            navIntro.animateTo(
+                                1f,
+                                tween(340, delayMillis = 90, easing = Motion.EmphasizedDecelerate),
+                            )
+                        }
+                    }
+                    if (prev && open) vm.playerClosingViaFlight = false
+                    prev = open
+                }
+            }
             // v1.3.0: Agent 页是独立对话界面,不显示底部导航栏和 MiniPlayer。
             if (!vm.agentOpen) {
                 // 底栏与迷你栏只负责底部叠放；它们始终占位，不再参与父级高度计算。
@@ -557,8 +586,15 @@ fun AppRoot(vm: MainViewModel) {
                             val navT = if (vm.playerOpen) {
                                 (playerMiniTransition.progress / 0.38f).coerceIn(0f, 1f)
                             } else 0f
-                            alpha = if (vm.playerOpen) 1f - navT else 1f
-                            translationY = size.height * navT
+                            // 记录"关闭前"的隐藏进度，供 playerOpen 翻转时的入场判定
+                            // （见上方 navTHiddenRef 注释）。只在播放页打开期间记录：
+                            // 关闭帧 navT 恒 0，不能覆盖最后一次真实值。
+                            if (vm.playerOpen) navTHiddenRef.floatValue = navT
+                            // 2026-12-12：播放页→专辑这条路径的底栏/迷你栏入场动画
+                            // （navIntro 平时恒为 1，不影响其它任何入口）。
+                            val introT = navIntro.value
+                            alpha = (if (vm.playerOpen) 1f - navT else 1f) * introT
+                            translationY = size.height * (navT + (1f - introT) * 0.55f)
                         }
                         .testTag("nav.chrome")
                         .onGloballyPositioned { coords ->
@@ -887,7 +923,7 @@ private fun ArtistPickerDialog(vm: MainViewModel) {
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.artistPickerFor = null; vm.openArtistDetailDirect(name) }
+                            .clickable { vm.artistPickerFor = null; vm.openArtistFromPicker(name) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1751,8 +1787,15 @@ private fun BottomNav(vm: MainViewModel, animateSelection: Boolean = true) {
 @Composable
 private fun BoxScope.TrackMenuSheet(vm: MainViewModel, onEditTrack: (Long) -> Unit) {
     val c = LocalOrganic.current
-    val track = vm.trackMenuFor?.let { vm.trackById(it) }
-    SheetOverlay(visible = track != null, onDismiss = { vm.trackMenuFor = null }) {
+    val menuTrack = vm.trackMenuFor?.let { vm.trackById(it) }
+    // 关闭时 trackMenuFor 先置 null，而 AnimatedVisibility 的退出动画还要继续组合一帧：
+    // 若这里直接读 null 并 early-return，面板内容会瞬间消失（只剩空白底滑走）——
+    // 用户看到的就是「弹出有动画、退出没动画」。退出期间沿用最后一份曲目数据，
+    // 让内容随面板一起滑出。
+    val lastMenuTrack = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.shiyin.music.data.Track?>(null) }
+    if (menuTrack != null) lastMenuTrack.value = menuTrack
+    val track = menuTrack ?: lastMenuTrack.value
+    SheetOverlay(visible = menuTrack != null, onDismiss = { vm.trackMenuFor = null }) {
         if (track == null) return@SheetOverlay
         Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = 10.dp)) {
             SheetSongHeader(track)
@@ -3586,9 +3629,12 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
     // v4.3: 修改歌曲信息 (title/artist/note) — display-level override
     val editTrack = trackEditFor?.let { vm.trackById(it) }
     if (editTrack != null) {
+        // 2026-12-12 分离：预填用显示值（UX 不变），但备注要预填**既有 override**，
+        // 否则每次保存都会把旧备注清空。是否真正改过在保存时逐字段比对。
+        val editExisting = vm.trackInfoOverrides[editTrack.id]
         var title by remember(editTrack.id) { mutableStateOf(editTrack.title) }
         var artist by remember(editTrack.id) { mutableStateOf(editTrack.artist) }
-        var note by remember(editTrack.id) { mutableStateOf("") }
+        var note by remember(editTrack.id) { mutableStateOf(editExisting?.note.orEmpty()) }
         val movedAlbumId = vm.trackAlbumMoves[editTrack.id]
         androidx.compose.material3.AlertDialog(
             onDismissRequest = onTrackEditDismiss,
@@ -3630,7 +3676,15 @@ private fun AlbumEditDialogs(vm: MainViewModel, trackEditFor: Long?, onTrackEdit
                     listOf(
                         DialogAction("取消") { onTrackEditDismiss() },
                         DialogAction("保存", emphasized = true) {
-                            vm.saveTrackInfo(editTrack.id, title.trim(), artist.trim(), note.trim())
+                            // 2026-12-12：只提交用户**真正改过**的字段——
+                            // 未改动传 null（保持既有 override，不把展示态值冻结成新 override）；
+                            // 改过（含清空）传新值（"" = 清掉该字段覆盖，回退扫描值）。
+                            vm.saveTrackInfo(
+                                editTrack.id,
+                                title.trim().takeIf { it != editTrack.title.trim() },
+                                artist.trim().takeIf { it != editTrack.artist.trim() },
+                                note.trim().takeIf { it != editExisting?.note.orEmpty() },
+                            )
                             vm.rematchPromptFor = "track:${editTrack.id}"
                             onTrackEditDismiss()
                         },
@@ -4078,6 +4132,10 @@ private fun DetailOverlayHost(
     var tgtTitle by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
     var tgtArtist by remember { mutableStateOf<com.shiyin.music.ui.TextAnchor?>(null) }
     var showTitleFlyer by remember { mutableStateOf(false) }
+    // 2026-12-14（用户：播放页→专辑，无落地元素时退出是整页渐进退出，专辑名却先消失一帧）：
+    // 本次退出**是否真的装了标题飞行体**。没装时详情标题必须跟着整页一起渐隐，
+    // 不能按"飞标题入口"一律从起飞帧藏掉（藏了没人接 = 标题先于其他元素消失）。
+    var exitTitleFlown by remember { mutableStateOf(false) }
     /** 歌手名飞行层已经画出过第一帧的 flightKey（先画后藏：源端据此才隐藏原文字）。 */
     var artistNameFlyerDrawnKey by remember { mutableStateOf<String?>(null) }
     var showArtistFlyer by remember { mutableStateOf(false) }
@@ -4252,6 +4310,7 @@ private fun DetailOverlayHost(
         tgtArtist = null
         showTitleFlyer = plan.showTitleFlyer
         showArtistFlyer = plan.showArtistFlyer
+        exitTitleFlown = false
         // 源页文字的隐藏**不能**在点击这一帧无条件写：此刻终点锚点刚被清空、飞行体
         // 还没组合出来（tgtTitle==null），源标题一藏，标题行就是一帧空白（浅色主题
         // 下表现成"闪白"，用户 2026-11-14 复测）。改由下面的 LaunchedEffect 统一
@@ -4674,7 +4733,11 @@ private fun DetailOverlayHost(
         tgtCover = plan.tgtCover
         vm.flightExitFrom = plan.flyFrom
         vm.flightExitTo = plan.flyTo
-        detailSideTextHidden = plan.hideDetailTitle
+        // 2026-12-14（用户：播放页→专辑，没有落地元素的"整页渐隐"退出里专辑名先消失一帧）：
+        // 这类退出整页一起淡出，标题没有任何飞行体承载 —— 必须跟着页面一起渐隐，
+        // 不能按"飞标题入口"从起飞帧就藏掉（藏了没人接 = 标题先于其他元素消失）。
+        val fadeOnlyExit = closing.manualCover && !vm.detailPromoteBehind
+        detailSideTextHidden = plan.hideDetailTitle && !fadeOnlyExit
         exitAnchorKey = plan.anchorKey
         exitTitleAnchor = plan.titleAnchor
         exitFlightDone = false
@@ -4683,6 +4746,7 @@ private fun DetailOverlayHost(
         // 真实标题已藏、飞行体还没组合 ⇒ 标题行整段空白（实测帧 76–78 空白、帧 79 才回来）。
         showTitleFlyer = plan.showTitleFlyer
         showArtistFlyer = plan.showArtistFlyer
+        exitTitleFlown = plan.showTitleFlyer
         // 同进入侧：源页文字的隐藏与飞行体组合同帧写入，避免"两边文字同时亮一帧"。
         vm.detailTextHiddenKey = closing.flightKey.takeIf { plan.hideSourceTitle }
         vm.detailArtistTextHiddenKey = closing.flightKey
@@ -4896,7 +4960,7 @@ private fun DetailOverlayHost(
             val fliesTitleExit = com.shiyin.music.ui.DetailFlightPolicy.fliesTitle(exitingRef.flightKey)
             if (fliesTitleExit && vm.titleAnchorOf(exitAnchorKey ?: vm.artistAnchorKey(exitingRef.flightKey)) != null &&
                 tgtTitle?.let { it.width > 0f && it.height > 0f } == true
-            ) showTitleFlyer = true
+            ) { showTitleFlyer = true; exitTitleFlown = true }
             if (fliesTitleExit && vm.artistAnchorOf(exitingRef.flightKey) != null &&
                 tgtArtist?.let { it.width > 0f && it.height > 0f } == true
             ) showArtistFlyer = true
@@ -5219,10 +5283,14 @@ private fun DetailOverlayHost(
     // 有尾部层时**不能**整块隐藏详情文字：尾部要靠它画（前缀透明、尾部按 tailAlpha 淡入淡出）。
     // 没有尾部层（未截断，飞行体画全文）时，退出相位一律隐藏，免得落地后详情大字标题
     // 在源页之上滞留（实测 E1 帧 95–100 共 6 帧）。
-    val titleHiddenNow = ((detailSideTextHidden ||
-        visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) && titleFlyState == null) &&
-        !(visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting &&
-            !titleFlyerComposable && !exitFlightDone)
+    val titleHiddenNow = if (visualPhase == com.shiyin.music.ui.OverlayPhase.Exiting) {
+        // 退出：只在本轮真的装了标题飞行体时才藏（由它承载）；没装 = 纯渐隐退出，
+        // 标题跟页面一起渐变（用户实测：否则专辑名比其他元素先消失，很违和）。
+        // 起飞前那两帧飞行体还没组合，仍显示真实标题，避免标题行空白。
+        exitTitleFlown && titleFlyState == null && !(!titleFlyerComposable && !exitFlightDone)
+    } else {
+        (detailSideTextHidden && titleFlyState == null)
+    }
     // 详情端**歌手名**的隐藏与标题尾部层**无关**：歌手名在详情端没有尾部层通道，只要存在
     // 歌手名飞行体，它就必须整体隐藏 —— 否则同一串文字被画两遍（飞行体 + 详情端真身），
     // 观感是字形叠加、变粗、横向错位、阴影叠加，进入与返回都会出现。
@@ -5658,7 +5726,7 @@ private fun DetailOverlayHost(
         } else if (belowDetail != null &&
             belowDetail.type == com.shiyin.music.ui.DetailType.Artist
         ) {
-            // 老路径（E11/E13 的歌手页底层）：与改动前完全一致，未并入上面的通用分支。
+                // 老路径（E11/E13 的歌手页底层）：与改动前完全一致，未并入上面的通用分支。
             com.shiyin.music.ui.screens.ArtistDetail(
                 vm,
                 belowDetail.id,
@@ -5735,6 +5803,8 @@ private fun DetailOverlayHost(
                     "pageA" to pageAlphaCalc(),
                     "scrim" to scrimNow(),
                     "t" to com.shiyin.music.ui.Flight.t,
+                    // 详情侧真实标题此刻是否被藏（渐隐退出时应恒 0：标题跟页面一起淡）。
+                    "titleHidden" to (if (titleHiddenNow) 1f else 0f),
                 ),
             )
         }
@@ -5787,7 +5857,8 @@ private fun DetailOverlayHost(
                     }
                 }
             ) {
-            when (current.type) {
+androidx.compose.runtime.key(current.flightKey) {
+                        when (current.type) {
                 com.shiyin.music.ui.DetailType.Album -> com.shiyin.music.ui.screens.AlbumDetail(
                     vm,
                     current.id,
@@ -5937,6 +6008,7 @@ private fun DetailOverlayHost(
                 else -> Unit
             }
             }
+            }
         }
         // P1：播放页跨窗口封面飞行层（唯一飞行来源；详情封面此时隐藏）。
         val srcRect = vm.playerCoverRectScreen
@@ -6000,8 +6072,14 @@ private fun DetailOverlayHost(
             com.shiyin.music.ui.AnimProbe.record(
                 "host:titleFlyer",
                 mapOf(
+                    // draw=真正画出来（与 DetailTextFlightLayer 的绘制期 alpha 门同一判据）。
+                    // 进入方向门恒开（进入时 hiddenKey 不置位，歌手名/标题进入飞行不依赖它）。
                     "draw" to (if (phase != com.shiyin.music.ui.OverlayPhase.Idle &&
-                        showTitleFlyer && tgtTitle != null && srcTitleAnchor != null) 1f else 0f),
+                        showTitleFlyer && tgtTitle != null && srcTitleAnchor != null &&
+                        (flyerEntering || (if (isArtistNameFlight) vm.detailArtistTextHiddenKey == current.flightKey
+                         else vm.detailTextHiddenKey == current.flightKey))) 1f else 0f),
+                    "hidden" to (if ((if (isArtistNameFlight) vm.detailArtistTextHiddenKey == current.flightKey
+                        else vm.detailTextHiddenKey == current.flightKey)) 1f else 0f),
                     "sf" to (if (showTitleFlyer) 1f else 0f),
                     "ph" to phase.ordinal.toFloat(),
                     "t" to com.shiyin.music.ui.Flight.t,
@@ -6038,6 +6116,15 @@ private fun DetailOverlayHost(
             pageActive = pageActive,
             sharedScope = sharedScope,
             colors = c,
+            // 绘制期读同一份 hiddenKey：源行文字藏的那一刻起，飞行体才允许画；
+            // 源行解隐的那一帧飞行体同时消失（互补，杜绝"提前渲染/落地双画"）。
+            titleAlphaNow = {
+                // 进入恒开（进入时 hiddenKey 不置位）；退出只看同一 hiddenKey 门，
+                // 落地帧与卡片同帧换手（不做提前淡出：会把标题区空出近 200ms）。
+                if (flyerEntering) 1f
+                else if (vm.detailTextHiddenKey != current.flightKey) 0f
+                else 1f
+            },
         )
         // 2026-12-11 解耦第 4 步（续3）：名字-only 飞行统一由 NameOnlyFlightLayer 渲染。
         NameOnlyFlightLayer(vm = vm, hostOriginRoot = hostOriginRoot, motionScale = motionScale)
@@ -6161,7 +6248,12 @@ internal fun TextFlyer(
     /** 线性时间进度（0..1，与方向无关的"已走过比例"），省略号/尾部时序用它。 */
     val tau: Float = com.shiyin.music.ui.Flight.t.coerceIn(0f, 1f)
     if (tgt.width <= 0f || text.isEmpty()) return
-    val p = progress.coerceIn(0f, 1f)
+    // 2026-12-14（用户：退出标题"非常慢且明显"）：退出方向只在前 62% 时钟内完成落回。
+    // 原 Standard 曲线在退出方向是慢起（geometryP 前 ~150ms 几乎不动），30sp 的大标题
+    // 会悬在原位很久再突然缩小。改为线性时间前移：~310ms 就缩回卡片，剩余时间交给
+    // 封面/页面收尾；进入方向保持原曲线不变。
+    val p: Float = if (entering) progress.coerceIn(0f, 1f)
+        else (1f - tau / 0.62f).coerceIn(0f, 1f)
     val density = LocalDensity.current
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val inj = com.shiyin.music.ui.AnimProbe.injection

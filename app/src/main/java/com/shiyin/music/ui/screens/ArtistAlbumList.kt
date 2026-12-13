@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -45,6 +46,7 @@ import com.shiyin.music.ui.components.body
 import com.shiyin.music.ui.components.heading
 import com.shiyin.music.ui.components.shadowSm
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.shiyin.music.ui.icons.Lucide
@@ -71,6 +73,16 @@ fun ArtistAlbumList(
     visible: Boolean = true,
     modifier: Modifier = Modifier,
     onProgress: ((Float) -> Unit)? = null,
+    /** 2026-12-13：列表滚动位由父页持有（memory by 歌手快照），这里只负责接线与写回。 */
+    listState: androidx.compose.foundation.lazy.LazyListState =
+        androidx.compose.foundation.lazy.rememberLazyListState(),
+    /**
+     * 2026-12-13：点某张专辑。**必须在调用方先写快照再开专辑**——与横向专辑栏点卡
+     * 同一条做法。展开列表在页内分支（overlay==null）没有持续写快照的 watcher，若这里
+     * 直接 open，歌手页被提升/重建时读到旧快照（0/0）⇒ 列表在转场首帧跳回顶部，
+     * 退出时专辑封面没有落点、动画抽搐（用户实测）。
+     */
+    onOpenAlbum: (String) -> Unit,
 ) {
     val c = LocalOrganic.current
     var editMode by remember { mutableStateOf(false) }
@@ -131,16 +143,16 @@ fun ArtistAlbumList(
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(0f) }
 
-    val listState = remember(artistName) { androidx.compose.animation.core.MutableTransitionState(visible) }
-    listState.targetState = visible
-    val listTransition = androidx.compose.animation.core.updateTransition(listState, label = "artistAlbumList")
+    val visibleState = remember(artistName) { androidx.compose.animation.core.MutableTransitionState(visible) }
+    visibleState.targetState = visible
+    val listTransition = androidx.compose.animation.core.updateTransition(visibleState, label = "artistAlbumList")
     val listProgress by listTransition.animateFloat(
         transitionSpec = { spring(dampingRatio = 1f, stiffness = 380f) },
         label = "artistAlbumListProgress",
     ) { if (it) 1f else 0f }
     androidx.compose.runtime.LaunchedEffect(listProgress) { onProgress?.invoke(listProgress) }
     AnimatedVisibility(
-        visibleState = listState,
+        visibleState = visibleState,
         // 2026-12-11 用户复报（截图：退出专辑栏时先出一大块纯米色背景、再"跳"回歌手页）：
         // 底色原来挂在 AnimatedVisibility 的**容器** modifier 上——容器不参与 enter/exit
         // 滑出动画，内容滑走后整屏米色原地停留到动画结束，看起来就是"经过一大片纯背景"。
@@ -157,12 +169,14 @@ fun ArtistAlbumList(
         ),
     ) {
     LazyColumn(
+        state = listState,
         // v1.3.6: 歌手页(ArtistDetail)整体不加 statusBarsPadding(写真铺 y=0),
         // 专辑栏作为其子页要在自己这层补——否则返回键顶到状态栏与系统时间挤
         // (实测反馈的正是这个)。补齐后与专辑页(AppRoot 加过 statusBarsPadding
         // + contentPadding top 10dp)的顶部完全同构。
         // 2026-12-11：页面底色在这里（随滑动内容一起移动），见上方 AnimatedVisibility 注释。
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
+        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding()
+            .testTag("artist_album_full_list"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 130.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -298,6 +312,7 @@ fun ArtistAlbumList(
                 ) {
                     AlbumRow(
                         album, vm, c, editMode, allKeys, isDragging,
+                        onOpen = { onOpenAlbum(album.key) },
                         onDragStart = {
                             dragKey = album.key; dragDelta = 0f
                         },
@@ -347,24 +362,19 @@ private fun AlbumRow(
     editMode: Boolean,
     allKeys: List<String>,
     isDragging: Boolean,
+    onOpen: () -> Unit,
     onDragStart: () -> Unit,
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
     val first = album.firstTrack
     val year = yearOf(album.releaseDate)
-    val startWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !editMode) {
-                if (vm.openedDetail?.type == com.shiyin.music.ui.DetailType.Artist) {
-                    vm.openAlbumFromArtistFlight(album.key, startWidthPx, 6f)
-                } else {
-                    vm.openAlbumFromInPageArtist(album.key, startWidthPx, 6f)
-                }
-            }
+            .testTag("artist_album_full_row_${album.key}")
+            .clickable(enabled = !editMode, onClick = onOpen)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

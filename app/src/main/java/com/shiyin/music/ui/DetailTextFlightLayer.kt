@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import com.shiyin.music.ui.theme.OrganicColors
 
@@ -50,6 +51,13 @@ internal fun DetailTextFlightLayer(
     pageActive: Boolean,
     sharedScope: SharedTransitionScope,
     colors: OrganicColors,
+    /**
+     * 2026-12-13（#7 提前渲染）：飞行体的绘制期不透明度，与源行文字用同一个状态判定。
+     * 源行在绘制期读 hiddenKey 决定 alpha；这里同样在**绘制期**读它。两边互补 ⇒ 不会
+     * 同帧双画（落地重影），也不会"飞行体已起、源行文字还亮着"。
+     * 2026-12-14：退出方向在同一窗口内淡出（见 AppRoot 调用点），不再整段 500ms 大字号。
+     */
+    titleAlphaNow: () -> Float = { 1f },
 ) {
     // 2026-11-15 残留收口：Idle 一律不画 —— 落地/取消/打断后即使 showTitleFlyer
     // 被竞态滞留，这里也画不出来（真机缺陷：专辑页残留小号专辑名黑字）。
@@ -91,7 +99,7 @@ internal fun DetailTextFlightLayer(
                 )
             }
         else Modifier
-        Box(flyerLayer) {
+        Box(flyerLayer.graphicsLayer { alpha = titleAlphaNow().coerceIn(0f, 1f) }) {
             TextFlyer(
                 label = "title",
                 src = srcTitleAnchor,

@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -119,6 +120,11 @@ private fun HomeAlbumEntry(
     )
     // 返回栈里当前详情可能已换成另一实体；源文字是否隐藏只认本次飞行
     // 留下的 hiddenKey，不能再用 detailFlightKey 当额外开关，否则提前复现。
+    //
+    // 2026-12-13（#7 提前渲染）：源文字与飞行体必须由**同一个状态**（hiddenKey）决定
+    // 可见性——源文字在绘制期读它决定 alpha，飞行体也在绘制期读它决定是否画
+    // （见 DetailTextFlightLayer 的 alpha 门）。两边永远互补：不会同帧双画
+    // （落地帧重影），也不会"飞行体已起、卡片文字还亮着"（提前渲染）。
     val titleMod = Modifier
         .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         // 起点锚点按 flightKey 归档、无条件登记：点击帧即可取到（见 srcTitleAnchors）。
@@ -130,6 +136,9 @@ private fun HomeAlbumEntry(
             val a = com.shiyin.music.ui.TextAnchor(
                 b.left, b.top, b.width, b.height, 12.5f,
                 style = body(12.5f, FontWeight.SemiBold, c.text),
+                // 落地帧按**卡片真实槽位宽度**排版，而不是文字自身宽度（两者差几像素时
+                // 末字会被省略成 …，落地后卡片却显示全名 —— 用户："落地的时候字会变动"）。
+                availWidthPx = with(density) { 106.dp.toPx() },
             )
             if (vm.srcTitleAnchors[flightKey] != a) vm.srcTitleAnchors[flightKey] = a
         }
@@ -137,7 +146,11 @@ private fun HomeAlbumEntry(
         .graphicsLayer { alpha = if (vm.detailTextHiddenKey == flightKey) 0f else 1f }
         .onGloballyPositioned { coords ->
             val b = coords.rectInRootUnclipped()
-            val a = com.shiyin.music.ui.TextAnchor(b.left, b.top, b.width, b.height, 11f)
+            val a = com.shiyin.music.ui.TextAnchor(
+                b.left, b.top, b.width, b.height, 11f,
+                // 同上：歌手名按 106dp 槽位排版（"Dirty Moss" 差 1px 会被省略成 "Dirty Mo…"）。
+                availWidthPx = with(density) { 106.dp.toPx() },
+            )
             if (vm.srcArtistAnchors[flightKey] != a) vm.srcArtistAnchors[flightKey] = a
         }
     androidx.compose.runtime.DisposableEffect(flightKey) {
