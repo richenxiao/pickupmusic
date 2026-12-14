@@ -389,11 +389,17 @@ fun ArtistAlbumList(
     // 拖动预览：独立于列表绘制，始终压在其余行之上；松手后弹回最终槽位再消失。
     val dragged = dragKey?.let { k -> classified.firstOrNull { it.key == k } }
     if (dragged != null) {
+        // 预览卡只包住内容（56dp 封面高），不带行上下 4dp 内边距——否则压在别的行上时
+        // 会在两张封面之间露出一条米色"夹层"。整体下移 4dp 让封面与真实行封面重合。
+        val previewInset = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.toPx() }
         DragPreviewRow(
             dragged, c,
             Modifier
                 .offset {
-                    IntOffset(0, (dragStartTopPx - containerTopPx + dragAccumY).roundToInt())
+                    IntOffset(
+                        0,
+                        (dragStartTopPx - containerTopPx + dragAccumY + previewInset).roundToInt(),
+                    )
                 }
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
@@ -414,8 +420,7 @@ private fun DragPreviewRow(
     Row(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(c.bg)
-            .padding(vertical = 4.dp),
+            .background(c.bg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
