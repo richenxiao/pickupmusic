@@ -1,58 +1,71 @@
 package com.shiyin.music.ui
 
 /**
- * 歌词本底栏可重排的动作。播放键固定居中，其余动作按 [Layout] 分列左右两侧
- * （最多各 2 个，即 A B [播放] C D 四个槽位）。只影响**显示位置**，按钮功能不变。
+ * 歌词本底栏动作。**四个固定槽位**：A B 【播放】 C D，播放键固定居中，
+ * 其余按钮可放在任意槽位（槽位宽度、间距对称相等）。
+ *
+ * 数据模型就是四个槽位（0=A, 1=B, 2=C, 3=D，null=空位），拖动 = 放到哪个槽位就落在哪；
+ * 落在已占用的槽位时与原来的按钮**交换**，不会出现"A 拖到 B 却把别人挤走/自己错位"。
  */
 enum class LyricsShortcutAction(val id: String, val label: String) {
     MIC("mic", "伴唱麦克风"),
     FURIGANA("kana", "振假名"),
     TRANSLATE("translate", "翻译");
 
-    /** 左右两列的动作顺序（左列在播放键左，右列在右）。 */
-    data class Layout(
-        val left: List<LyricsShortcutAction>,
-        val right: List<LyricsShortcutAction>,
-    )
+    data class Layout(val slots: List<LyricsShortcutAction?>) {
+        init { require(slots.size == 4) }
+    }
 
     companion object {
         fun fromId(id: String): LyricsShortcutAction? = entries.firstOrNull { it.id == id }
 
-        /** 默认 = 现状：麦克风、振假名在左，翻译在右。 */
-        fun defaultLayout() = Layout(listOf(MIC, FURIGANA), listOf(TRANSLATE))
+        /** 默认（历史底栏）：A=麦克风 B=あ C=空 D=譯。 */
+        fun defaultLayout() = Layout(listOf(MIC, FURIGANA, null, TRANSLATE))
 
-        /** 线上格式：`左列id,左列id|右列id,右列id`；空串 = 默认。 */
-        fun encode(l: Layout): String =
-            l.left.joinToString(",") { it.id } + "|" + l.right.joinToString(",") { it.id }
+        /** 新格式：四个槽位逗号分隔，空位留空（`mic,,kana,translate`）。 */
+        fun encode(l: Layout): String = l.slots.joinToString(",") { it?.id ?: "" }
 
         fun decode(raw: String): Layout {
             if (raw.isBlank()) return defaultLayout()
-            fun side(s: String) = s.split(',').mapNotNull { fromId(it.trim()) }.distinct().take(2)
-            val parts = raw.split('|', limit = 2)
-            var left = side(parts.getOrNull(0).orEmpty())
-            var right = side(parts.getOrNull(1).orEmpty()).filter { it !in left }
-            // 配置里漏掉的动作补回（优先右列，其次左列），保证按钮不会凭配置丢失。
-            for (a in entries) {
-                if (a in left || a in right) continue
-                if (right.size < 2) right = right + a else if (left.size < 2) left = left + a
+            val slots = MutableList<LyricsShortcutAction?>(4) { null }
+            if ('|' in raw) {
+                // 旧格式 `左,左|右,右` 迁移：左进 A/B，右进 C/D（保持用户当前排布）。
+                val parts = raw.split('|', limit = 2)
+                val left = parts.getOrNull(0).orEmpty().split(',').mapNotNull { fromId(it.trim()) }
+                val right = parts.getOrNull(1).orEmpty().split(',').mapNotNull { fromId(it.trim()) }
+                left.getOrNull(0)?.let { slots[0] = it }
+                left.getOrNull(1)?.let { slots[1] = it }
+                right.getOrNull(0)?.let { slots[2] = it }
+                right.getOrNull(1)?.let { slots[3] = it }
+            } else {
+                raw.split(',').take(4).forEachIndexed { i, s -> slots[i] = fromId(s.trim()) }
             }
-            return Layout(left, right)
+            // 去重
+            val seen = HashSet<LyricsShortcutAction>()
+            for (i in 0..3) {
+                val a = slots[i] ?: continue
+                if (!seen.add(a)) slots[i] = null
+            }
+            // 漏掉的按钮补进空槽，保证不会因配置丢按钮
+            var k = 0
+            for (a in entries) {
+                if (a in seen) continue
+                while (k < 4 && slots[k] != null) k++
+                if (k < 4) { slots[k] = a; seen.add(a) }
+            }
+            return Layout(slots)
         }
 
-        /** 把一个动作移到目标列的指定位置（拖拽落点用）。每列最多 2 个，溢出时挤到另一列最前。 */
-        fun move(l: Layout, action: LyricsShortcutAction, toLeft: Boolean, index: Int): Layout {
-            var left = l.left - action
-            var right = l.right - action
-            if (toLeft) {
-                val i = index.coerceIn(0, left.size)
-                left = (left.toMutableList().also { it.add(i, action) })
-                while (left.size > 2) right = listOf(left.removeAt(left.lastIndex)) + right
-            } else {
-                val i = index.coerceIn(0, right.size)
-                right = (right.toMutableList().also { it.add(i, action) })
-                while (right.size > 2) left = left + right.removeAt(0)
-            }
-            return Layout(left, right)
+        /** 把 [action] 放到槽位 [slot]（0..3）；目标被占用则与原位置**交换**。 */
+        fun move(l: Layout, action: LyricsShortcutAction, slot: Int): Layout {
+            if (slot !in 0..3) return l
+            val from = l.slots.indexOf(action)
+            if (from < 0 || from == slot) return l
+            val s = l.slots.toMutableList()
+            val occupied = s[slot]
+            s[slot] = action
+            s[from] = occupied
+            return Layout(s)
         }
     }
 }

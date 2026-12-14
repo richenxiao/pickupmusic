@@ -196,6 +196,19 @@ fun KaraokeMicButton(
     }
 }
 
+/** 设置预览用：**展开态**的实心六边形 + 话筒图标（不可点、无状态逻辑）。 */
+@Composable
+fun KaraokeMicGlyph(fill: Color, glyph: Color, modifier: Modifier = Modifier) {
+    Box(modifier.size(MIC_BOX_DP), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            drawPath(hexagonPath(size.width, size.height, 1f, LOAD_CIRCLE_D_DP.toPx() / 2f), fill)
+        }
+        Canvas(Modifier.size(MIC_ICON_DP)) {
+            drawMic(size.width, size.height, glyph, fill)
+        }
+    }
+}
+
 /** 按钮方框 = 六边形的外框基准（顶点会再左右各伸出约 1.7dp，故不加 clip）。 */
 private val MIC_BOX_DP = 40.3.dp
 

@@ -1324,8 +1324,7 @@ fun LyricsScreen(
                     com.shiyin.music.ui.LyricsShortcutAction.FURIGANA -> hasKana
                     com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE -> foreignLyrics
                 }
-                val leftActions = vm.lyricsShortcuts.left.filter { applicable(it) }
-                val rightActions = vm.lyricsShortcuts.right.filter { applicable(it) }
+                val slots = vm.lyricsShortcuts.slots
                 @Composable
                 fun LyricsActionUi(a: com.shiyin.music.ui.LyricsShortcutAction) {
                     when (a) {
@@ -1525,24 +1524,22 @@ fun LyricsScreen(
                         }
                     }
                 }
-                fun slotW(a: com.shiyin.music.ui.LyricsShortcutAction) =
-                    when (a) {
-                        com.shiyin.music.ui.LyricsShortcutAction.MIC -> micSlot
-                        com.shiyin.music.ui.LyricsShortcutAction.FURIGANA -> kanaSlot
-                        com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE -> yiSlot
+                // 2026-12-14（用户）：四个**固定槽位** A B 【▶】 C D。左右两组等宽
+                // ⇒ 播放键恒居中；槽宽/间距完全对称。拖到哪个槽位就落在哪个槽位，
+                // 占用的槽位与来源槽位交换，不会出现"A 拖过去却落到 B"。
+                val slotSize = 42.dp
+                val groupGap = 16.dp
+                @Composable
+                fun LyricsSlot(i: Int) {
+                    Box(Modifier.size(slotSize), contentAlignment = Alignment.Center) {
+                        val a = slots.getOrNull(i)
+                        if (a != null && applicable(a)) LyricsActionUi(a)
                     }
-                val leftW = leftActions.fold(0.dp) { acc, a -> acc + slotW(a) } +
-                    karaokeGap * (leftActions.size - 1).coerceAtLeast(0)
-                val rightW = rightActions.fold(0.dp) { acc, a -> acc + slotW(a) } +
-                    karaokeGap * (rightActions.size - 1).coerceAtLeast(0)
-                // 与原实现同一条居中补偿：两侧非权重量差用 padL/padR 抵消，播放键恒居中。
-                val padL = (rightW - leftW).coerceAtLeast(0.dp)
-                val padR = (leftW - rightW).coerceAtLeast(0.dp)
-                Spacer(Modifier.width(padL))
-                leftActions.forEachIndexed { i, a ->
-                    if (i > 0) Spacer(Modifier.size(karaokeGap))
-                    LyricsActionUi(a)
                 }
+                Row(
+                    Modifier.width(slotSize * 2 + groupGap),
+                    horizontalArrangement = Arrangement.spacedBy(groupGap),
+                ) { LyricsSlot(0); LyricsSlot(1) }
                 Spacer(Modifier.weight(1f))
                 // play/pause centered between the time row and the screen bottom.
                 Box(
@@ -1561,11 +1558,10 @@ fun LyricsScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                Spacer(Modifier.width(padR))
-                rightActions.forEachIndexed { i, a ->
-                    if (i > 0) Spacer(Modifier.size(karaokeGap))
-                    LyricsActionUi(a)
-                }
+                Row(
+                    Modifier.width(slotSize * 2 + groupGap),
+                    horizontalArrangement = Arrangement.spacedBy(groupGap),
+                ) { LyricsSlot(2); LyricsSlot(3) }
             }
             // breathing room so the play button sits above the bottom edge.
             Spacer(Modifier.height(4.dp))
