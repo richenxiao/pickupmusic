@@ -388,10 +388,6 @@ fun AppRoot(vm: MainViewModel) {
                     // 已由 values-night/themes.xml 覆盖深色、AppRoot 根 Box 铺 c.bg,
                     // fade 半透明期透出的是与主题同色的 c.bg(或同主题的 window 底),
                     // 不再透亮白窗口底。
-                    // v1.3.x 第4项:设置一级页的滚动状态提升到 AnimatedContent 之上
-                    // (这里),换路由销毁子页时不跟着销毁;SettingsRoot 用它做
-                    // verticalScroll——返回后停在进入子页前的位置。按 view 分键,不共享。
-                    val settingsScrollStates = remember { LinkedHashMap<String, ScrollState>() }
                     // P7 切页随动：pager 写"浮点页码"，详情层按它平移。
                     val pagerOffset = androidx.compose.runtime.remember {
                         androidx.compose.runtime.mutableFloatStateOf(
@@ -481,10 +477,7 @@ fun AppRoot(vm: MainViewModel) {
                             // contentKey 固定 "settings"，页栈由 SettingsStack 常驻渲染，
                             // 转场 = 单一进度 p 的整页位移 + 父页 30% 视差 + 10% 压暗。
                             key == "settings" -> Box(pad) {
-                                com.shiyin.music.ui.screens.SettingsStack(
-                                    vm,
-                                    scrollStates = settingsScrollStates,
-                                )
+                                com.shiyin.music.ui.screens.SettingsStack(vm)
                             }
                             key == "recent" -> Box(pad) { com.shiyin.music.ui.screens.RecentPlaysScreen(vm) }
                             key == "stats" -> Box(pad) { com.shiyin.music.ui.screens.ListeningStatsScreen(vm) }

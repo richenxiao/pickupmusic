@@ -39,9 +39,11 @@ import kotlinx.coroutines.flow.collectLatest
 @Composable
 fun SettingsStack(
     vm: MainViewModel,
-    scrollStates: MutableMap<String, ScrollState>,
 ) {
     val c = LocalOrganic.current
+    // 滚动状态只在"设置"这次访问内有效：随 SettingsStack 一起离开组合，
+    // 退出设置再进来从页首开始（不做跨访问的快照）。
+    val scrollStates = remember { LinkedHashMap<String, ScrollState>() }
     val pages = vm.filesStack
     // 被 pop 的层：滑出动画期间继续渲染（p 1→0 时它是栈顶），落定后移出。
     var popped by remember { mutableStateOf<FilesView?>(null) }
