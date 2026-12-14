@@ -1,6 +1,7 @@
 package com.shiyin.music.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInHorizontally
@@ -8,6 +9,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -142,6 +145,8 @@ fun ArtistAlbumList(
     val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 80.dp.toPx() }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(0f) }
+    val haptic = LocalHapticFeedback.current
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     val visibleState = remember(artistName) { androidx.compose.animation.core.MutableTransitionState(visible) }
     visibleState.targetState = visible
@@ -280,7 +285,7 @@ fun ArtistAlbumList(
         if (editMode) {
             item {
                 Text(
-                    "拖动行左侧手柄调整顺序。",
+                    "拖动行右侧手柄调整顺序。",
                     style = body(12f, FontWeight.Normal, c.n600),
                 )
             }
@@ -302,19 +307,19 @@ fun ArtistAlbumList(
                 val isDragging = dragKey == album.key
                 Box(
                     Modifier
+                        .then(if (isDragging) Modifier else Modifier.animateItem())
                         .graphicsLayer {
                             translationY = if (isDragging) dragDelta else 0f
-                            if (isDragging) {
-                                shadowElevation = 16f
-                                alpha = 0.92f
-                            }
+                            if (isDragging) alpha = 0.95f
                         }
                 ) {
                     AlbumRow(
                         album, vm, c, editMode, allKeys, isDragging,
                         onOpen = { onOpenAlbum(album.key) },
                         onDragStart = {
+                            settleJob?.cancel()
                             dragKey = album.key; dragDelta = 0f
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                         onDrag = { dy ->
                             dragDelta += dy
@@ -339,9 +344,21 @@ fun ArtistAlbumList(
                             if (order !== cur) {
                                 dragOrder = order
                                 vm.saveArtistAlbumOrder(artistName, order)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
-                        onDragEnd = { dragKey = null; dragDelta = 0f },
+                        onDragEnd = {
+                            settleJob?.cancel()
+                            val from = dragDelta
+                            settleJob = scope.launch {
+                                animate(
+                                    from, 0f,
+                                    animationSpec = spring(dampingRatio = 1f, stiffness = 700f),
+                                ) { v, _ -> dragDelta = v }
+                                dragKey = null
+                                dragDelta = 0f
+                            }
+                        },
                     )
                 }
             }
@@ -379,25 +396,6 @@ private fun AlbumRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 编辑模式:长按手柄竖向拖拽换位(与播放队列同手势,不劫持普通滚动)
-        if (editMode) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .pointerInput(album.key) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { onDragStart() },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                onDrag(dragAmount.y)
-                            },
-                            onDragEnd = { onDragEnd() },
-                            onDragCancel = { onDragEnd() },
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) { OIcon(Lucide.GripLines, 18.dp, c.n400) }
-        }
         CoverArt(
             first,
             56.dp,
@@ -449,6 +447,25 @@ private fun AlbumRow(
                 year,
                 style = body(12f, FontWeight.Normal, c.n600),
             )
+        }
+        // 编辑模式:长按右侧手柄竖向拖拽换位(与播放队列同手势,不劫持普通滚动)
+        if (editMode) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .pointerInput(album.key) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { onDragStart() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDrag(dragAmount.y)
+                            },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) { OIcon(Lucide.GripLines, 18.dp, c.n400) }
         }
         if (!editMode) OIcon(Lucide.ChevronRight, 18.dp, c.n400)
     }
