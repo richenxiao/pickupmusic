@@ -25,7 +25,7 @@ object MusicBrainzTracklist {
         .build()
 
     /** MusicBrainz 要求带可识别的 User-Agent，否则会被限流。 */
-    private const val UA = "PickUpMusic/1.5.0 (https://github.com/richenxiao/PickUpMusic)"
+    private const val UA = "PickUpMusic/1.6.0 (https://github.com/richenxiao/PickUpMusic)"
 
     data class Release(val id: String, val title: String, val artist: String, val trackCount: Int, val date: String)
 
