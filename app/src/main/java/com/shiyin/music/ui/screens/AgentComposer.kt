@@ -26,9 +26,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,13 +126,33 @@ private fun agentPalette(): AgentPalette = if (LocalOrganic.current.isDark) Agen
 internal val agentPageBackground: Color
     @Composable get() = agentPalette().pageBackground
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var menuOpen by remember { mutableStateOf(false) }
+    // 键盘还在一半高度时不要弹出菜单：否则菜单会先被 IME 挡住、再随窗口缩小往下"弹飞"。
+    // 先收起键盘，等 IME inset 真正归零后再显示。
+    var pendingMenuOpen by remember { mutableStateOf(false) }
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(imeVisible, pendingMenuOpen) {
+        if (pendingMenuOpen && !imeVisible) {
+            pendingMenuOpen = false
+            menuOpen = true
+        }
+    }
+    // 打开附件菜单时先收掉输入焦点与键盘：Popup 是 focusable 窗口，输入框若仍持有焦点，
+    // 弹出/关闭时 IME 会被重新拉起，整块面板随 inset 弹跳。
+    LaunchedEffect(menuOpen) {
+        if (menuOpen) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
+    }
     val plusRotation by animateFloatAsState(
-        targetValue = if (menuOpen) 45f else 0f,
+        targetValue = if (menuOpen || pendingMenuOpen) 45f else 0f,
         animationSpec = tween(180, easing = Motion.Standard),
         label = "agentAttachmentPlus",
     )
@@ -183,7 +206,16 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
             // 「+」保持纯图标、无圆形底色；颜色与发送键的焦糖棕统一。
             Box(
                 Modifier.size(38.dp)
-                    .clickableNoRipple(enabled = !vm.agentAttachmentBusy) { menuOpen = !menuOpen },
+                    .clickableNoRipple(enabled = !vm.agentAttachmentBusy) {
+                        if (menuOpen || pendingMenuOpen) {
+                            menuOpen = false
+                            pendingMenuOpen = false
+                        } else {
+                            focusManager.clearFocus(force = true)
+                            keyboard?.hide()
+                            if (imeVisible) pendingMenuOpen = true else menuOpen = true
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 OIcon(
@@ -284,8 +316,15 @@ private fun AgentAttachmentMenu(
                     initialScale = 0.84f,
                     transformOrigin = TransformOrigin(0f, 1f),
                 ),
-            // 关闭先立刻淡出，不做缩小/位移，也不先等待 Popup 焦点切换。
-            exit = fadeOut(tween(140, easing = androidx.compose.animation.core.LinearEasing)),
+            // 关闭沿进入的反方向收拢：向下滑、缩回「+」所在的左下角并淡出，
+            // 与进入同一个锚点，不再像此前那样只剩一帧淡出。
+            exit = fadeOut(tween(170, easing = menuCloseEasing)) +
+                slideOutVertically(tween(210, easing = menuCloseEasing)) { with(density) { 12.dp.roundToPx() } } +
+                scaleOut(
+                    animationSpec = tween(210, easing = menuCloseEasing),
+                    targetScale = 0.9f,
+                    transformOrigin = TransformOrigin(0f, 1f),
+                ),
         ) {
         Column(
             Modifier.width(304.dp)
