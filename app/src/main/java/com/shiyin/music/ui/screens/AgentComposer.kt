@@ -1,19 +1,8 @@
 package com.shiyin.music.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,12 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
@@ -50,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,22 +45,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.data.ai.AgentAttachment
 import com.shiyin.music.data.ai.AgentAttachmentFactory
@@ -83,7 +72,6 @@ import com.shiyin.music.ui.components.clickableNoRipple
 import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.LocalOrganic
 import com.shiyin.music.ui.theme.Motion
-import kotlin.math.roundToInt
 
 private val AgentAccent = Color(0xFFB96B36)
 
@@ -126,45 +114,21 @@ private fun agentPalette(): AgentPalette = if (LocalOrganic.current.isDark) Agen
 internal val agentPageBackground: Color
     @Composable get() = agentPalette().pageBackground
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
-    val context = LocalContext.current
+internal fun AgentComposer(
+    vm: MainViewModel,
+    focusRequester: FocusRequester,
+    attachmentMenuOpen: Boolean,
+    onToggleAttachmentMenu: () -> Unit,
+    onComposerTop: (Float) -> Unit,
+    onPlusCenter: (androidx.compose.ui.geometry.Offset) -> Unit,
+) {
     val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    var menuOpen by remember { mutableStateOf(false) }
-    // 键盘还在一半高度时不要弹出菜单：否则菜单会先被 IME 挡住、再随窗口缩小往下"弹飞"。
-    // 先收起键盘，等 IME inset 真正归零后再显示。
-    var pendingMenuOpen by remember { mutableStateOf(false) }
-    val imeVisible = WindowInsets.isImeVisible
-    LaunchedEffect(imeVisible, pendingMenuOpen) {
-        if (pendingMenuOpen && !imeVisible) {
-            pendingMenuOpen = false
-            menuOpen = true
-        }
-    }
-    // 打开附件菜单时先收掉输入焦点与键盘：Popup 是 focusable 窗口，输入框若仍持有焦点，
-    // 弹出/关闭时 IME 会被重新拉起，整块面板随 inset 弹跳。
-    LaunchedEffect(menuOpen) {
-        if (menuOpen) {
-            focusManager.clearFocus(force = true)
-            keyboard?.hide()
-        }
-    }
     val plusRotation by animateFloatAsState(
-        targetValue = if (menuOpen || pendingMenuOpen) 45f else 0f,
-        animationSpec = tween(180, easing = Motion.Standard),
+        targetValue = if (attachmentMenuOpen) 45f else 0f,
+        animationSpec = tween(200, easing = Motion.Standard),
         label = "agentAttachmentPlus",
     )
-    val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(4),
-    ) { uris -> uris.forEach { vm.addAgentAttachment(context, it, isPdf = false) } }
-    val cameraPicker = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) {
-        if (it != null) vm.addAgentPhoto(context, it)
-    }
-    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) vm.addAgentDocument(context, it)
-    }
     val send = {
         if ((vm.agentDraft.isNotBlank() || vm.agentDraftAttachments.isNotEmpty()) &&
             !vm.agentRunning && !vm.agentAttachmentBusy
@@ -178,6 +142,7 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
     val palette = agentPalette()
     Column(
         Modifier.fillMaxWidth().background(palette.pageBackground)
+            .onGloballyPositioned { onComposerTop(it.boundsInRoot().top) }
             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
     ) {
         // 附件条只在真实有待发内容/处理中出现；不占输入胶囊的常驻高度。
@@ -206,15 +171,9 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
             // 「+」保持纯图标、无圆形底色；颜色与发送键的焦糖棕统一。
             Box(
                 Modifier.size(38.dp)
+                    .onGloballyPositioned { onPlusCenter(it.boundsInRoot().center) }
                     .clickableNoRipple(enabled = !vm.agentAttachmentBusy) {
-                        if (menuOpen || pendingMenuOpen) {
-                            menuOpen = false
-                            pendingMenuOpen = false
-                        } else {
-                            focusManager.clearFocus(force = true)
-                            keyboard?.hide()
-                            if (imeVisible) pendingMenuOpen = true else menuOpen = true
-                        }
+                        onToggleAttachmentMenu()
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -260,97 +219,122 @@ internal fun AgentComposer(vm: MainViewModel, focusRequester: FocusRequester) {
             }
         }
     }
-    AgentAttachmentMenu(
-            selected = vm.agentThinkingLevel,
-            onSelect = { vm.agentThinkingLevel = it },
-            visible = menuOpen,
-            onDismiss = { menuOpen = false },
-            onCamera = { menuOpen = false; cameraPicker.launch(null) },
-            onPhotos = {
-                menuOpen = false
-                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onDocument = {
-                menuOpen = false
-                documentPicker.launch(
-                    arrayOf(
-                        "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        "text/plain", "text/markdown", "text/csv", "text/x-java-source",
-                        "application/json", "application/xml", "application/octet-stream",
-                    ),
-                )
-            },
-        )
 }
 
 @Composable
-private fun AgentAttachmentMenu(
+internal fun AgentAttachmentOverlay(
+    open: Boolean,
     selected: AgentThinkingLevel,
     onSelect: (AgentThinkingLevel) -> Unit,
-    visible: Boolean,
     onDismiss: () -> Unit,
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
     onDocument: () -> Unit,
+    composerTop: Float,
+    plusCenter: androidx.compose.ui.geometry.Offset,
 ) {
+    var rendered by remember { mutableStateOf(open) }
+    if (!open && !rendered) return
     val density = LocalDensity.current
     val palette = agentPalette()
-    val menuState = remember { MutableTransitionState(false) }
-    LaunchedEffect(visible) { menuState.targetState = visible }
-    if (!visible && menuState.isIdle) return
-    val margin = with(density) { 12.dp.roundToPx() }
-    val menuOpenEasing = CubicBezierEasing(0.22f, 1.12f, 0.36f, 1f)
-    val menuCloseEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
-    Popup(
-        alignment = Alignment.BottomStart,
-        offset = IntOffset(margin, with(density) { (-80).dp.roundToPx() }),
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
-        AnimatedVisibility(
-            visibleState = menuState,
-            enter = fadeIn(tween(220, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) +
-                slideInVertically(tween(340, easing = menuOpenEasing)) { with(density) { 14.dp.roundToPx() } } +
-                scaleIn(
-                    animationSpec = tween(340, easing = menuOpenEasing),
-                    initialScale = 0.84f,
-                    transformOrigin = TransformOrigin(0f, 1f),
-                ),
-            // 关闭沿进入的反方向收拢：向下滑、缩回「+」所在的左下角并淡出，
-            // 与进入同一个锚点，不再像此前那样只剩一帧淡出。
-            exit = fadeOut(tween(170, easing = menuCloseEasing)) +
-                slideOutVertically(tween(210, easing = menuCloseEasing)) { with(density) { 12.dp.roundToPx() } } +
-                scaleOut(
-                    animationSpec = tween(210, easing = menuCloseEasing),
-                    targetScale = 0.9f,
-                    transformOrigin = TransformOrigin(0f, 1f),
-                ),
-        ) {
-        Column(
-            Modifier.width(304.dp)
-                .clip(RoundedCornerShape(22.dp)).background(palette.controlSurface)
-                .border(1.dp, palette.controlBorder, RoundedCornerShape(22.dp))
-                .padding(10.dp),
-        ) {
-            AgentAttachmentMenuRow(Lucide.Camera, "拍照", onCamera)
-            AgentAttachmentMenuRow(Lucide.Photo, "照片", onPhotos)
-            AgentAttachmentMenuRow(Lucide.FileText, "文件", onDocument)
-            Spacer(Modifier.padding(vertical = 9.dp).fillMaxWidth().height(1.dp).background(palette.menuDivider))
-            Text(
-                "思考强度",
-                style = body(14f, androidx.compose.ui.text.font.FontWeight.Bold, palette.primaryText),
-                modifier = Modifier.padding(start = 8.dp, bottom = 10.dp, top = 2.dp),
+    val dark = LocalOrganic.current.isDark
+    val scale = remember { androidx.compose.animation.core.Animatable(0.78f) }
+    val alpha = remember { androidx.compose.animation.core.Animatable(0f) }
+    var panelBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var overlayBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val origin = remember(panelBounds, plusCenter) {
+        val r = panelBounds
+        if (r != null && r.width > 0f && r.height > 0f && plusCenter.isSpecified) {
+            androidx.compose.ui.graphics.TransformOrigin(
+                (plusCenter.x - r.left) / r.width,
+                (plusCenter.y - r.top) / r.height,
             )
-            com.shiyin.music.ui.components.ThreeStopSegmentedControl(
-                labels = AgentThinkingLevel.entries.map { it.label },
-                selectedIndex = selected.ordinal,
-                onSelect = { onSelect(AgentThinkingLevel.fromOrdinal(it)) },
-                trackColor = palette.sliderTrack,
-                selectedColor = AgentAccent,
-                selectedTextColor = Color.White,
-                unselectedTextColor = palette.secondaryText,
-            )
+        } else {
+            androidx.compose.ui.graphics.TransformOrigin(0.09f, 1.08f)
         }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = open) { onDismiss() }
+
+    LaunchedEffect(open) {
+        if (open) {
+            rendered = true
+            if (alpha.value == 0f) scale.snapTo(0.78f)
+            // 等面板完成一次布局拿到真实 bounds，再按「+」圆心做缩放。
+            snapshotFlow { panelBounds }
+                .first { it != null }
+            launch {
+                scale.animateTo(1f, tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            }
+            alpha.animateTo(1f, tween(99, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        } else if (rendered) {
+            launch {
+                scale.animateTo(0.78f, tween(210, easing = CubicBezierEasing(0.4f, 0f, 1f, 1f)))
+            }
+            // 前 40% 保持完全不透明，后 60% 再淡出。
+            alpha.snapTo(1f)
+            delay(84)
+            alpha.animateTo(0f, tween(126, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            rendered = false
+        }
+    }
+
+    if (!rendered) return
+    Box(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { overlayBounds = it.boundsInRoot() },
+    ) {
+        // 全透明遮罩：只负责点空白关闭，不抢焦点、不动键盘。
+        Box(Modifier.fillMaxSize().clickableNoRipple(onClick = onDismiss))
+        val bottomPad = if (overlayBounds != null && !composerTop.isNaN()) {
+            with(density) {
+                val gap = 8.dp.toPx()
+                ((overlayBounds!!.bottom - composerTop) + gap).coerceAtLeast(0f).toDp()
+            }
+        } else {
+            80.dp
+        }
+        Box(
+            Modifier.fillMaxSize().padding(start = 12.dp, bottom = bottomPad),
+            contentAlignment = Alignment.BottomStart,
+        ) {
+            Column(
+                Modifier.width(304.dp)
+                    .graphicsLayer {
+                        scaleX = scale.value
+                        scaleY = scale.value
+                        this.alpha = alpha.value
+                        transformOrigin = origin
+                    }
+                    .onGloballyPositioned { panelBounds = it.boundsInRoot() }
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (dark) palette.controlSurface else Color(0xFFFBF6EE))
+                    .border(
+                        1.dp,
+                        if (dark) palette.controlBorder else Color(0xFFCFC0A6),
+                        RoundedCornerShape(20.dp),
+                    )
+                    .padding(10.dp),
+            ) {
+                AgentAttachmentMenuRow(Lucide.Camera, "拍照", onCamera)
+                AgentAttachmentMenuRow(Lucide.Photo, "照片", onPhotos)
+                AgentAttachmentMenuRow(Lucide.FileText, "文件", onDocument)
+                Spacer(Modifier.padding(vertical = 9.dp).fillMaxWidth().height(1.dp).background(palette.menuDivider))
+                Text(
+                    "思考强度",
+                    style = body(14f, androidx.compose.ui.text.font.FontWeight.Bold, palette.primaryText),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 10.dp, top = 2.dp),
+                )
+                com.shiyin.music.ui.components.ThreeStopSegmentedControl(
+                    labels = AgentThinkingLevel.entries.map { it.label },
+                    selectedIndex = selected.ordinal,
+                    onSelect = { onSelect(AgentThinkingLevel.fromOrdinal(it)) },
+                    trackColor = palette.sliderTrack,
+                    selectedColor = AgentAccent,
+                    selectedTextColor = Color.White,
+                    unselectedTextColor = palette.secondaryText,
+                )
+            }
         }
     }
 }

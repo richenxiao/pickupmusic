@@ -1,6 +1,9 @@
 package com.shiyin.music.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.Crossfade
@@ -310,6 +313,20 @@ fun AgentScreen(vm: MainViewModel) {
     val keyboard = LocalSoftwareKeyboardController.current
     var openDropdown by remember { mutableStateOf<AgentDropdown?>(null) }
     val clarifyFocus = remember { FocusRequester() }
+    // 附件面板：状态与选择器放在页面层，面板作为整页覆盖层浮在输入框上方。
+    var attachMenuOpen by remember { mutableStateOf(false) }
+    var composerTopPx by remember { mutableStateOf(Float.NaN) }
+    var plusCenterPx by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
+    val attachCtx = androidx.compose.ui.platform.LocalContext.current
+    val attachImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(4),
+    ) { uris -> uris.forEach { vm.addAgentAttachment(attachCtx, it, isPdf = false) } }
+    val attachCameraPicker = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) {
+        if (it != null) vm.addAgentPhoto(attachCtx, it)
+    }
+    val attachDocumentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) vm.addAgentDocument(attachCtx, it)
+    }
     val greetingAlpha by animateFloatAsState(
         targetValue = if (openDropdown == AgentDropdown.Models) 0.25f else 1f,
         animationSpec = tween(200, easing = Motion.Standard),
@@ -392,6 +409,7 @@ fun AgentScreen(vm: MainViewModel) {
     // 已经把整页(列表+输入框)一体上移了,列表 contentPadding 又绑了一次 IME 高度
     // ——双重 padding = 消息与输入框之间凭空多出一整块键盘高度的空白。contentPadding
     // 恒定小间距即可,同步移动全部交给外层那一个 imePadding。
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(agentPageBackground).imePadding()) {
         // 顶栏
         Row(
@@ -525,7 +543,37 @@ fun AgentScreen(vm: MainViewModel) {
 
         // 选择卡是对话流里的真实输出项，不能悬浮在列表外却让用户以为没有响应。
 
-        AgentComposer(vm, clarifyFocus)
+        AgentComposer(
+            vm, clarifyFocus,
+            attachmentMenuOpen = attachMenuOpen,
+            onToggleAttachmentMenu = { attachMenuOpen = !attachMenuOpen },
+            onComposerTop = { composerTopPx = it },
+            onPlusCenter = { plusCenterPx = it },
+        )
+    }
+    AgentAttachmentOverlay(
+        open = attachMenuOpen,
+        selected = vm.agentThinkingLevel,
+        onSelect = { vm.agentThinkingLevel = it },
+        onDismiss = { attachMenuOpen = false },
+        onCamera = { attachMenuOpen = false; attachCameraPicker.launch(null) },
+        onPhotos = {
+            attachMenuOpen = false
+            attachImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        onDocument = {
+            attachMenuOpen = false
+            attachDocumentPicker.launch(
+                arrayOf(
+                    "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "text/plain", "text/markdown", "text/csv", "text/x-java-source",
+                    "application/json", "application/xml", "application/octet-stream",
+                ),
+            )
+        },
+        composerTop = composerTopPx,
+        plusCenter = plusCenterPx,
+    )
     }
     AgentPageTransition(visible = vm.agentSettingsOpen) {
         AgentSettingsDialog(vm) { vm.agentSettingsOpen = false }
