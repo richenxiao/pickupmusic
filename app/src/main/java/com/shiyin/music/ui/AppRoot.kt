@@ -6248,12 +6248,10 @@ internal fun TextFlyer(
     /** 线性时间进度（0..1，与方向无关的"已走过比例"），省略号/尾部时序用它。 */
     val tau: Float = com.shiyin.music.ui.Flight.t.coerceIn(0f, 1f)
     if (tgt.width <= 0f || text.isEmpty()) return
-    // 2026-12-14（用户：退出标题"非常慢且明显"）：退出方向只在前 62% 时钟内完成落回。
-    // 原 Standard 曲线在退出方向是慢起（geometryP 前 ~150ms 几乎不动），30sp 的大标题
-    // 会悬在原位很久再突然缩小。改为线性时间前移：~310ms 就缩回卡片，剩余时间交给
-    // 封面/页面收尾；进入方向保持原曲线不变。
-    val p: Float = if (entering) progress.coerceIn(0f, 1f)
-        else (1f - tau / 0.62f).coerceIn(0f, 1f)
+    // 2026-12-14 回退（用户：专辑名比封面先落地）：标题与封面必须共用同一个时钟、
+    // 同一帧落定。此前为了让标题"不那么慢"单独把它提前到 62% 时钟，导致名字与封面
+    // 脱钩 —— 需求方明确未要求改落地时序，恢复为统一 progress。
+    val p: Float = progress.coerceIn(0f, 1f)
     val density = LocalDensity.current
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val inj = com.shiyin.music.ui.AnimProbe.injection
