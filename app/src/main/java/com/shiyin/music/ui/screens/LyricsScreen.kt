@@ -1311,8 +1311,12 @@ fun LyricsScreen(
                 // 三个槽位宽度**各自不同**：形状不同却要"看起来一样大"，就得让面积相等——
                 // 六边形（盒 40.3dp）1346.6dp² ≈ 圆（⌀41.4dp）1346.1dp²，差 0.04%；
                 // 「譯」是不变基准（38dp；其圆角方块态 1340dp²）。
+                // 2026-12-14 恢复：几何按歌词本原代码 1:1 保留（默认 mic/kana 左、
+                // 译右、播放键居中），设置只改"哪个键在哪个位置"，不改默认尺寸/间距。
+                val micSlot = 40.3.dp
                 val kanaSlot = 41.4.dp
-                val actionGap = 12.dp
+                val yiSlot = 38.dp
+                val karaokeGap = 16.dp
                 // 2026-12-14：按钮顺序来自设置（歌词本 · 底栏按钮），播放键固定居中；
                 // 不适用的动作按原规则不显示（关闭伴唱/非日语/纯中文）。
                 fun applicable(a: com.shiyin.music.ui.LyricsShortcutAction): Boolean = when (a) {
@@ -1521,12 +1525,25 @@ fun LyricsScreen(
                         }
                     }
                 }
-                // 左右两格等权重 ⇒ 播放键恒居中，与两侧按钮数量/宽度无关。
-                androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(actionGap), verticalAlignment = Alignment.CenterVertically) {
-                        leftActions.forEach { LyricsActionUi(it) }
+                fun slotW(a: com.shiyin.music.ui.LyricsShortcutAction) =
+                    when (a) {
+                        com.shiyin.music.ui.LyricsShortcutAction.MIC -> micSlot
+                        com.shiyin.music.ui.LyricsShortcutAction.FURIGANA -> kanaSlot
+                        com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE -> yiSlot
                     }
+                val leftW = leftActions.fold(0.dp) { acc, a -> acc + slotW(a) } +
+                    karaokeGap * (leftActions.size - 1).coerceAtLeast(0)
+                val rightW = rightActions.fold(0.dp) { acc, a -> acc + slotW(a) } +
+                    karaokeGap * (rightActions.size - 1).coerceAtLeast(0)
+                // 与原实现同一条居中补偿：两侧非权重量差用 padL/padR 抵消，播放键恒居中。
+                val padL = (rightW - leftW).coerceAtLeast(0.dp)
+                val padR = (leftW - rightW).coerceAtLeast(0.dp)
+                Spacer(Modifier.width(padL))
+                leftActions.forEachIndexed { i, a ->
+                    if (i > 0) Spacer(Modifier.size(karaokeGap))
+                    LyricsActionUi(a)
                 }
+                Spacer(Modifier.weight(1f))
                 // play/pause centered between the time row and the screen bottom.
                 Box(
                     Modifier
@@ -1543,10 +1560,11 @@ fun LyricsScreen(
                         modifier = if (vm.player.isPlaying) Modifier else Modifier.padding(start = 3.dp),
                     )
                 }
-                androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(actionGap), verticalAlignment = Alignment.CenterVertically) {
-                        rightActions.forEach { LyricsActionUi(it) }
-                    }
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(padR))
+                rightActions.forEachIndexed { i, a ->
+                    if (i > 0) Spacer(Modifier.size(karaokeGap))
+                    LyricsActionUi(a)
                 }
             }
             // breathing room so the play button sits above the bottom edge.

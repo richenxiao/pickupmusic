@@ -5391,7 +5391,7 @@ private fun ArtistsScreen(vm: MainViewModel, scrollStates: MutableMap<String, Sc
     }
 }
 
-// ── 2026-12-14 歌词本底栏按钮排布预览（拖动重排，播放键固定居中）──────────────
+// ── 2026-12-14 歌词本底栏按钮排布（与歌词本底栏 1:1 同几何，拖动即时生效）──────────
 @Composable
 private fun LyricsShortcutPreview(vm: MainViewModel) {
     val c = LocalOrganic.current
@@ -5401,21 +5401,21 @@ private fun LyricsShortcutPreview(vm: MainViewModel) {
         androidx.compose.runtime.mutableStateOf<com.shiyin.music.ui.LyricsShortcutAction?>(null)
     }
     var dragDx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var boxLeftPx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var boxWidthPx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val chipCenters = androidx.compose.runtime.remember {
+    var boxLeft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var boxW by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val centers = androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateMapOf<String, Float>()
     }
 
     fun settle() {
         val a = dragAction ?: return
-        val center = (chipCenters[a.id] ?: return) + dragDx
-        val mid = boxLeftPx + boxWidthPx / 2f
-        val toLeft = center < mid
+        val cx = (centers[a.id] ?: return) + dragDx
+        val mid = boxLeft + boxW / 2f
+        val toLeft = cx < mid
         val index = if (toLeft) {
-            if (center < boxLeftPx + boxWidthPx * 0.25f) 0 else 1
+            if (cx < mid - boxW * 0.16f) 0 else 1      // 左外 / 左内
         } else {
-            if (center < boxLeftPx + boxWidthPx * 0.75f) 0 else 1
+            if (cx > mid + boxW * 0.16f) 1 else 0      // 右外 / 右内
         }
         vm.updateLyricsShortcuts(com.shiyin.music.ui.LyricsShortcutAction.move(layout, a, toLeft, index))
         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
@@ -5423,80 +5423,79 @@ private fun LyricsShortcutPreview(vm: MainViewModel) {
         dragDx = 0f
     }
 
-    androidx.compose.foundation.layout.BoxWithConstraints(
+    fun slotW(a: com.shiyin.music.ui.LyricsShortcutAction) = when (a) {
+        com.shiyin.music.ui.LyricsShortcutAction.MIC -> 40.3.dp
+        com.shiyin.music.ui.LyricsShortcutAction.FURIGANA -> 41.4.dp
+        com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE -> 38.dp
+    }
+    val gap = 16.dp
+    val leftW = layout.left.fold(0.dp) { acc, a -> acc + slotW(a) } + gap * (layout.left.size - 1).coerceAtLeast(0)
+    val rightW = layout.right.fold(0.dp) { acc, a -> acc + slotW(a) } + gap * (layout.right.size - 1).coerceAtLeast(0)
+    val padL = (rightW - leftW).coerceAtLeast(0.dp)
+    val padR = (leftW - rightW).coerceAtLeast(0.dp)
+
+    androidx.compose.foundation.layout.Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(androidx.compose.ui.graphics.Color(0xFFF7EFE0))
-            .onGloballyPositioned { coords ->
-                val b = coords.boundsInRoot()
-                boxLeftPx = b.left
-                boxWidthPx = b.width
-            }
-            .padding(horizontal = 10.dp, vertical = 14.dp),
+            .shadowSm(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(24.dp))
+            .background(c.surface)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
     ) {
         androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().height(52.dp),
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    boxLeft = b.left
+                    boxW = b.width
+                },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            androidx.compose.foundation.layout.Box(
-                Modifier.weight(1f),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                androidx.compose.foundation.layout.Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    layout.left.forEach { a ->
-                        LyricsActionChip(
-                            a, c,
-                            dragging = dragAction == a,
-                            dragDx = if (dragAction == a) dragDx else 0f,
-                            onStart = { dragAction = a; dragDx = 0f },
-                            onDrag = { dragDx += it },
-                            onEnd = { settle() },
-                            onCenter = { chipCenters[a.id] = it },
-                        )
-                    }
-                }
+            Spacer(Modifier.width(padL))
+            layout.left.forEachIndexed { i, a ->
+                if (i > 0) Spacer(Modifier.size(gap))
+                LyricsPreviewChip(
+                    a, c, slotW(a),
+                    dragging = dragAction == a,
+                    dragDx = if (dragAction == a) dragDx else 0f,
+                    onStart = { dragAction = a; dragDx = 0f },
+                    onDrag = { dragDx += it },
+                    onEnd = { settle() },
+                    onCenter = { centers[a.id] = it },
+                )
             }
-            // 播放键固定居中：左右两格等权重，中间不参与拖动。
+            Spacer(Modifier.weight(1f))
+            // 播放键固定居中（与歌词本底栏同尺寸）。
             androidx.compose.foundation.layout.Box(
-                Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(c.accent),
+                Modifier.size(58.dp).clip(CircleShape).background(c.accent),
                 contentAlignment = Alignment.Center,
-            ) { OIcon(Lucide.Play, 20.dp, androidx.compose.ui.graphics.Color.White) }
-            androidx.compose.foundation.layout.Box(
-                Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                androidx.compose.foundation.layout.Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    layout.right.forEach { a ->
-                        LyricsActionChip(
-                            a, c,
-                            dragging = dragAction == a,
-                            dragDx = if (dragAction == a) dragDx else 0f,
-                            onStart = { dragAction = a; dragDx = 0f },
-                            onDrag = { dragDx += it },
-                            onEnd = { settle() },
-                            onCenter = { chipCenters[a.id] = it },
-                        )
-                    }
-                }
+            ) { OIcon(Lucide.Play, 22.dp, androidx.compose.ui.graphics.Color.White) }
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(padR))
+            layout.right.forEachIndexed { i, a ->
+                if (i > 0) Spacer(Modifier.size(gap))
+                LyricsPreviewChip(
+                    a, c, slotW(a),
+                    dragging = dragAction == a,
+                    dragDx = if (dragAction == a) dragDx else 0f,
+                    onStart = { dragAction = a; dragDx = 0f },
+                    onDrag = { dragDx += it },
+                    onEnd = { settle() },
+                    onCenter = { centers[a.id] = it },
+                )
             }
         }
     }
 }
 
+/** 与歌词本底栏**同一枚图标/同尺寸**的预览件；只负责拖动，不触发任何功能。 */
 @Composable
-private fun LyricsActionChip(
+private fun LyricsPreviewChip(
     a: com.shiyin.music.ui.LyricsShortcutAction,
     c: com.shiyin.music.ui.theme.OrganicColors,
+    slot: androidx.compose.ui.unit.Dp,
     dragging: Boolean,
     dragDx: Float,
     onStart: () -> Unit,
@@ -5506,7 +5505,7 @@ private fun LyricsActionChip(
 ) {
     androidx.compose.foundation.layout.Box(
         Modifier
-            .size(40.dp)
+            .size(slot)
             .offset { androidx.compose.ui.unit.IntOffset(if (dragging) dragDx.toInt() else 0, 0) }
             .zIndex(if (dragging) 2f else 0f)
             .onGloballyPositioned { coords ->
@@ -5519,8 +5518,6 @@ private fun LyricsActionChip(
                 val s = if (dragging) 1.12f else 1f
                 scaleX = s; scaleY = s
             }
-            .clip(RoundedCornerShape(12.dp))
-            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.62f))
             .pointerInput(a) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { onStart() },
@@ -5533,16 +5530,31 @@ private fun LyricsActionChip(
     ) {
         when (a) {
             com.shiyin.music.ui.LyricsShortcutAction.MIC ->
-                OIcon(Lucide.MicVocal, 20.dp, c.n700)
+                com.shiyin.music.ui.components.KaraokeMicButton(
+                    state = com.shiyin.music.ui.components.KaraokeButtonState.Idle,
+                    lyricForeground = c.n700,
+                    lyricBackground = c.surface,
+                    onClick = {},
+                    dimmed = false,
+                )
             com.shiyin.music.ui.LyricsShortcutAction.FURIGANA ->
                 androidx.compose.material3.Icon(
                     painter = painterResource(com.shiyin.music.R.drawable.ic_furigana_a),
                     contentDescription = null,
                     tint = c.n700,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(slot),
                 )
             com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE ->
-                Text("譯", style = body(17f, FontWeight.ExtraBold, c.n700))
+                Text(
+                    "譯",
+                    style = body(18f, FontWeight.ExtraBold, c.n700).copy(
+                        lineHeight = 18.sp,
+                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                        ),
+                    ),
+                )
         }
     }
 }
