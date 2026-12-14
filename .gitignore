@@ -125,3 +125,6 @@ tmp-animshots/
 /.dsh-acl-recovery/
 /undefined/
 /*.mp4
+
+# 本机 instrumentation 测试（源码只留在本地测试目录，不入库）
+/app/src/androidTest/
