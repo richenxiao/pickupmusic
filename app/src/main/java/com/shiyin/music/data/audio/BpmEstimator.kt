@@ -14,13 +14,14 @@ import kotlin.math.roundToInt
 /** 当前曲目的 BPM：标签优先，无标签时按需轻量测算并缓存。 */
 object BpmEstimator {
     private const val TARGET_RATE = 11_025
-    private const val SAMPLE_SECONDS = 20
-    private const val MAX_SAMPLES = TARGET_RATE * SAMPLE_SECONDS
+    // 整首分析（最长 5 分钟）：此前的 20 秒窗口落在歌曲 35% 处，遇到前后节奏不同的段落会算错。
+    private const val MAX_SECONDS = 300
+    private const val MAX_SAMPLES = TARGET_RATE * MAX_SECONDS
     private val memory = object : LinkedHashMap<String, Int>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?) = size > 32
     }
 
-    fun cacheKey(track: Track): String = "track:${track.id}"
+    fun cacheKey(track: Track): String = "track:${track.id}:whole1"
 
     fun cached(context: Context, key: String): Int? = synchronized(memory) {
         memory[key] ?: context.getSharedPreferences("bpm_cache", Context.MODE_PRIVATE)
@@ -35,7 +36,7 @@ object BpmEstimator {
     suspend fun estimate(context: Context, track: Track): Int? = withContext(Dispatchers.Default) {
         val key = cacheKey(track)
         cached(context, key)?.let { return@withContext it }
-        val decoded = decodeMiddle(context, track) ?: return@withContext null
+        val decoded = decodeWhole(context, track) ?: return@withContext null
         estimateFromPcm(decoded.first, decoded.second)?.also { put(context, key, it) }
     }
 
@@ -44,7 +45,7 @@ object BpmEstimator {
         if (samples.size < sampleRate || sampleRate <= 0) return null
         val frame = (sampleRate / 100).coerceAtLeast(1)
         val frames = samples.size / frame
-        if (frames < 200) return null
+        if (frames < 500) return null
         val energy = FloatArray(frames) { i ->
             var sum = 0f
             val start = i * frame
@@ -59,9 +60,13 @@ object BpmEstimator {
         var bestLag = 0
         var best = 0.0
         for (lag in minLag..maxLag) {
+            val n = frames - lag
+            if (n < 50) continue
             var s = 0.0
-            for (i in 0 until frames - lag) s += onset[i] * onset[i + lag]
-            if (s > best) { best = s; bestLag = lag }
+            for (i in 0 until n) s += onset[i] * onset[i + lag]
+            // 按重叠长度归一，避免偏短 lag 因为样本数多而虚高。
+            val score = s / n
+            if (score > best) { best = score; bestLag = lag }
         }
         if (bestLag == 0) return null
         var bpm = (60.0 * 100 / bestLag).roundToInt()
@@ -70,7 +75,8 @@ object BpmEstimator {
         return bpm.takeIf { it in 65..175 }
     }
 
-    private fun decodeMiddle(context: Context, track: Track): Pair<FloatArray, Int>? {
+    /** 从 0 开始解码整首（最多 MAX_SECONDS），不再只取中段 20 秒。 */
+    private fun decodeWhole(context: Context, track: Track): Pair<FloatArray, Int>? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -80,8 +86,6 @@ object BpmEstimator {
             } ?: return null
             extractor.selectTrack(audioTrack)
             val inputFormat = extractor.getTrackFormat(audioTrack)
-            val duration = inputFormat.runCatching { getLong(MediaFormat.KEY_DURATION) }.getOrDefault(track.durationMs * 1000L)
-            extractor.seekTo((duration * 0.35).toLong(), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return null
             val decoder = MediaCodec.createDecoderByType(mime)
             codec = decoder
@@ -93,10 +97,10 @@ object BpmEstimator {
             var channels = 1
             var floatPcm = false
             val info = MediaCodec.BufferInfo()
-            val deadlineUs = extractor.sampleTime.coerceAtLeast(0L) + SAMPLE_SECONDS * 1_000_000L
+            val deadlineUs = MAX_SECONDS * 1_000_000L
             var inputDone = false
             var guard = 0
-            while (outSize < MAX_SAMPLES && guard++ < 4000) {
+            while (outSize < MAX_SAMPLES && guard++ < 200_000) {
                 if (!inputDone) {
                     val inIdx = decoder.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {

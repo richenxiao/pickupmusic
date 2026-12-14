@@ -53,16 +53,16 @@ android {
         noCompress += "onnx"
     }
 
+    val hasReleaseKeystore = rootProject.file("keystore.properties").exists()
     signingConfigs {
         // Release 签名配置从不入库：从 gitignored 的 keystore.properties 读取。
         // 仓库只提供 keystore.properties.example 占位模板。Debug 构建无需此文件；
         // Release 构建在缺少真实 keystore.properties / keystore 时会在此明确失败，
         // 避免误用错 keystore 或用 debug 签名冒充 release。
         create("release") {
-            val ksPropsFile = rootProject.file("keystore.properties")
-            if (ksPropsFile.exists()) {
+            if (hasReleaseKeystore) {
                 val props = Properties()
-                props.load(ksPropsFile.inputStream())
+                props.load(rootProject.file("keystore.properties").inputStream())
                 // storeFile 在 keystore.properties 中通常是相对项目根的路径，
                 //故用 rootProject.file 解析（相对 app 模块会错位到 app/keystore/）。
                 storeFile = rootProject.file(props.getProperty("storeFile"))
@@ -89,12 +89,13 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
         debug {
-            // 2026-12-06 转场取证：模拟器上装的是 release 签名包（install -r 不丢数据、
-            // 不卸载用户的 sensenova 配置）。debug 变体也签同一个证书，才能覆盖安装到
-            // 同一数据上跑 instrumented 逐帧用例 —— release 变体经 R8 会裁掉 Compose
-            // 测试框架反射加载的 coroutines/kotlin.time 内部类（实测连着缺两个类）。
-            // 不影响产品 release 包；debug 产物只在模拟器/测试用。
-            signingConfig = signingConfigs.getByName("release")
+            // 2026-12-06 转场取证：本机有 release keystore 时，debug 也签同一证书，
+            // 才能覆盖安装到模拟器上的 release 签名包（install -r 不丢数据）。
+            // CI / 无 keystore 环境回退默认 debug 证书，否则 packageDebug 会因
+            // release signingConfig 缺 storeFile 直接失败（GitHub Actions 实测）。
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
