@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.shiyin.music.MainViewModel
 import com.shiyin.music.data.Track
@@ -57,6 +59,7 @@ import com.shiyin.music.ui.icons.Lucide
 import com.shiyin.music.ui.theme.LocalOrganic
 import com.shiyin.music.ui.theme.OrganicColors
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Full album list for an artist, with classification (Single/EP/Album).
@@ -148,6 +151,11 @@ fun ArtistAlbumList(
     var dragDelta by remember { mutableStateOf(0f) }
     val haptic = LocalHapticFeedback.current
     var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // 拖动预览画在列表之上（列表按顺序绘制，后面的行会盖住抬起行；用独立覆盖层保证恒在最上）。
+    val rowTops = remember { HashMap<String, Float>() }
+    var containerTopPx by remember { mutableStateOf(0f) }
+    var dragStartTopPx by remember { mutableStateOf(0f) }
+    var dragAccumY by remember { mutableStateOf(0f) }
 
     val visibleState = remember(artistName) { androidx.compose.animation.core.MutableTransitionState(visible) }
     visibleState.targetState = visible
@@ -174,6 +182,12 @@ fun ArtistAlbumList(
             targetOffsetX = { it },
         ),
     ) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(c.bg)
+            .statusBarsPadding(),
+    ) {
     LazyColumn(
         state = listState,
         // v1.3.6: 歌手页(ArtistDetail)整体不加 statusBarsPadding(写真铺 y=0),
@@ -181,7 +195,8 @@ fun ArtistAlbumList(
         // (实测反馈的正是这个)。补齐后与专辑页(AppRoot 加过 statusBarsPadding
         // + contentPadding top 10dp)的顶部完全同构。
         // 2026-12-11：页面底色在这里（随滑动内容一起移动），见上方 AnimatedVisibility 注释。
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding()
+        modifier = Modifier.fillMaxSize()
+            .onGloballyPositioned { containerTopPx = it.boundsInRoot().top }
             .testTag("artist_album_full_list"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 130.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -309,14 +324,10 @@ fun ArtistAlbumList(
                 Box(
                     Modifier
                         .then(if (isDragging) Modifier else Modifier.animateItem())
+                        .onGloballyPositioned { rowTops[album.key] = it.boundsInRoot().top }
                         .graphicsLayer {
-                            translationY = if (isDragging) dragDelta else 0f
-                            // 抬起层必须压在其他行的上面（列表按顺序绘制，后面的行会盖住它）。
-                            // 用 1px 抬升只为拿到 Z 序，阴影颜色设为透明，不画投影。
-                            shadowElevation = if (isDragging) 1f else 0f
-                            ambientShadowColor = Color.Transparent
-                            spotShadowColor = Color.Transparent
-                            alpha = if (isDragging) 0.95f else 1f
+                            // 拖动时原位让出，真正跟随手指的是列表上方的 DragPreviewRow。
+                            alpha = if (isDragging) 0f else 1f
                         }
                 ) {
                     AlbumRow(
@@ -325,10 +336,13 @@ fun ArtistAlbumList(
                         onDragStart = {
                             settleJob?.cancel()
                             dragKey = album.key; dragDelta = 0f
+                            dragStartTopPx = rowTops[album.key] ?: 0f
+                            dragAccumY = 0f
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                         onDrag = { dy ->
                             dragDelta += dy
+                            dragAccumY += dy
                             // 过半行高换位(review#B1: 读本地 dragOrder 同步状态,不回读
                             // VM 的异步落账);换位只更新 dragOrder + 落库,重组即生效。
                             val half = rowHeightPx * 0.5f
@@ -355,13 +369,14 @@ fun ArtistAlbumList(
                         },
                         onDragEnd = {
                             settleJob?.cancel()
-                            val from = dragDelta
+                            val to = (rowTops[album.key] ?: (dragStartTopPx + dragAccumY)) - dragStartTopPx
                             settleJob = scope.launch {
                                 animate(
-                                    from, 0f,
+                                    dragAccumY, to,
                                     animationSpec = spring(dampingRatio = 1f, stiffness = 700f),
-                                ) { v, _ -> dragDelta = v }
+                                ) { v, _ -> dragAccumY = v }
                                 dragKey = null
+                                dragAccumY = 0f
                                 dragDelta = 0f
                             }
                         },
@@ -370,6 +385,59 @@ fun ArtistAlbumList(
             }
         }
     }
+
+    // 拖动预览：独立于列表绘制，始终压在其余行之上；松手后弹回最终槽位再消失。
+    val dragged = dragKey?.let { k -> classified.firstOrNull { it.key == k } }
+    if (dragged != null) {
+        DragPreviewRow(
+            dragged, c,
+            Modifier
+                .offset {
+                    IntOffset(0, (dragStartTopPx - containerTopPx + dragAccumY).roundToInt())
+                }
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        )
+    }
+    }
+    }
+}
+
+/** 拖动中的浮层行：只画内容，不接手势、不写锚点；独立于列表绘制以保证在最上层。 */
+@Composable
+private fun DragPreviewRow(
+    album: ClassifiedAlbum,
+    c: OrganicColors,
+    modifier: Modifier = Modifier,
+) {
+    val first = album.firstTrack
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.bg)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CoverArt(
+            first,
+            56.dp,
+            RoundedCornerShape(6.dp),
+            fontSize = 20,
+            modifier = Modifier.shadowSm(RoundedCornerShape(6.dp)),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                first.album,
+                style = body(13.5f, FontWeight.Bold, c.text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(yearOf(album.releaseDate), style = body(12f, FontWeight.Normal, c.n600))
+        }
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+            OIcon(Lucide.GripLines, 18.dp, c.n400)
+        }
     }
 }
 
