@@ -111,3 +111,17 @@ docs/screenshots/外语-日语-翻译-片假名显示.jpg
 
 # 本机逐帧检测截图（调试产物，不入库）
 tmp-animshots/
+
+# 本机测试/调试残留（逐帧截图、录屏、uiautomator dump、临时预览）
+/animshots/
+/tmp-back-handoff*/
+/preview-*.png
+/preview-snapshot.yml
+/player_*.png
+/tmp_preview.kt
+/ui*.txt
+/ui*.xml
+/.playwright-mcp/
+/.dsh-acl-recovery/
+/undefined/
+/*.mp4
