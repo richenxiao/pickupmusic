@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -310,7 +311,12 @@ fun ArtistAlbumList(
                         .then(if (isDragging) Modifier else Modifier.animateItem())
                         .graphicsLayer {
                             translationY = if (isDragging) dragDelta else 0f
-                            if (isDragging) alpha = 0.95f
+                            // 抬起层必须压在其他行的上面（列表按顺序绘制，后面的行会盖住它）。
+                            // 用 1px 抬升只为拿到 Z 序，阴影颜色设为透明，不画投影。
+                            shadowElevation = if (isDragging) 1f else 0f
+                            ambientShadowColor = Color.Transparent
+                            spotShadowColor = Color.Transparent
+                            alpha = if (isDragging) 0.95f else 1f
                         }
                 ) {
                     AlbumRow(
