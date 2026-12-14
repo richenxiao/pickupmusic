@@ -1374,7 +1374,12 @@ private fun SettingsRoot(vm: MainViewModel, scrollStates: MutableMap<String, Scr
                 Lucide.BookText, c.n700, "歌词本",
                 null,
                 divider = true,
-            ) { vm.navFilesTo(FilesView.LyricsBook) }
+            ) {
+                // 2026-12-14（用户：一进歌词本设置顶部就停在「底部按钮」）：
+                // 清掉该页上次留下的滚动位，每次进入都从页首开始。
+                scrollStates.remove("lyricsbook")
+                vm.navFilesTo(FilesView.LyricsBook)
+            }
             // 2026-10-18：原来这里的两行「写真源」「歌手合并」已并入「歌手管理」子页
             // 2026-10-19 用户："这个应该是**歌手管理**，而不是隐藏客串歌手……这是一个统一的
             //   归纳功能。然后**不要有**显示隐藏了多少、已开启什么" ⇒ 入口行只有名字，无尾注。
@@ -2134,9 +2139,9 @@ private fun LyricsBookScreen(vm: MainViewModel, scrollStates: MutableMap<String,
         // 触发,不静默烧 token)。默认显示译文:有保存译文时进页面直接给看(译完即存
         // 的恢复逻辑,默认开)。图标区分(两个不能一模一样):自动翻译=Languages
         // (双语对照),显示译文=Captions(字幕)。
-        // 2026-12-14 用户：歌词本底栏按钮也做成和「播放页底部快捷按钮」一样的可拖动排布。
+        // 2026-12-14 用户：歌词本底部按钮也做成和「播放页底部快捷按钮」一样的可拖动排布。
         // 播放键固定居中，其余动作在 [左, 左, 播放, 右, 右] 槽位之间拖动，松手立即生效。
-        SectionLabel("底栏按钮")
+        SectionLabel("底部按钮")
         LyricsShortcutPreview(vm)
 
         SectionLabel("翻译")
