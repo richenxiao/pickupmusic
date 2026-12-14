@@ -2449,7 +2449,9 @@ private fun PlayerShortcutPreview(vm: MainViewModel) {
     androidx.compose.foundation.layout.BoxWithConstraints(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(androidx.compose.ui.graphics.Color(0xFFF7EFE0))
+            // 2026-12-14 深色适配：浅色保留暖米预览底；深色改用主题中性色，
+            // 否则整条预览是亮色块（用户在深色主题下截图指出）。
+            .background(if (c.isDark) c.n200 else androidx.compose.ui.graphics.Color(0xFFF7EFE0))
             .padding(horizontal = 8.dp, vertical = 12.dp),
     ) {
         val leftX = -(9.5f + 2.297f).dp
