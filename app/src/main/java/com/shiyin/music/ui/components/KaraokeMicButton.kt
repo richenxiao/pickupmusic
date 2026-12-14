@@ -196,12 +196,22 @@ fun KaraokeMicButton(
     }
 }
 
-/** 设置预览用：**展开态**的实心六边形 + 话筒图标（不可点、无状态逻辑）。 */
+/** 设置预览用：实心六边形 + 话筒图标（不可点、无状态逻辑）。可带 1dp 细描边。 */
 @Composable
-fun KaraokeMicGlyph(fill: Color, glyph: Color, modifier: Modifier = Modifier) {
+fun KaraokeMicGlyph(
+    fill: Color,
+    glyph: Color,
+    modifier: Modifier = Modifier,
+    border: Color? = null,
+    borderWidth: androidx.compose.ui.unit.Dp = 0.dp,
+) {
     Box(modifier.size(MIC_BOX_DP), contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
-            drawPath(hexagonPath(size.width, size.height, 1f, LOAD_CIRCLE_D_DP.toPx() / 2f), fill)
+            val p = hexagonPath(size.width, size.height, 1f, LOAD_CIRCLE_D_DP.toPx() / 2f)
+            drawPath(p, fill)
+            if (border != null && borderWidth > 0.dp) {
+                drawPath(p, border, style = Stroke(borderWidth.toPx()))
+            }
         }
         Canvas(Modifier.size(MIC_ICON_DP)) {
             drawMic(size.width, size.height, glyph, fill)

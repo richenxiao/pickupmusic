@@ -50,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -2136,10 +2137,6 @@ private fun LyricsBookScreen(vm: MainViewModel, scrollStates: MutableMap<String,
         // 2026-12-14 用户：歌词本底栏按钮也做成和「播放页底部快捷按钮」一样的可拖动排布。
         // 播放键固定居中，其余动作在 [左, 左, 播放, 右, 右] 槽位之间拖动，松手立即生效。
         SectionLabel("底栏按钮")
-        Text(
-            "长按拖动按钮到 A B / C D 四个位置，播放键固定居中；拖动后立即生效。",
-            style = body(11.5f, FontWeight.Normal, c.n600),
-        )
         LyricsShortcutPreview(vm)
 
         SectionLabel("翻译")
@@ -5391,170 +5388,351 @@ private fun ArtistsScreen(vm: MainViewModel, scrollStates: MutableMap<String, Sc
     }
 }
 
-// ── 2026-12-14 歌词本底栏按钮排布（A B 【▶】 C D，四个固定槽位；展开态图标）─────
+// ── 2026-12-14 底栏按钮：暖沙卡片 + 五等分槽位 + 长按拖拽（浅/深主题适配）──────
 @Composable
 private fun LyricsShortcutPreview(vm: MainViewModel) {
     val c = LocalOrganic.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val layout = vm.lyricsShortcuts
-    var dragSlot by androidx.compose.runtime.remember {
+
+    // 规格配色 → 主题 token：浅色暖沙/象牙白；深色自动换主题中性色，保持对比。
+    val sand = c.surface
+    val line = if (c.isDark) c.n400 else androidx.compose.ui.graphics.Color(0xFFD6C9B2)
+    val ivory = if (c.isDark) c.n200 else c.n100
+    val ink = c.text
+    val caramel = c.accent
+    val dashColor = c.n400
+    val playGlyph = if (c.isDark) c.n900 else androidx.compose.ui.graphics.Color(0xFFFFFBF5)
+
+    var dragAction by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<com.shiyin.music.ui.LyricsShortcutAction?>(null)
+    }
+    var hoverCell by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf<Int?>(null)
     }
-    var dragDx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val slotCenters = androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateMapOf<Int, Float>()
+    var dragPos by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
     }
-    val slotSize = 42.dp
-    val groupGap = 16.dp
+    var startCenter by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
+    }
+    var rowLeft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var rowTop by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var rowW by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var rowH by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // 落位反馈：被拖的与让位的按钮都**在目标格原位弹入**（0.76→1），
+    // 不再从旧格"飞"到新格（用户实测：拖到位松手后又飞一下 = 逻辑错误）。
+    var popRev by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var popping by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<Set<com.shiyin.music.ui.LyricsShortcutAction>>(emptySet())
+    }
+    androidx.compose.runtime.LaunchedEffect(popRev) {
+        kotlinx.coroutines.delay(450)
+        popping = emptySet()
+    }
 
-    fun settle() {
-        val from = dragSlot ?: return
-        val start = slotCenters[from] ?: return
-        val cx = start + dragDx
-        val a = layout.slots.getOrNull(from)
-        val target = (0..3).minByOrNull { kotlin.math.abs((slotCenters[it] ?: start) - cx) } ?: from
-        dragSlot = null
-        dragDx = 0f
-        if (a != null && target != from) {
-            vm.updateLyricsShortcuts(com.shiyin.music.ui.LyricsShortcutAction.move(layout, a, target))
-            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    val cellW = if (rowW > 0f) rowW / 5f else 1f
+    fun centerOfCell(cell: Int) = androidx.compose.ui.geometry.Offset(
+        rowLeft + cellW * (cell + 0.5f), rowTop + rowH / 2f,
+    )
+
+    fun refreshHover() {
+        val nearRow = dragPos.y > rowTop - rowH * 0.9f && dragPos.y < rowTop + rowH * 1.9f
+        hoverCell = if (!nearRow || dragPos.x < rowLeft || dragPos.x > rowLeft + rowW) null else {
+            val cell = ((dragPos.x - rowLeft) / cellW).toInt().coerceIn(0, 4)
+            if (cell == 2) null else cell
         }
     }
 
-    // 预览与设置页同一套视觉：奶油卡片 + **主题强调色实心**图标
-    //（与页面里的开关/选中项/迷你播放键同色），不再用截图里的深底白图标。
+    fun settle() {
+        val a = dragAction ?: return
+        val target = hoverCell
+        if (target != null && target != 2) {
+            val mSlot = if (target < 2) target else target - 1
+            val displaced = layout.slots.getOrNull(mSlot)
+            popping = setOfNotNull(a, displaced)
+            popRev++
+            vm.updateLyricsShortcuts(com.shiyin.music.ui.LyricsShortcutAction.move(layout, a, mSlot))
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            dragAction = null
+            hoverCell = null
+        } else {
+            // 有效槽位外松手：弹性回弹，动画结束才移除拖拽态。
+            val from = dragPos
+            val back = startCenter
+            scope.launch {
+                androidx.compose.animation.core.animate(
+                    0f, 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    ),
+                ) { v, _ ->
+                    dragPos = androidx.compose.ui.geometry.Offset(
+                        from.x + (back.x - from.x) * v,
+                        from.y + (back.y - from.y) * v,
+                    )
+                }
+                dragAction = null
+                hoverCell = null
+            }
+        }
+    }
+
+    val hoveredOccupiedAction: com.shiyin.music.ui.LyricsShortcutAction? = hoverCell?.takeIf { it != 2 }?.let { cell ->
+        val mSlot = if (cell < 2) cell else cell - 1
+        layout.slots.getOrNull(mSlot)
+    }
+
     androidx.compose.foundation.layout.Box(
         Modifier
             .fillMaxWidth()
-            .shadowSm(RoundedCornerShape(18.dp))
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.surface)
-            .padding(horizontal = 14.dp, vertical = 16.dp),
+            .clip(RoundedCornerShape(26.dp))
+            .background(sand)
+            .border(1.dp, line, RoundedCornerShape(26.dp))
+            .padding(horizontal = 8.dp, vertical = 18.dp),
     ) {
-        androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().height(64.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(72.dp)
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    rowLeft = b.left; rowTop = b.top; rowW = b.width; rowH = b.height
+                },
         ) {
-            androidx.compose.foundation.layout.Row(
-                Modifier.width(slotSize * 2 + groupGap),
-                horizontalArrangement = Arrangement.spacedBy(groupGap),
-            ) {
-                LyricsPreviewSlot(0, layout, c, slotSize, dragSlot, dragDx, slotCenters,
-                    onStart = { dragSlot = it; dragDx = 0f }, onDrag = { dragDx += it },
-                    onEnd = { settle() })
-                LyricsPreviewSlot(1, layout, c, slotSize, dragSlot, dragDx, slotCenters,
-                    onStart = { dragSlot = it; dragDx = 0f }, onDrag = { dragDx += it },
-                    onEnd = { settle() })
+            // ── 槽位层：五等分。中格固定播放键；其余四格空置/被拖起时显示虚线圆框。
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+                repeat(5) { cell ->
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (cell == 2) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.size(56.dp).clip(CircleShape).background(caramel),
+                                contentAlignment = Alignment.Center,
+                            ) { OIcon(Lucide.Play, 24.dp, playGlyph) }
+                        } else {
+                            val mSlot = if (cell < 2) cell else cell - 1
+                            val action = layout.slots.getOrNull(mSlot)
+                            val lifted = action != null && dragAction == action
+                            if (action == null || lifted) {
+                                EmptySlotFrame(
+                                    accented = hoverCell == cell,
+                                    dashColor = dashColor,
+                                    accent = caramel,
+                                )
+                            } else if (hoveredOccupiedAction == action && dragAction != action) {
+                                // 悬停在已有按钮的槽位：主题色提示环（按钮本体在覆盖层里微缩让位）。
+                                androidx.compose.foundation.Canvas(Modifier.size(52.dp)) {
+                                    drawCircle(caramel, radius = size.minDimension / 2f - 1.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.weight(1f))
-            androidx.compose.foundation.layout.Box(
-                Modifier.size(58.dp).clip(CircleShape).background(c.accent),
-                contentAlignment = Alignment.Center,
-            ) { OIcon(Lucide.Play, 22.dp, c.surface) }
-            Spacer(Modifier.weight(1f))
-            androidx.compose.foundation.layout.Row(
-                Modifier.width(slotSize * 2 + groupGap),
-                horizontalArrangement = Arrangement.spacedBy(groupGap),
-            ) {
-                LyricsPreviewSlot(2, layout, c, slotSize, dragSlot, dragDx, slotCenters,
-                    onStart = { dragSlot = it; dragDx = 0f }, onDrag = { dragDx += it },
-                    onEnd = { settle() })
-                LyricsPreviewSlot(3, layout, c, slotSize, dragSlot, dragDx, slotCenters,
-                    onStart = { dragSlot = it; dragDx = 0f }, onDrag = { dragDx += it },
-                    onEnd = { settle() })
+
+            // ── 按钮覆盖层：每个动作一条稳定身份；落位后位置用 spring 平滑交换。
+            com.shiyin.music.ui.LyricsShortcutAction.entries.forEach { a ->
+                val idx = layout.slots.indexOf(a)
+                if (idx < 0) return@forEach
+                val cell = if (idx < 2) idx else idx + 1
+                val dragging = dragAction == a
+                PreviewSlotAction(
+                    action = a,
+                    cell = cell,
+                    ivory = ivory,
+                    ink = ink,
+                    line = line,
+                    dragging = dragging,
+                    pop = a in popping,
+                    popRevision = popRev,
+                    dragPos = dragPos,
+                    rowLeft = rowLeft,
+                    rowTop = rowTop,
+                    rowW = rowW,
+                    rowH = rowH,
+                    shrink = dragging.not() && dragAction != null && hoveredOccupiedAction == a,
+                    onStart = {
+                        startCenter = centerOfCell(cell)
+                        dragPos = startCenter
+                        hoverCell = null
+                        dragAction = a
+                    },
+                    onDrag = { delta ->
+                        dragPos = androidx.compose.ui.geometry.Offset(
+                            dragPos.x + delta.x, dragPos.y + delta.y,
+                        )
+                        refreshHover()
+                    },
+                    onEnd = { settle() },
+                )
             }
         }
     }
 }
 
-@Composable
-private fun LyricsPreviewSlot(
-    index: Int,
-    layout: com.shiyin.music.ui.LyricsShortcutAction.Layout,
-    c: com.shiyin.music.ui.theme.OrganicColors,
-    slotSize: androidx.compose.ui.unit.Dp,
-    dragSlot: Int?,
-    dragDx: Float,
-    slotCenters: androidx.compose.runtime.snapshots.SnapshotStateMap<Int, Float>,
-    onStart: (Int) -> Unit,
-    onDrag: (Float) -> Unit,
+@androidx.compose.runtime.Composable
+private fun PreviewSlotAction(
+    action: com.shiyin.music.ui.LyricsShortcutAction,
+    cell: Int,
+    ivory: androidx.compose.ui.graphics.Color,
+    ink: androidx.compose.ui.graphics.Color,
+    line: androidx.compose.ui.graphics.Color,
+    dragging: Boolean,
+    pop: Boolean,
+    popRevision: Int,
+    dragPos: androidx.compose.ui.geometry.Offset,
+    rowLeft: Float,
+    rowTop: Float,
+    rowW: Float,
+    rowH: Float,
+    shrink: Boolean,
+    onStart: () -> Unit,
+    onDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
     onEnd: () -> Unit,
 ) {
-    val a = layout.slots.getOrNull(index)
+    // 落位 = 直接出现在目标格（无位置补间），只做一次弹入。
+    val popAnim = androidx.compose.runtime.remember {
+        androidx.compose.animation.core.Animatable(1f)
+    }
+    androidx.compose.runtime.LaunchedEffect(popRevision, pop) {
+        if (pop) {
+            popAnim.snapTo(0f)
+            popAnim.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val boxPx = with(density) { 46.dp.toPx() }
+    val baseX = rowLeft + rowW / 5f * (cell + 0.5f)
+    val x = if (dragging) dragPos.x else baseX
+    val y = if (dragging) dragPos.y else rowTop + rowH / 2f
+    val baseScale = when {
+        dragging -> 1.12f
+        shrink -> 0.9f
+        else -> 1f
+    }
+    val popV = popAnim.value
+    val scale = baseScale * (0.76f + 0.24f * popV)
+    val alpha = if (pop) 0.5f + 0.5f * popV else 1f
     androidx.compose.foundation.layout.Box(
-        Modifier.size(slotSize).onGloballyPositioned { coords ->
-            val b = coords.boundsInRoot()
-            slotCenters[index] = b.left + b.width / 2f
-        },
+        Modifier
+            .offset {
+                androidx.compose.ui.unit.IntOffset(
+                    (x - rowLeft - boxPx / 2f).toInt(),
+                    (y - rowTop - boxPx / 2f).toInt(),
+                )
+            }
+            .zIndex(if (dragging) 5f else 1f)
+            .then(
+                if (dragging) Modifier.shadow(10.dp, RoundedCornerShape(18.dp), clip = false)
+                else Modifier
+            )
+            .graphicsLayer {
+                scaleX = scale; scaleY = scale
+                this.alpha = alpha
+            }
+            .pointerInput(action, cell) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { onStart() },
+                    onDrag = { change, amount -> change.consume(); onDrag(amount) },
+                    onDragEnd = { onEnd() },
+                    onDragCancel = { onEnd() },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
-        if (a != null) {
-            val dragging = dragSlot == index
-            androidx.compose.foundation.layout.Box(
-                Modifier
-                    .size(slotSize)
-                    .offset { androidx.compose.ui.unit.IntOffset(if (dragging) dragDx.toInt() else 0, 0) }
-                    .zIndex(if (dragging) 2f else 0f)
-                    .graphicsLayer {
-                        val s = if (dragging) 1.12f else 1f
-                        scaleX = s; scaleY = s
-                    }
-                    .pointerInput(a, index) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { onStart(index) },
-                            onDrag = { change, amount -> change.consume(); onDrag(amount.x) },
-                            onDragEnd = { onEnd() },
-                            onDragCancel = { onEnd() },
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) { ExpandedActionIcon(a, c) }
-        }
+        PreviewActionFace(action, ivory, ink, line)
     }
 }
 
-/** 展开态（启用）图标：实心形状 + 反色字形，与全屏歌词本底栏一致。 */
-@Composable
-private fun ExpandedActionIcon(
+@androidx.compose.runtime.Composable
+private fun EmptySlotFrame(
+    accented: Boolean,
+    dashColor: androidx.compose.ui.graphics.Color,
+    accent: androidx.compose.ui.graphics.Color,
+) {
+    val scale = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (accented) 1.05f else 1f,
+        label = "emptySlotScale",
+    ).value
+    androidx.compose.foundation.Canvas(
+        Modifier.size(46.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        val sw = 1.5.dp.toPx()
+        if (accented) drawCircle(accent.copy(alpha = 0.12f), radius = size.minDimension / 2f)
+        drawCircle(
+            color = if (accented) accent else dashColor,
+            radius = size.minDimension / 2f - sw / 2f,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = sw,
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                    floatArrayOf(6.dp.toPx(), 5.dp.toPx()),
+                ),
+            ),
+        )
+    }
+}
+
+/** 各功能的原有几何轮廓：六边形 / 圆形 / 圆角方形；象牙白填充 + 1dp 描边 + 深咖图标。 */
+@androidx.compose.runtime.Composable
+private fun PreviewActionFace(
     a: com.shiyin.music.ui.LyricsShortcutAction,
-    c: com.shiyin.music.ui.theme.OrganicColors,
+    ivory: androidx.compose.ui.graphics.Color,
+    ink: androidx.compose.ui.graphics.Color,
+    line: androidx.compose.ui.graphics.Color,
 ) {
     when (a) {
         com.shiyin.music.ui.LyricsShortcutAction.MIC ->
-            com.shiyin.music.ui.components.KaraokeMicGlyph(
-                fill = c.accent, glyph = c.surface, modifier = Modifier.size(40.3.dp),
-            )
+            androidx.compose.foundation.layout.Box(
+                Modifier.size(46.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                com.shiyin.music.ui.components.KaraokeMicGlyph(
+                    fill = ivory, glyph = ink, border = line, borderWidth = 1.dp,
+                    modifier = Modifier.size(46.dp),
+                )
+            }
         com.shiyin.music.ui.LyricsShortcutAction.FURIGANA ->
             androidx.compose.foundation.layout.Box(
-                Modifier.size(41.4.dp).clip(CircleShape).background(c.accent),
+                Modifier.size(46.dp).shadow(2.dp, CircleShape).clip(CircleShape)
+                    .background(ivory).border(1.dp, line, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 androidx.compose.material3.Icon(
                     painter = painterResource(com.shiyin.music.R.drawable.ic_furigana_a),
                     contentDescription = null,
-                    tint = c.surface,
-                    modifier = Modifier.size(41.4.dp),
+                    tint = ink,
+                    modifier = Modifier.size(38.dp),
                 )
             }
         com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE ->
             androidx.compose.foundation.layout.Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(c.accent),
+                Modifier.size(46.dp)
+                    .shadow(2.dp, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ivory)
+                    .border(1.dp, line, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "譯",
-                    style = body(18f, FontWeight.ExtraBold, c.surface).copy(
-                        lineHeight = 18.sp,
+                    style = body(20f, FontWeight.ExtraBold, ink).copy(
+                        lineHeight = 20.sp,
                         lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
                             alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
                             trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
                         ),
                     ),
-                )
-                Text(
-                    "AI",
-                    style = body(6.5f, FontWeight.ExtraBold, c.surface),
-                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 1.dp, y = 1.dp),
                 )
             }
     }
