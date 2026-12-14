@@ -124,7 +124,7 @@ fun TrackInfoSheet(vm: MainViewModel, track: Track) {
             InfoRow("专辑", track.album)
             InfoRow("发行", vm.albumDateOf(track.albumId).takeIf { it.isNotBlank() }?.substringBefore('T') ?: "-")
             InfoRow("BPM", when {
-                bpm != null -> "$bpm BPM"
+                bpm != null -> "$bpm"
                 bpmLoading -> "测算中..."
                 else -> "—"
             })
