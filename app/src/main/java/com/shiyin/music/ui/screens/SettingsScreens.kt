@@ -5421,15 +5421,15 @@ private fun LyricsShortcutPreview(vm: MainViewModel) {
         }
     }
 
-    // 预览就是这条**歌词本底栏**本身：深色底 + 反色实心图标，跟随当前主题
-    // （text/surface 互换），不再把"白底黑图标"硬贴在浅色设置卡上。
+    // 预览与设置页同一套视觉：奶油卡片 + **主题强调色实心**图标
+    //（与页面里的开关/选中项/迷你播放键同色），不再用截图里的深底白图标。
     androidx.compose.foundation.layout.Box(
         Modifier
             .fillMaxWidth()
             .shadowSm(RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(c.text)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .background(c.surface)
+            .padding(horizontal = 14.dp, vertical = 16.dp),
     ) {
         androidx.compose.foundation.layout.Row(
             Modifier.fillMaxWidth().height(64.dp),
@@ -5448,9 +5448,9 @@ private fun LyricsShortcutPreview(vm: MainViewModel) {
             }
             Spacer(Modifier.weight(1f))
             androidx.compose.foundation.layout.Box(
-                Modifier.size(58.dp).clip(CircleShape).background(c.surface),
+                Modifier.size(58.dp).clip(CircleShape).background(c.accent),
                 contentAlignment = Alignment.Center,
-            ) { OIcon(Lucide.Play, 22.dp, c.text) }
+            ) { OIcon(Lucide.Play, 22.dp, c.surface) }
             Spacer(Modifier.weight(1f))
             androidx.compose.foundation.layout.Row(
                 Modifier.width(slotSize * 2 + groupGap),
@@ -5522,28 +5522,28 @@ private fun ExpandedActionIcon(
     when (a) {
         com.shiyin.music.ui.LyricsShortcutAction.MIC ->
             com.shiyin.music.ui.components.KaraokeMicGlyph(
-                fill = c.surface, glyph = c.text, modifier = Modifier.size(40.3.dp),
+                fill = c.accent, glyph = c.surface, modifier = Modifier.size(40.3.dp),
             )
         com.shiyin.music.ui.LyricsShortcutAction.FURIGANA ->
             androidx.compose.foundation.layout.Box(
-                Modifier.size(41.4.dp).clip(CircleShape).background(c.surface),
+                Modifier.size(41.4.dp).clip(CircleShape).background(c.accent),
                 contentAlignment = Alignment.Center,
             ) {
                 androidx.compose.material3.Icon(
                     painter = painterResource(com.shiyin.music.R.drawable.ic_furigana_a),
                     contentDescription = null,
-                    tint = c.text,
+                    tint = c.surface,
                     modifier = Modifier.size(41.4.dp),
                 )
             }
         com.shiyin.music.ui.LyricsShortcutAction.TRANSLATE ->
             androidx.compose.foundation.layout.Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(c.surface),
+                Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(c.accent),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "譯",
-                    style = body(18f, FontWeight.ExtraBold, c.text).copy(
+                    style = body(18f, FontWeight.ExtraBold, c.surface).copy(
                         lineHeight = 18.sp,
                         lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
                             alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
@@ -5553,7 +5553,7 @@ private fun ExpandedActionIcon(
                 )
                 Text(
                     "AI",
-                    style = body(6.5f, FontWeight.ExtraBold, c.text),
+                    style = body(6.5f, FontWeight.ExtraBold, c.surface),
                     modifier = Modifier.align(Alignment.TopEnd).offset(x = 1.dp, y = 1.dp),
                 )
             }
