@@ -1,8 +1,23 @@
 # 拾音PickUpMusic
+<p align="left">
+  <img src="https://img.shields.io/github/stars/richenxiao/pickupmusic?style=flat&logo=github" />
+  <img src="https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white" />
+  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white" />
+  <img src="https://img.shields.io/badge/Engine-Media3-orange" />
+  <img src="https://img.shields.io/github/v/release/richenxiao/pickupmusic?style=flat&logo=github" />
+  <img src="https://img.shields.io/github/license/richenxiao/pickupmusic?style=flat" />
+</p>
 
-> 本地音乐播放器从来不缺，缺的是完整的音乐体验。
+<p align="left">
+  <em><span style="color: #8B949E;">本地音乐播放器从来不缺，缺的是完整的音乐体验</span></em>
+</p>
 
-不同来源下载的本地音乐，往往缺少对应封面、歌词或完整的专辑信息；普通播放器通常只能把文件播放出来，如想获得完整如同流媒体的体验，用户要付出高昂的时间成本去手动添加附带内容。拾音便是为了解决这个痛点开发的。
+> *不同来源下载的本地音乐，往往缺少封面、歌词等完整的资料......*
+>
+> *普通播放器若想获得完整如同流媒体的体验，用户必须要付出高昂的时间成本去手动添加附带内容...*
+>
+> *拾音 PickUpMusic，让音乐的旋律、歌词与视觉之美，共同构成完整的聆听体验。*
+
 
 <p align="center">
   <img src="docs/screenshots/now-playing.jpg" width="45%" alt="拾音 播放页：歌词随封面取色，边听边看" />
